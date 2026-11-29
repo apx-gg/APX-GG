@@ -1,0 +1,119 @@
+import { Settings } from 'lucide-react'
+import { NavLink } from 'react-router-dom'
+import { Avatar } from '../components/Avatar.tsx'
+import { Logo } from '../components/Logo.tsx'
+import { demoUser } from '../data/library.ts'
+import { useAuth } from '../context/AuthContext.tsx'
+import { getInitials } from '../lib/username.ts'
+import { useAppState } from '../context/AppState.tsx'
+import { cn } from '../lib/cn.ts'
+import { focusRing } from '../styles/ui.ts'
+import { navSections, navigation } from './navigation.ts'
+
+export function Sidebar() {
+  const { sidebarOpen, setSidebarOpen } = useAppState()
+  const { profile } = useAuth()
+  const displayName = profile?.display_name ?? demoUser.name
+  const usernameLabel = profile ? `@${profile.username}` : demoUser.title
+
+  return (
+    <>
+      {sidebarOpen ? (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-line bg-[#09090E] transition-transform duration-200 lg:static lg:translate-x-0',
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
+        <div className="px-4 py-5">
+          <Logo />
+        </div>
+
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4" aria-label="Primary">
+          {navSections.map((section) => (
+            <div key={section}>
+              <p className="px-3 pb-1.5 text-[10px] font-medium tracking-[0.16em] text-muted">
+                {section.toUpperCase()}
+              </p>
+              <ul className="space-y-0.5">
+                {navigation
+                  .filter((item) => item.section === section)
+                  .map((item) => (
+                    <li key={item.to}>
+                      <NavLink
+                        to={item.to}
+                        end={item.end}
+                        className={({ isActive }) =>
+                          cn(
+                            'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-colors',
+                            focusRing,
+                            isActive
+                              ? 'bg-[#231433] font-medium text-accent-soft'
+                              : 'text-muted hover:bg-white/[0.04] hover:text-ink',
+                          )
+                        }
+                      >
+                        {({ isActive }) => (
+                          <>
+                            <span
+                              className={cn(
+                                'absolute -left-3 top-0 h-full w-[3px] bg-accent transition-opacity',
+                                isActive ? 'opacity-100' : 'opacity-0',
+                              )}
+                              aria-hidden="true"
+                            />
+                            <item.icon size={16} strokeWidth={1.75} />
+                            <span>{item.label}</span>
+                          </>
+                        )}
+                      </NavLink>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+
+        <div className="space-y-1 border-t border-line p-3">
+          <NavLink
+            to="/profile"
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors',
+                focusRing,
+                isActive ? 'bg-accent-muted' : 'hover:bg-white/[0.04]',
+              )
+            }
+          >
+            <Avatar initials={profile ? getInitials(displayName) : demoUser.initials} size="sm" avatarUrl={profile?.avatar_url} apxFallback={Boolean(profile)} />
+            <span className="min-w-0">
+              <span className="block truncate text-sm text-ink">{displayName}</span>
+              <span className="block truncate text-[11px] text-muted">{usernameLabel}</span>
+            </span>
+          </NavLink>
+          <NavLink
+            to="/settings"
+            className={({ isActive }) =>
+              cn(
+                'flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-muted transition-colors hover:bg-white/[0.04] hover:text-ink',
+                focusRing,
+                isActive && 'bg-accent-muted text-ink',
+              )
+            }
+          >
+            <Settings size={16} strokeWidth={1.75} />
+            Settings
+          </NavLink>
+          <p className="px-2 pt-1 text-[11px] text-muted">{profile ? "Signed in securely" : "Demonstration profile"}</p>
+        </div>
+      </aside>
+    </>
+  )
+}
