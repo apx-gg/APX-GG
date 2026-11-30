@@ -46,7 +46,7 @@ export function PresenceSettings() {
                 type="checkbox"
                 checked={preference.appear_offline}
                 disabled={busy}
-                className="mt-1 h-4 w-4 accent-violet-500"
+                className="mt-1 h-4 w-4 accent-accent"
                 onChange={(event) => void update(() => setAppearOffline(event.target.checked))}
               />
             </div>

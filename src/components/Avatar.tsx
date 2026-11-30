@@ -30,14 +30,14 @@ export function Avatar({
     <span className="relative inline-flex shrink-0">
       <span
         className={cn(
-          'grid place-items-center overflow-hidden rounded-full bg-[#221C33] font-medium text-accent-soft',
+          'grid place-items-center overflow-hidden rounded-full bg-accent-muted font-medium text-accent-soft',
           size === 'sm' ? 'h-8 w-8 text-[11px]' : size === 'lg' ? 'h-16 w-16 text-base' : 'h-9 w-9 text-xs',
         )}
       >
         {resolvedAvatarUrl && !imageFailed ? (
           <img className="h-full w-full object-cover" src={resolvedAvatarUrl} alt="" onError={() => setFailedUrl(resolvedAvatarUrl)} />
         ) : apxFallback ? (
-          <span aria-hidden="true" className="grid h-full w-full place-items-center bg-[#221C33] text-sm font-semibold text-accent-soft">A</span>
+          <span aria-hidden="true" className="grid h-full w-full place-items-center bg-accent-muted text-sm font-semibold text-accent-soft">A</span>
         ) : <span aria-hidden="true">{initials}</span>}
       </span>
       {status ? (

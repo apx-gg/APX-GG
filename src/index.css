@@ -1,16 +1,52 @@
 @import "tailwindcss";
 
+:root {
+  --apx-background: #090909;
+  --apx-surface: #101010;
+  --apx-elevated: #171717;
+  --apx-card: #1c1c1c;
+  --apx-border: #292929;
+  --apx-ink: #f5f5f5;
+  --apx-muted: #a1a1aa;
+  --apx-subtle: #71717a;
+  /* APX Studio can override these variables without component-level color changes. */
+  --apx-accent: #c1122f;
+  --apx-accent-hover: #e01b3c;
+  --apx-accent-deep: #800f25;
+  --apx-accent-subtle: rgba(193, 18, 47, 0.12);
+  --apx-shell-header-height: 4rem;
+}
+
+.apx-shell-header {
+  box-sizing: border-box;
+  height: var(--apx-shell-header-height);
+  min-height: var(--apx-shell-header-height);
+}
+
+.apx-nav-active {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--apx-accent) 18%, transparent) 0%,
+    color-mix(in srgb, var(--apx-accent) 7%, transparent) 58%,
+    transparent 100%
+  );
+}
+
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --color-background: #0b0b0f;
-  --color-surface: #111116;
-  --color-card: #17171f;
-  --color-line: #292933;
-  --color-accent: #8b5cf6;
-  --color-accent-soft: #a78bfa;
-  --color-accent-muted: #8b5cf626;
-  --color-ink: #f5f5f7;
-  --color-muted: #92929f;
+  --color-background: var(--apx-background);
+  --color-surface: var(--apx-surface);
+  --color-elevated: var(--apx-elevated);
+  --color-card: var(--apx-card);
+  --color-line: var(--apx-border);
+  --color-accent: var(--apx-accent);
+  --color-accent-soft: var(--apx-accent-hover);
+  --color-accent-hover: var(--apx-accent-hover);
+  --color-accent-deep: var(--apx-accent-deep);
+  --color-accent-muted: var(--apx-accent-subtle);
+  --color-ink: var(--apx-ink);
+  --color-muted: var(--apx-muted);
+  --color-subtle: var(--apx-subtle);
 }
 
 @layer base {
@@ -22,8 +58,8 @@
 
   body {
     margin: 0;
-    background: #0b0b0f;
-    color: #f5f5f7;
+    background: var(--apx-background);
+    color: var(--apx-ink);
     font-family: var(--font-sans);
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
@@ -37,23 +73,23 @@
   }
 
   ::selection {
-    background: #8b5cf6;
+    background: var(--apx-accent);
     color: #fff;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #292933 transparent;
+    scrollbar-color: var(--apx-border) transparent;
   }
 }
 
-/* One soft accent wash on the welcome panel. The rest of the UI stays flat. */
+/* A restrained crimson cue gives the home welcome panel its own visual anchor. */
 .hero-panel {
-  background-color: #17171f;
+  background-color: var(--apx-card);
   background-image: radial-gradient(
     90% 80% at 100% 0%,
-    rgba(139, 92, 246, 0.16),
-    transparent 52%
+    rgba(193, 18, 47, 0.1),
+    transparent 58%
   );
 }
 
@@ -64,23 +100,22 @@
   right: -5rem;
   width: min(34rem, 65%);
   aspect-ratio: 1;
-  border: 1px solid rgba(167, 139, 250, 0.12);
-  border-radius: 42%;
+  border: 1px solid rgba(193, 18, 47, 0.09);
+  border-radius: 38%;
   background: repeating-linear-gradient(
     132deg,
     transparent 0,
     transparent 3rem,
-    rgba(167, 139, 250, 0.035) 3.05rem,
+    rgba(193, 18, 47, 0.018) 3.05rem,
     transparent 3.1rem
   );
-  box-shadow: inset 0 0 5rem rgba(139, 92, 246, 0.07), 0 0 4rem rgba(139, 92, 246, 0.05);
   transform: rotate(-18deg);
   pointer-events: none;
 }
 
 .improvement-panel {
-  background-color: #17171f;
-  background-image: radial-gradient(80% 90% at 100% 0%, rgba(139, 92, 246, 0.1), transparent 65%);
+  background-color: var(--apx-card);
+  background-image: radial-gradient(80% 90% at 100% 0%, rgba(193, 18, 47, 0.055), transparent 68%);
 }
 
 @keyframes apx-page-enter {
@@ -207,7 +242,7 @@
   margin: 0 0.2rem -0.1rem 0.1rem;
   align-items: center;
   justify-content: center;
-  color: #a78bfa;
+  color: var(--apx-accent-hover);
 }
 
 .apx-presence-switch {
@@ -234,7 +269,7 @@
   width: 7px;
   height: 2px;
   border-radius: 999px;
-  background: #c4b5fd;
+  background: var(--apx-accent-hover);
   animation: apx-surfboard-ride 1.3s ease-in-out infinite;
 }
 

@@ -6,7 +6,7 @@ export function GameCover({ game, size = 'md' }: { game: Game; size?: 'sm' | 'md
   return (
     <span
       className={`relative grid shrink-0 place-items-end overflow-hidden rounded-lg border border-white/10 p-1.5 shadow-lg ${sizeClass}`}
-      style={{ background: `linear-gradient(155deg, ${game.accent}B8, #111116 78%)` }}
+      style={{ background: `linear-gradient(155deg, ${game.accent}B8, var(--apx-surface) 78%)` }}
       aria-label={`${game.name} cover`}
       title={game.name}
     >

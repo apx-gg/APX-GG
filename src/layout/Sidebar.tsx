@@ -28,15 +28,15 @@ export function Sidebar() {
       ) : null}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-line bg-[#09090E] transition-transform duration-200 lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 flex w-56 flex-col bg-background transition-transform duration-200 lg:static lg:translate-x-0',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <div className="px-4 py-5">
-          <Logo />
+        <div className="apx-shell-header flex shrink-0 items-center border-b border-line px-4">
+          <Logo className="w-[9.48rem]" />
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4" aria-label="Primary">
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4 pt-4" aria-label="Primary">
           {navSections.map((section) => (
             <div key={section}>
               <p className="px-3 pb-1.5 text-[10px] font-medium tracking-[0.16em] text-muted">
@@ -52,10 +52,10 @@ export function Sidebar() {
                         end={item.end}
                         className={({ isActive }) =>
                           cn(
-                            'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150',
+                            'relative flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150',
                             focusRing,
                             isActive
-                              ? 'bg-[#231433] font-medium text-accent-soft'
+                              ? 'apx-nav-active font-medium text-accent-soft'
                               : 'text-muted hover:bg-white/[0.04] hover:text-ink',
                           )
                         }
@@ -86,7 +86,7 @@ export function Sidebar() {
             to="/profile"
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-2.5 rounded-lg px-2 py-2 transition-colors',
+                'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 transition-colors',
                 focusRing,
                 isActive ? 'bg-accent-muted' : 'hover:bg-white/[0.04]',
               )
@@ -102,14 +102,14 @@ export function Sidebar() {
             to="/settings"
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-muted transition-colors hover:bg-white/[0.04] hover:text-ink',
+                'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-muted transition-colors hover:bg-white/[0.04] hover:text-ink',
                 focusRing,
                 isActive && 'bg-accent-muted text-ink',
               )
             }
           >
             <Settings size={16} strokeWidth={1.75} />
-            Settings
+            <span>Settings</span>
           </NavLink>
           <p className="px-2 pt-1 text-[11px] text-muted">{profile ? "Signed in securely" : "Demonstration profile"}</p>
         </div>

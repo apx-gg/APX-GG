@@ -15,7 +15,7 @@ export function GameCard({ game }: { game: Game }) {
       className={cn(
         'flex h-full flex-col items-start rounded-xl border bg-card p-4 text-left transition-colors',
         focusRing,
-        selected ? 'border-accent' : 'border-line hover:border-[#3A3A48]',
+        selected ? 'border-accent' : 'border-line hover:border-white/15',
       )}
     >
       <span className="h-1 w-8 rounded-full" style={{ background: game.accent }} />

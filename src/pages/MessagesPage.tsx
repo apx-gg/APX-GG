@@ -527,6 +527,9 @@ export function MessagesPage() {
     try {
       const id = await startDirectConversation(player.id)
       await refreshConversations()
+      setComposeSearch(false)
+      setSearchOpen(false)
+      setQuery('')
       await selectConversation(id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Conversation could not be started.')
@@ -602,13 +605,13 @@ export function MessagesPage() {
                 <div className={`apx-inline-search ${searchOpen ? 'is-open' : ''}`} aria-hidden={!searchOpen}>
                   <input ref={conversationSearchInput} disabled={!searchOpen} className={`${field} h-8 px-2.5 py-1 text-xs`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={composeSearch ? 'Find an APX player' : 'Search chats'} aria-label={composeSearch ? 'Find an APX player' : 'Search chats'} onKeyDown={(event) => { if (event.key === 'Escape') setSearchOpen(false) }} />
                 </div>
-                <button data-toolbar-item="draft" type="button" aria-label="Draft a message" title="Draft a message" onClick={() => { setComposeSearch(true); setSearchOpen(true); setQuery(''); window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><SquarePen size={15} className="shrink-0" /><span className="apx-toolbar-label">Draft</span></button>
+                <button data-toolbar-item="draft" type="button" aria-label={composeSearch ? 'Close new message' : 'Draft a message'} title={composeSearch ? 'Close new message' : 'Draft a message'} aria-pressed={composeSearch} onClick={() => { const opening = !composeSearch; setComposeSearch(opening); setSearchOpen(opening); setQuery(''); if (opening) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${composeSearch ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><SquarePen size={15} className="shrink-0" /><span className="apx-toolbar-label">Draft</span></button>
                 <button data-toolbar-item="select" type="button" aria-label={selectionMode ? 'Exit chat selection' : 'Select chats'} title={selectionMode ? 'Exit chat selection' : 'Select chats'} aria-pressed={selectionMode} onClick={() => { setSelectionMode((mode) => !mode); setSelectedConversationIds([]) }} className={`group flex h-8 shrink-0 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${selectionMode ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><ListChecks size={15} className="shrink-0" /><span className="apx-toolbar-label">Select</span></button>
                 <button data-toolbar-item="toggle" type="button" aria-label="Collapse conversations" title="Collapse conversations" onClick={() => setConversationListCollapsed(true)} className={`group absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><PanelLeftClose size={15} className="transition-transform duration-200 group-hover:-translate-x-0.5" /></button>
               </> : <>
                 <button data-toolbar-item="toggle" type="button" aria-label="Expand conversations" title="Expand conversations" onClick={() => setConversationListCollapsed(false)} className={`group grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><PanelLeftOpen size={15} /></button>
                 <button data-toolbar-item="search" type="button" aria-label="Search conversations" title="Search conversations" onClick={() => { setComposeSearch(false); setSearchOpen(true); setConversationListCollapsed(false); window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><Search size={18} className="shrink-0" /></button>
-                <button data-toolbar-item="draft" type="button" aria-label="Draft a message" title="Draft a message" onClick={() => { setComposeSearch(true); setSearchOpen(true); setConversationListCollapsed(false); setQuery(''); window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><SquarePen size={18} className="shrink-0" /></button>
+                <button data-toolbar-item="draft" type="button" aria-label={composeSearch ? 'Close new message' : 'Draft a message'} title={composeSearch ? 'Close new message' : 'Draft a message'} aria-pressed={composeSearch} onClick={() => { const opening = !composeSearch; setComposeSearch(opening); setSearchOpen(opening); setConversationListCollapsed(false); setQuery(''); if (opening) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${composeSearch ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><SquarePen size={18} className="shrink-0" /></button>
               </>}
             </div>
             {!conversationListCollapsed ? <>
@@ -620,6 +623,14 @@ export function MessagesPage() {
             </> : null}
           </div>
           <div className={`min-h-0 flex-1 overflow-y-auto ${conversationListCollapsed ? 'p-1.5' : 'p-2'}`}>
+            {!conversationListCollapsed && composeSearch && !query.trim() ? <section className="mb-2 border-b border-line pb-2" aria-label="Start a new conversation">
+              <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-medium uppercase tracking-wider text-muted">New message · Friends</p>
+              {friends.length ? friends.map((friend) => <button key={friend.id} type="button" disabled={busy} onClick={() => void openPlayer(friend)} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/5 disabled:opacity-50 ${focusRing}`}>
+                <Avatar initials={getInitials(getDisplayName(friend.id, friend.display_name))} avatarUrl={friend.avatar_url} size="sm" />
+                <span className="min-w-0 flex-1"><span className="block truncate text-xs text-ink">{getDisplayName(friend.id, friend.display_name)}</span><span className="block truncate text-[10px] text-muted">@{friend.username}</span></span>
+                <MessageCircle size={14} className="text-muted" />
+              </button>) : <p className="px-2.5 py-2 text-xs text-muted">Add an APX friend to start a conversation.</p>}
+            </section> : null}
             {loading ? <p className="flex items-center gap-2 p-3 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading conversations…</p> : null}
             {filteredConversations.map((conversation) => (
               <button key={conversation.id} type="button" title={conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.nickname || conversation.player.display_name}${unreadConversationIds.includes(conversation.id) ? ', unread message' : ''}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>

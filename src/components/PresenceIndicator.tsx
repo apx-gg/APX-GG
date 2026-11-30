@@ -5,7 +5,7 @@ import type { VisiblePresenceStatus } from '../services/presence.ts'
 const appearance: Record<VisiblePresenceStatus, { label: string; color: string }> = {
   online: { label: 'Online', color: 'bg-emerald-400' },
   away: { label: 'Away', color: 'bg-amber-300' },
-  looking_for_match: { label: 'Looking for match', color: 'bg-violet-400' },
+  looking_for_match: { label: 'Looking for match', color: 'bg-accent-soft' },
   in_lobby: { label: 'In lobby', color: 'bg-cyan-300' },
   in_match: { label: 'In match', color: 'bg-rose-400' },
   offline: { label: 'Offline', color: 'bg-zinc-600' },

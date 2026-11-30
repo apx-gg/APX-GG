@@ -57,7 +57,7 @@ export function AnalysisModal() {
                 className={cn(
                   'w-full rounded-lg border px-3 py-2 text-left transition-colors',
                   focusRing,
-                  active ? 'border-accent bg-accent-muted' : 'border-line hover:border-[#3A3A48]',
+                  active ? 'border-accent bg-accent-muted' : 'border-line hover:border-white/15',
                 )}
               >
                 <span className="block text-sm text-ink">{item.title}</span>

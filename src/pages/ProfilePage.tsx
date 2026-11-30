@@ -391,7 +391,7 @@ export function ProfilePage() {
             <p className="text-sm leading-6 text-ink">APX does not condone racism, sexual harassment, or lewd images as profile pictures or banners. Prohibited uploads are subject to immediate flagging and may result in losing profile picture and banner privileges.</p>
           </div>
           <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-muted">
-            <input type="checkbox" checked={policyAccepted} onChange={(event) => setPolicyAccepted(event.target.checked)} className="h-4 w-4 accent-violet-500" />
+            <input type="checkbox" checked={policyAccepted} onChange={(event) => setPolicyAccepted(event.target.checked)} className="h-4 w-4 accent-accent" />
             I understand
           </label>
           <button type="button" disabled={!policyAccepted} className={`${primaryButton} mt-4 w-full`} onClick={acceptImagePolicy}><Check size={15} />I understand and continue</button>
