@@ -29,6 +29,7 @@ import {
   saveDirectConversationPreferences,
   sendDirectMessage,
   setDirectMessagePinned,
+  startGroupConversation,
   startDirectConversation,
   toggleDirectMessageReaction,
   type DirectConversation,
@@ -71,7 +72,9 @@ export function MessagesPage() {
   const [unreadConversationIds, setUnreadConversationIds] = useState<string[]>([])
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedConversationIds, setSelectedConversationIds] = useState<string[]>([])
-  const [composeSearch, setComposeSearch] = useState(false)
+  const [draftModalOpen, setDraftModalOpen] = useState(false)
+  const [draftQuery, setDraftQuery] = useState('')
+  const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ConversationSettingsTab>('pinned')
   const [pinnedMessageIds, setPinnedMessageIds] = useState<string[]>([])
@@ -127,10 +130,14 @@ export function MessagesPage() {
     return () => document.removeEventListener('pointerdown', closeSearchOnOutsideClick)
   }, [searchOpen])
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null
-  const activeDisplayName = active ? getDisplayName(active.player.id, active.nickname || active.player.display_name) : ''
-  const activeNickname = active ? getNickname(active.player.id) ?? active.nickname : null
-  const activePlayerId = active?.player.id
-  const activeFriend = active ? friends.find((friend) => friend.id === active.player.id) : undefined
+  const activeDisplayName = active
+    ? active.is_group
+      ? active.title || active.participants.map((participant) => getDisplayName(participant.id, participant.display_name)).join(', ')
+      : getDisplayName(active.player.id, active.nickname || active.player.display_name)
+    : ''
+  const activeNickname = active && !active.is_group ? getNickname(active.player.id) ?? active.nickname : null
+  const activePlayerId = active && !active.is_group ? active.player.id : undefined
+  const activeFriend = active && !active.is_group ? friends.find((friend) => friend.id === active.player.id) : undefined
   const activeGame = activeFriend?.games.find((game) => game.is_main)
     ?? [...(activeFriend?.games ?? [])].sort((left, right) => Date.parse(right.last_played_at ?? '') - Date.parse(left.last_played_at ?? ''))[0]
   const activeGameInfo = activeGame ? games.find((game) => game.id === activeGame.game_id) : undefined
@@ -145,6 +152,10 @@ export function MessagesPage() {
   const matchingPlayers = query.trim().length >= 2
     ? playerResults.filter((player) => !conversations.some((conversation) => conversation.player.id === player.id))
     : []
+  const draftableFriends = friends.filter((friend) =>
+    !conversations.some((conversation) => !conversation.is_group && conversation.player.id === friend.id)
+    && `${friend.display_name} ${friend.username}`.toLowerCase().includes(draftQuery.trim().toLowerCase()),
+  )
 
   const showMessageHint = useMemo(() => {
     if (!user || dismissedHintUserId === user.id) return false
@@ -317,15 +328,15 @@ export function MessagesPage() {
   }, [activeId, conversations, searchParams])
 
   useEffect(() => {
-    if (!activeId || !user || !activePlayerId) { setMessages([]); return }
+    if (!activeId || !user || (!activePlayerId && !active?.is_group)) { setMessages([]); return }
     setError(null)
     void refreshMessages(activeId, true)
     if (!supabase) return
     setOtherTyping(false)
-    const otherPlayerId = activePlayerId
+    const otherPlayerId = active?.is_group ? null : activePlayerId
     const channel = supabase.channel(`apx-direct:${activeId}`, { config: { private: true } })
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (!payload || payload.user_id !== otherPlayerId) return
+        if (!otherPlayerId || !payload || payload.user_id !== otherPlayerId) return
         const isTyping = payload.is_typing === true
         setOtherTyping(isTyping)
         if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
@@ -362,7 +373,7 @@ export function MessagesPage() {
       if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
       void supabase?.removeChannel(channel)
     }
-  }, [activeId, activePlayerId, publishTyping, refreshConversations, refreshMessages, user])
+  }, [activeId, active?.is_group, activePlayerId, publishTyping, refreshConversations, refreshMessages, user])
 
   useEffect(() => {
     if (!user || !activeId) return
@@ -527,12 +538,31 @@ export function MessagesPage() {
     try {
       const id = await startDirectConversation(player.id)
       await refreshConversations()
-      setComposeSearch(false)
       setSearchOpen(false)
       setQuery('')
       await selectConversation(id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Conversation could not be started.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createDraftConversation() {
+    if (!user || !draftSelectedIds.length || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const id = draftSelectedIds.length === 1
+        ? await startDirectConversation(draftSelectedIds[0])
+        : await startGroupConversation(draftSelectedIds)
+      await refreshConversations()
+      setDraftModalOpen(false)
+      setDraftSelectedIds([])
+      setDraftQuery('')
+      await selectConversation(id)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The conversation could not be started.')
     } finally {
       setBusy(false)
     }
@@ -601,17 +631,17 @@ export function MessagesPage() {
           <div ref={conversationToolbar} className={`apx-conversation-toolbar relative after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-line after:content-[''] ${conversationListCollapsed ? 'apx-conversation-toolbar--column flex flex-col items-center' : ''} p-3`}>
             <div className={`flex items-center gap-1 ${conversationListCollapsed ? 'flex-col' : 'pr-10'}`}>
               {!conversationListCollapsed ? <>
-                <button data-toolbar-item="search" type="button" aria-label="Search conversations" title="Search conversations" aria-expanded={searchOpen} onClick={() => { setComposeSearch(false); setSearchOpen((open) => !open); if (!searchOpen) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><Search size={15} className="shrink-0" /><span className="apx-toolbar-label">Search</span></button>
+                <button data-toolbar-item="search" type="button" aria-label="Search conversations" title="Search conversations" aria-expanded={searchOpen} onClick={() => { setSearchOpen((open) => !open); if (!searchOpen) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><Search size={15} className="shrink-0" /><span className="apx-toolbar-label">Search</span></button>
                 <div className={`apx-inline-search ${searchOpen ? 'is-open' : ''}`} aria-hidden={!searchOpen}>
-                  <input ref={conversationSearchInput} disabled={!searchOpen} className={`${field} h-8 px-2.5 py-1 text-xs`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={composeSearch ? 'Find an APX player' : 'Search chats'} aria-label={composeSearch ? 'Find an APX player' : 'Search chats'} onKeyDown={(event) => { if (event.key === 'Escape') setSearchOpen(false) }} />
+                  <input ref={conversationSearchInput} disabled={!searchOpen} className={`${field} h-8 px-2.5 py-1 text-xs`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats" aria-label="Search chats" onKeyDown={(event) => { if (event.key === 'Escape') setSearchOpen(false) }} />
                 </div>
-                <button data-toolbar-item="draft" type="button" aria-label={composeSearch ? 'Close new message' : 'Draft a message'} title={composeSearch ? 'Close new message' : 'Draft a message'} aria-pressed={composeSearch} onClick={() => { const opening = !composeSearch; setComposeSearch(opening); setSearchOpen(opening); setQuery(''); if (opening) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${composeSearch ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><SquarePen size={15} className="shrink-0" /><span className="apx-toolbar-label">Draft</span></button>
+                <button data-toolbar-item="draft" type="button" aria-label="Draft a message" title="Draft a message" onClick={() => { setDraftSelectedIds([]); setDraftQuery(''); setDraftModalOpen(true) }} className={`group flex h-8 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><SquarePen size={15} className="shrink-0" /><span className="apx-toolbar-label">Draft</span></button>
                 <button data-toolbar-item="select" type="button" aria-label={selectionMode ? 'Exit chat selection' : 'Select chats'} title={selectionMode ? 'Exit chat selection' : 'Select chats'} aria-pressed={selectionMode} onClick={() => { setSelectionMode((mode) => !mode); setSelectedConversationIds([]) }} className={`group flex h-8 shrink-0 items-center gap-2 rounded-lg px-1 text-muted transition-colors hover:bg-white/5 hover:text-ink ${selectionMode ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><ListChecks size={15} className="shrink-0" /><span className="apx-toolbar-label">Select</span></button>
                 <button data-toolbar-item="toggle" type="button" aria-label="Collapse conversations" title="Collapse conversations" onClick={() => setConversationListCollapsed(true)} className={`group absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><PanelLeftClose size={15} className="transition-transform duration-200 group-hover:-translate-x-0.5" /></button>
               </> : <>
                 <button data-toolbar-item="toggle" type="button" aria-label="Expand conversations" title="Expand conversations" onClick={() => setConversationListCollapsed(false)} className={`group grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><PanelLeftOpen size={15} /></button>
-                <button data-toolbar-item="search" type="button" aria-label="Search conversations" title="Search conversations" onClick={() => { setComposeSearch(false); setSearchOpen(true); setConversationListCollapsed(false); window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><Search size={18} className="shrink-0" /></button>
-                <button data-toolbar-item="draft" type="button" aria-label={composeSearch ? 'Close new message' : 'Draft a message'} title={composeSearch ? 'Close new message' : 'Draft a message'} aria-pressed={composeSearch} onClick={() => { const opening = !composeSearch; setComposeSearch(opening); setSearchOpen(opening); setConversationListCollapsed(false); setQuery(''); if (opening) window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${composeSearch ? 'bg-accent-muted text-accent-soft' : ''} ${focusRing}`}><SquarePen size={18} className="shrink-0" /></button>
+                <button data-toolbar-item="search" type="button" aria-label="Search conversations" title="Search conversations" onClick={() => { setSearchOpen(true); setConversationListCollapsed(false); window.setTimeout(() => conversationSearchInput.current?.focus(), 0) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><Search size={18} className="shrink-0" /></button>
+                <button data-toolbar-item="draft" type="button" aria-label="Draft a message" title="Draft a message" onClick={() => { setDraftSelectedIds([]); setDraftQuery(''); setDraftModalOpen(true) }} className={`group grid h-8 w-8 place-items-center rounded-lg p-0 text-muted transition-colors hover:bg-white/5 hover:text-ink ${focusRing}`}><SquarePen size={18} className="shrink-0" /></button>
               </>}
             </div>
             {!conversationListCollapsed ? <>
@@ -623,25 +653,17 @@ export function MessagesPage() {
             </> : null}
           </div>
           <div className={`min-h-0 flex-1 overflow-y-auto ${conversationListCollapsed ? 'p-1.5' : 'p-2'}`}>
-            {!conversationListCollapsed && composeSearch && !query.trim() ? <section className="mb-2 border-b border-line pb-2" aria-label="Start a new conversation">
-              <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-medium uppercase tracking-wider text-muted">New message · Friends</p>
-              {friends.length ? friends.map((friend) => <button key={friend.id} type="button" disabled={busy} onClick={() => void openPlayer(friend)} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/5 disabled:opacity-50 ${focusRing}`}>
-                <Avatar initials={getInitials(getDisplayName(friend.id, friend.display_name))} avatarUrl={friend.avatar_url} size="sm" />
-                <span className="min-w-0 flex-1"><span className="block truncate text-xs text-ink">{getDisplayName(friend.id, friend.display_name)}</span><span className="block truncate text-[10px] text-muted">@{friend.username}</span></span>
-                <MessageCircle size={14} className="text-muted" />
-              </button>) : <p className="px-2.5 py-2 text-xs text-muted">Add an APX friend to start a conversation.</p>}
-            </section> : null}
             {loading ? <p className="flex items-center gap-2 p-3 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading conversations…</p> : null}
             {filteredConversations.map((conversation) => (
-              <button key={conversation.id} type="button" title={conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.nickname || conversation.player.display_name}${unreadConversationIds.includes(conversation.id) ? ', unread message' : ''}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
-                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.player.display_name)} avatarUrl={conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-accent" aria-hidden="true" /> : null}</span>
+              <button key={conversation.id} type="button" title={conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}${unreadConversationIds.includes(conversation.id) ? ', unread message' : ''}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
+                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? null : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-accent" aria-hidden="true" /> : null}</span>
                 {selectionMode ? <span className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[9px] ${selectedConversationIds.includes(conversation.id) ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span> : null}
                 {!conversationListCollapsed ? <span className="apx-conversation-details min-w-0 flex-1">
                   <span className="flex min-w-0 items-baseline gap-1.5 truncate">
-                    <span className="truncate text-xs font-medium text-ink">{getDisplayName(conversation.player.id, conversation.nickname || conversation.player.display_name)}</span>
-                    {(getNickname(conversation.player.id) || conversation.nickname) && (getNickname(conversation.player.id) || conversation.nickname)!.toLowerCase() !== conversation.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({conversation.player.display_name})</span> : null}
+                    <span className="truncate text-xs font-medium text-ink">{conversation.is_group ? conversation.title || conversation.participants.map((participant) => getDisplayName(participant.id, participant.display_name)).join(', ') : getDisplayName(conversation.player.id, conversation.nickname || conversation.player.display_name)}</span>
+                    {!conversation.is_group && (getNickname(conversation.player.id) || conversation.nickname) && (getNickname(conversation.player.id) || conversation.nickname)!.toLowerCase() !== conversation.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({conversation.player.display_name})</span> : null}
                   </span>
-                  <span className="block truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : `@${conversation.player.username}`}</span>
+                  <span className="block truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : conversation.is_group ? `${conversation.participants.length + 1} members` : `@${conversation.player.username}`}</span>
                 </span> : null}
               </button>
             ))}
@@ -660,15 +682,14 @@ export function MessagesPage() {
           {active ? <>
             <header className="flex items-center gap-2.5 border-b border-line px-3 py-3 sm:px-4">
               <button type="button" className={`rounded-md px-1.5 py-1 text-xs text-muted md:hidden ${focusRing}`} onClick={() => setMobileChatOpen(false)}>Back</button>
-              <Avatar initials={getInitials(active.player.display_name)} avatarUrl={active.player.avatar_url} />
+              <Avatar initials={getInitials(active.is_group ? activeDisplayName : active.player.display_name)} avatarUrl={active.is_group ? null : active.player.avatar_url} />
               <div className="min-w-0 flex-1">
                 <p className="flex min-w-0 items-baseline gap-1.5">
                   <span className="truncate text-sm font-medium text-ink">{activeDisplayName}</span>
                   {activeNickname && activeNickname.toLowerCase() !== active.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({active.player.display_name})</span> : null}
                 </p>
                 <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="shrink-0 text-[10px] text-muted">@{active.player.username}</span>
-                  <PresenceIndicator status={getPresence(active.player.id)} activityLabel={getPresenceActivity(active.player.id)} animateSurfing />
+                  {active.is_group ? <span className="shrink-0 text-[10px] text-muted">{active.participants.length + 1} members</span> : <><span className="shrink-0 text-[10px] text-muted">@{active.player.username}</span><PresenceIndicator status={getPresence(active.player.id)} activityLabel={getPresenceActivity(active.player.id)} animateSurfing /></>}
                   {activeGameInfo ? <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[10px] text-muted" title={`${activeGame?.is_main ? 'Main game' : 'Recently played'}: ${activeGameInfo.name}`}>
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-soft" aria-hidden="true" />
                     <span className="truncate">{`${activeGame?.is_main ? 'Main game' : 'Last played'} · ${activeGameInfo.name}`}</span>
@@ -684,16 +705,16 @@ export function MessagesPage() {
                 <button type="button" aria-label="Dismiss messaging tip" onClick={dismissMessageHint} className="shrink-0 rounded p-1 text-muted transition hover:text-ink"><X size={13} /></button>
               </div> : null}
               {loadingMessages ? <p className="flex items-center gap-2 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading message history…</p> : null}
-              {!loadingMessages && messages.length === 0 ? <div className="grid min-h-48 place-items-center text-center"><div><MessageCircle className="mx-auto text-accent-soft" size={22} /><p className="mt-2 text-sm text-ink">Start the conversation</p><p className="mt-1 text-xs text-muted">Only you and @{active.player.username} can access these messages.</p></div></div> : null}
+              {!loadingMessages && messages.length === 0 ? <div className="grid min-h-48 place-items-center text-center"><div><MessageCircle className="mx-auto text-accent-soft" size={22} /><p className="mt-2 text-sm text-ink">Start the conversation</p><p className="mt-1 text-xs text-muted">{active.is_group ? 'Only the members of this group can access these messages.' : `Only you and @${active.player.username} can access these messages.`}</p></div></div> : null}
               {messages.map((message, index) => {
                 const previous = messages[index - 1]
                 const sameGroup = Boolean(previous
                   && previous.sender_id === message.sender_id
                   && Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60 * 1000)
-                return <MessageBubble key={message.id} message={message} mine={message.sender_id === user?.id} selfAvatarUrl={profile?.avatar_url} selfDisplayName={profile?.display_name || profile?.username || 'You'} otherDisplayName={activeDisplayName} showGroupStart={!sameGroup} pinned={pinnedMessageIds.includes(message.id)} onPin={() => void togglePin(message)} onReply={() => { setReplyingTo(message); setEditing(null) }} onEdit={() => beginEdit(message)} onDelete={() => void removeMessage(message)} onReact={(emoji) => void react(message, emoji)} />
+                return <MessageBubble key={message.id} message={message} mine={message.sender_id === user?.id} selfAvatarUrl={profile?.avatar_url} selfDisplayName={profile?.display_name || profile?.username || 'You'} otherDisplayName={active.is_group ? message.sender.display_name : activeDisplayName} showGroupStart={!sameGroup} pinned={pinnedMessageIds.includes(message.id)} onPin={() => void togglePin(message)} onReply={() => { setReplyingTo(message); setEditing(null) }} onEdit={() => beginEdit(message)} onDelete={() => void removeMessage(message)} onReact={(emoji) => void react(message, emoji)} />
               })}
               {otherTyping ? <div className="flex items-end gap-2" aria-live="polite" aria-label={`${activeDisplayName} is typing`}>
-                <Avatar initials={getInitials(active.player.display_name)} avatarUrl={active.player.avatar_url} size="sm" />
+                <Avatar initials={getInitials(active.is_group ? activeDisplayName : active.player.display_name)} avatarUrl={active.is_group ? null : active.player.avatar_url} size="sm" />
                 <div className="flex items-center gap-1 rounded-xl border border-line bg-background px-3 py-2 text-xs text-muted">
                   <span>{activeDisplayName} is typing</span>
                   <span className="apx-typing-dots flex gap-0.5" aria-hidden="true"><i className="h-1 w-1 rounded-full bg-accent-soft" /><i className="h-1 w-1 rounded-full bg-accent-soft" /><i className="h-1 w-1 rounded-full bg-accent-soft" /></span>
@@ -718,6 +739,17 @@ export function MessagesPage() {
 
         <aside aria-label={conversationPanel === 'profile' ? 'Player profile' : 'Conversation settings'} className={`${conversationPanel === 'settings' ? 'fixed inset-y-20 right-3 z-40 flex w-[min(88vw,300px)] shadow-2xl xl:static xl:w-auto xl:shadow-none' : 'hidden xl:flex'} min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-card xl:bg-transparent`}>
           {active && conversationPanel === 'profile' ? <div key="player-profile" className="apx-page-enter min-h-0 flex-1 overflow-y-auto">
+            {active.is_group ? <div className="p-4">
+              <div className="grid h-16 w-16 place-items-center rounded-xl border border-line bg-accent-muted text-accent-soft"><Users size={24} /></div>
+              <h2 className="mt-4 break-words text-sm font-semibold text-ink">{activeDisplayName}</h2>
+              <p className="mt-1 text-[11px] text-muted">Group chat · {active.participants.length + 1} members</p>
+              <div className="my-4 border-t border-line" />
+              <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-muted">Members</p>
+              <div className="space-y-1.5">{active.participants.map((participant) => <div key={participant.id} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1">
+                <Avatar initials={getInitials(participant.display_name)} avatarUrl={participant.avatar_url} size="sm" />
+                <div className="min-w-0"><p className="truncate text-xs text-ink">{getDisplayName(participant.id, participant.display_name)}</p><p className="truncate text-[10px] text-muted">@{participant.username}</p></div>
+              </div>)}</div>
+            </div> : <>
             <div className="relative h-24 shrink-0">
               <div className="absolute inset-0 overflow-hidden">
                 {active.player.banner_url
@@ -772,6 +804,7 @@ export function MessagesPage() {
                 <div className="flex flex-wrap gap-1"><span className="rounded-full border border-line px-2 py-1 text-[9px] text-muted">Siege Scrims</span><span className="rounded-full border border-line px-2 py-1 text-[9px] text-muted">APX Night Squad</span></div>
               </section>
             </div>
+            </>}
           </div> : active ? <div key="conversation-settings" className="apx-page-enter flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-2 border-b border-line px-3 py-3"><button type="button" aria-label="Back to player profile" onClick={() => setConversationPanel('profile')} className="rounded p-1 text-muted hover:text-ink"><ArrowLeft size={14} /></button><h2 className="text-xs font-semibold text-ink">Chat settings</h2></div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -799,6 +832,33 @@ export function MessagesPage() {
           </div> : <div className="grid flex-1 place-items-center px-4 text-center"><p className="text-xs leading-5 text-muted">Choose a conversation to view their profile.</p></div>}
         </aside>
       </div>
+      {draftModalOpen ? <div className="fixed inset-0 z-[80] grid place-items-center bg-black/65 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraftModalOpen(false) }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="new-chat-title" className="w-full max-w-md overflow-hidden rounded-xl border border-line bg-card shadow-2xl" onKeyDown={(event) => { if (event.key === 'Escape') setDraftModalOpen(false) }}>
+          <header className="flex items-start justify-between border-b border-line px-5 py-4">
+            <div><h2 id="new-chat-title" className="text-base font-semibold text-ink">New chat</h2><p className="mt-1 text-xs text-muted">Choose one friend for a direct chat or several for a group.</p></div>
+            <button type="button" aria-label="Close new chat" onClick={() => setDraftModalOpen(false)} className={`grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-white/5 hover:text-ink ${focusRing}`}><X size={16} /></button>
+          </header>
+          <div className="p-4">
+            <input autoFocus className={`${field} h-10`} value={draftQuery} onChange={(event) => setDraftQuery(event.target.value)} placeholder="Search friends" aria-label="Search friends" />
+            <p className="mb-2 mt-3 text-[10px] font-medium uppercase tracking-wider text-muted">Friends without an existing chat</p>
+            <div className="max-h-72 min-h-24 space-y-1 overflow-y-auto">
+              {draftableFriends.map((friend) => {
+                const selected = draftSelectedIds.includes(friend.id)
+                return <button key={friend.id} type="button" aria-pressed={selected} onClick={() => setDraftSelectedIds((current) => selected ? current.filter((id) => id !== friend.id) : [...current, friend.id])} className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${selected ? 'border-accent/60 bg-accent-muted' : 'border-transparent hover:bg-white/[0.04]'} ${focusRing}`}>
+                  <Avatar initials={getInitials(getDisplayName(friend.id, friend.display_name))} avatarUrl={friend.avatar_url} size="sm" />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm text-ink">{getDisplayName(friend.id, friend.display_name)}</span><span className="block truncate text-[11px] text-muted">@{friend.username}</span></span>
+                  <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${selected ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`}><Check size={13} /></span>
+                </button>
+              })}
+              {draftableFriends.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted">{friends.length === 0 ? 'You do not have any APX friends yet.' : 'No friends without an existing chat match that search.'}</p> : null}
+            </div>
+          </div>
+          <footer className="flex items-center justify-between border-t border-line px-5 py-3">
+            <span className="text-xs text-muted">{draftSelectedIds.length} selected</span>
+            <div className="flex gap-2"><button type="button" onClick={() => setDraftModalOpen(false)} className={`${secondaryButton} h-9 px-3 text-xs`}>Cancel</button><button type="button" disabled={!draftSelectedIds.length || busy} onClick={() => void createDraftConversation()} className={`${primaryButton} h-9 px-3 text-xs disabled:opacity-45`}>{busy ? <LoaderCircle size={13} className="animate-spin" /> : draftSelectedIds.length > 1 ? <Users size={13} /> : <MessageCircle size={13} />}{draftSelectedIds.length > 1 ? 'Create group' : 'Start chat'}</button></div>
+          </footer>
+        </section>
+      </div> : null}
     </div>
   )
 }

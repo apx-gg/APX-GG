@@ -24,6 +24,9 @@ export type DirectMessage = {
 export type DirectConversation = {
   id: string
   updated_at: string
+  is_group: boolean
+  title: string | null
+  participants: Array<Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'>>
   player: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url' | 'banner_url' | 'bio' | 'created_at'>
   friend_since: string | null
   nickname: string | null
@@ -45,7 +48,7 @@ export type DirectMessageNotificationPreview = {
   deleted: boolean
 }
 
-type ConversationRow = { id: string; user_one_id: string; user_two_id: string; updated_at: string }
+type ConversationRow = { id: string; user_one_id: string; user_two_id: string; updated_at: string; conversation_type?: 'direct' | 'group'; title?: string | null }
 type MessageRow = Omit<DirectMessage, 'sender' | 'reactions' | 'reply_to_body'> & {
   sender: DirectMessage['sender'] | DirectMessage['sender'][]
 }
@@ -60,6 +63,10 @@ function client() {
 }
 
 function handleError(error: { code?: string; message: string }, context: string): never {
+  if ((error.code === 'PGRST202' || error.code === 'PGRST204' || error.code === 'PGRST205' || error.code === '42703' || error.code === '42P01')
+    && /group|conversation_type|conversation_members|create_apx_group/i.test(error.message)) {
+    throw new Error('Group chats are not configured yet. Review and apply the APX group conversations migration.')
+  }
   if ((error.code === '42P01' || error.code === 'PGRST205') && /apx_direct_(conversation_preferences|message_pins)/i.test(error.message)) {
     throw new Error('Chat settings are not configured yet. Review and apply the APX chat preferences migration.')
   }
@@ -76,25 +83,52 @@ function normalizePlayer(player: DirectMessage['sender'] | DirectMessage['sender
 
 export async function loadDirectConversations(userId: string): Promise<DirectConversation[]> {
   const db = client()
-  const [left, right] = await Promise.all([
-    db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at').eq('user_one_id', userId),
-    db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at').eq('user_two_id', userId),
+  let [left, right, memberships] = await Promise.all([
+    db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at,conversation_type,title').eq('user_one_id', userId),
+    db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at,conversation_type,title').eq('user_two_id', userId),
+    db.from('apx_direct_conversation_members').select('conversation_id,user_id').eq('user_id', userId),
   ])
+  const missingGroupSchema = [left.error, right.error, memberships.error].some((error) =>
+    error && ['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code ?? '')
+    && /apx_direct_conversation_members|conversation_type|title/i.test(error.message),
+  )
+  if (missingGroupSchema) {
+    const [legacyLeft, legacyRight] = await Promise.all([
+      db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at').eq('user_one_id', userId),
+      db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at').eq('user_two_id', userId),
+    ])
+    left = legacyLeft as typeof left
+    right = legacyRight as typeof right
+    memberships = { data: [], error: null } as unknown as typeof memberships
+  }
   if (left.error) handleError(left.error, 'Could not load conversations')
   if (right.error) handleError(right.error, 'Could not load conversations')
-  const rows = [...(left.data ?? []), ...(right.data ?? [])] as ConversationRow[]
-  rows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
-  if (!rows.length) return []
+  const groupIds = (memberships.data ?? []).map((row) => row.conversation_id)
+  if (memberships.error && memberships.error.code !== '42P01' && memberships.error.code !== 'PGRST205') handleError(memberships.error, 'Could not load group conversations')
+  const groupsResult = groupIds.length
+    ? await db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at,conversation_type,title').in('id', groupIds).eq('conversation_type', 'group')
+    : { data: [], error: null }
+  if (groupsResult.error) handleError(groupsResult.error, 'Could not load group conversations')
+  const rows = [...(left.data ?? []), ...(right.data ?? []), ...(groupsResult.data ?? [])] as ConversationRow[]
+  const uniqueRows = [...new Map(rows.map((row) => [row.id, row])).values()]
+  uniqueRows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+  if (!uniqueRows.length) return []
 
-  const otherIds = rows.map((row) => row.user_one_id === userId ? row.user_two_id : row.user_one_id)
-  const conversationIds = rows.map((row) => row.id)
+  const directRows = uniqueRows.filter((row) => row.conversation_type !== 'group')
+  const otherIds = directRows.map((row) => row.user_one_id === userId ? row.user_two_id : row.user_one_id)
+  const conversationIds = uniqueRows.map((row) => row.id)
+  const groupParticipantRows = groupIds.length
+    ? await db.from('apx_direct_conversation_members').select('conversation_id,user_id').in('conversation_id', groupIds)
+    : { data: [], error: null }
+  if (groupParticipantRows.error) handleError(groupParticipantRows.error, 'Could not load group members')
+  const groupOtherIds = [...new Set((groupParticipantRows.data ?? []).map((row) => row.user_id).filter((id) => id !== userId))]
   const [extendedPlayers, messages, friendshipsAsFirst, friendshipsAsSecond] = await Promise.all([
-    db.from('profiles').select('id,username,display_name,avatar_url,banner_url,bio,created_at').in('id', otherIds),
+    db.from('profiles').select('id,username,display_name,avatar_url,banner_url,bio,created_at').in('id', [...new Set([...otherIds, ...groupOtherIds])]),
     db.from('apx_direct_messages')
       .select('id,conversation_id,sender_id,body,created_at,edited_at,deleted_at,reply_to_id,attachment_path,attachment_mime,attachment_name,attachment_size,sender:profiles!apx_direct_messages_sender_id_fkey(id,username,display_name,avatar_url)')
       .in('conversation_id', conversationIds).order('created_at', { ascending: false }),
-    db.from('friendships').select('user_one_id,user_two_id,created_at').eq('user_one_id', userId).in('user_two_id', otherIds),
-    db.from('friendships').select('user_one_id,user_two_id,created_at').eq('user_two_id', userId).in('user_one_id', otherIds),
+    otherIds.length ? db.from('friendships').select('user_one_id,user_two_id,created_at').eq('user_one_id', userId).in('user_two_id', otherIds) : Promise.resolve({ data: [], error: null }),
+    otherIds.length ? db.from('friendships').select('user_one_id,user_two_id,created_at').eq('user_two_id', userId).in('user_one_id', otherIds) : Promise.resolve({ data: [], error: null }),
   ])
   let playerRows: Array<Record<string, unknown>> = (extendedPlayers.data ?? []) as unknown as Array<Record<string, unknown>>
   let playerError = extendedPlayers.error
@@ -140,13 +174,36 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
       reactions: [],
     })
   }
-  return rows.flatMap((row) => {
+  return uniqueRows.flatMap<DirectConversation>((row) => {
+    if (row.conversation_type === 'group') {
+      const participants = (groupParticipantRows.data ?? [])
+        .filter((member) => member.conversation_id === row.id)
+        .map((member) => playersById.get(member.user_id))
+        .filter((player): player is NonNullable<typeof player> => Boolean(player))
+      const preference = preferencesByConversationId.get(row.id)
+      if (preference?.hidden_at || !participants.length) return []
+      return [{
+        id: row.id,
+        updated_at: row.updated_at,
+        is_group: true,
+        title: row.title ?? null,
+        participants,
+        player: { ...participants[0], banner_url: null, bio: null, created_at: new Date().toISOString() },
+        friend_since: null,
+        nickname: null,
+        muted_until: preference?.muted_until ?? null,
+        last_message: latestByConversation.get(row.id) ?? null,
+      }]
+    }
     const playerId = row.user_one_id === userId ? row.user_two_id : row.user_one_id
     const player = playersById.get(playerId)
     const preference = preferencesByConversationId.get(row.id)
     return player && !preference?.hidden_at ? [{
       id: row.id,
       updated_at: row.updated_at,
+      is_group: false,
+      title: null,
+      participants: player ? [player] : [],
       player,
       friend_since: friendSinceByPlayerId.get(playerId) ?? null,
       nickname: preference?.nickname ?? null,
@@ -384,6 +441,15 @@ export async function searchDirectMessages(query: string): Promise<DirectMessage
 export async function startDirectConversation(otherUserId: string): Promise<string> {
   const { data, error } = await client().rpc('get_or_create_apx_direct_conversation', { p_other_user_id: otherUserId })
   if (error) handleError(error, 'Could not start conversation')
+  return data as string
+}
+
+export async function startGroupConversation(memberIds: string[], title?: string | null): Promise<string> {
+  const { data, error } = await client().rpc('create_apx_group_conversation', {
+    p_member_ids: memberIds,
+    p_title: title?.trim() || null,
+  })
+  if (error) handleError(error, 'Could not start group chat')
   return data as string
 }
 
