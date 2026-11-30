@@ -2,18 +2,18 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
-import { demoUser, friends, notifications, posts as seedPosts, threads as seedThreads } from '../data/library.ts'
+import { demoUser, friends, posts as seedPosts } from '../data/library.ts'
 import { useAuth } from './AuthContext.tsx'
+import { installNotificationSoundUnlock } from '../lib/notificationSound.ts'
 import type {
   AnalysisPreset,
   AppNotification,
-  ChatMessage,
-  ChatThread,
   Comment,
   Friend,
   GameId,
@@ -43,29 +43,28 @@ type AppStateValue = {
   notifications: AppNotification[]
   readNotificationIds: string[]
   markNotificationRead: (id: string) => void
-  markAllNotificationsRead: () => void
+  markAllNotificationsRead: (ids?: string[]) => void
   notificationsEnabled: boolean
   setNotificationsEnabled: (enabled: boolean) => void
+  notificationSoundEnabled: boolean
+  setNotificationSoundEnabled: (enabled: boolean) => void
   sidebarOpen: boolean
   setSidebarOpen: (open: boolean) => void
   joinedCommunityIds: string[]
   toggleCommunity: (id: string) => void
-  threads: ChatThread[]
-  ensureThread: (friendId: string) => void
-  sendMessage: (threadId: string, body: string) => void
   notice: string | null
   pushNotice: (message: string) => void
+  notificationNotice: { message: string; preview?: string; href?: string } | null
+  pushNotificationNotice: (message: string, preview?: string, href?: string) => void
+  dismissNotificationNotice: () => void
   sessionCommentCount: number
 }
 
 const AppStateContext = createContext<AppStateValue | null>(null)
+const notifications: AppNotification[] = []
 
 function clonePosts(source: Post[]): Post[] {
   return source.map((post) => ({ ...post, comments: post.comments.map((comment) => ({ ...comment })) }))
-}
-
-function cloneThreads(source: ChatThread[]): ChatThread[] {
-  return source.map((thread) => ({ ...thread, messages: thread.messages.map((message) => ({ ...message })) }))
 }
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
@@ -82,17 +81,47 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [reportsOpened, setReportsOpened] = useState(0)
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>([])
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
+  const [notificationSoundEnabled, setNotificationSoundState] = useState(() => {
+    try {
+      return typeof window === 'undefined' || window.localStorage.getItem('apx-notification-sound') !== 'false'
+    } catch {
+      return true
+    }
+  })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [joinedCommunityIds, setJoinedCommunityIds] = useState<string[]>([])
-  const [threads, setThreads] = useState<ChatThread[]>(() => cloneThreads(seedThreads))
   const [notice, setNotice] = useState<string | null>(null)
+  const [notificationNotice, setNotificationNotice] = useState<{ message: string; preview?: string; href?: string } | null>(null)
   const [sessionCommentCount, setSessionCommentCount] = useState(0)
   const noticeTimer = useRef<number | null>(null)
+  const notificationNoticeTimer = useRef<number | null>(null)
+
+  useEffect(() => installNotificationSoundUnlock(), [])
+
+  const setNotificationSoundEnabled = useCallback((enabled: boolean) => {
+    setNotificationSoundState(enabled)
+    try {
+      window.localStorage.setItem('apx-notification-sound', String(enabled))
+    } catch {
+      // The setting remains active for this session if browser storage is blocked.
+    }
+  }, [])
 
   const pushNotice = useCallback((message: string) => {
     setNotice(message)
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(null), 3400)
+  }, [])
+
+  const pushNotificationNotice = useCallback((message: string, preview?: string, href?: string) => {
+    setNotificationNotice({ message, preview, href })
+    if (notificationNoticeTimer.current !== null) window.clearTimeout(notificationNoticeTimer.current)
+    notificationNoticeTimer.current = window.setTimeout(() => setNotificationNotice(null), 5000)
+  }, [])
+
+  const dismissNotificationNotice = useCallback(() => {
+    setNotificationNotice(null)
+    if (notificationNoticeTimer.current !== null) window.clearTimeout(notificationNoticeTimer.current)
   }, [])
 
   const selectGame = useCallback((id: GameId) => setSelectedGameId(id), [])
@@ -170,8 +199,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setReadNotificationIds((current) => (current.includes(id) ? current : [...current, id]))
   }, [])
 
-  const markAllNotificationsRead = useCallback(() => {
-    setReadNotificationIds(notifications.map((item) => item.id))
+  const markAllNotificationsRead = useCallback((ids?: string[]) => {
+    setReadNotificationIds((current) => [...new Set([...current, ...(ids ?? notifications.map((item) => item.id))])])
   }, [])
 
   const toggleCommunity = useCallback((id: string) => {
@@ -179,41 +208,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     )
   }, [])
-
-  const ensureThread = useCallback((friendId: string) => {
-    setThreads((current) => {
-      if (current.some((thread) => thread.id === friendId)) return current
-      const friend = friends.find((item) => item.id === friendId)
-      if (!friend) return current
-      const created: ChatThread = {
-        id: friend.id,
-        username: friend.username,
-        initials: friend.initials,
-        avatarUrl: friend.avatarUrl,
-        messages: [],
-      }
-      return [...current, created]
-    })
-  }, [])
-
-  const sendMessage = useCallback((threadId: string, body: string) => {
-    const trimmed = body.trim()
-    if (!trimmed) return
-    const message: ChatMessage = {
-      id: crypto.randomUUID(),
-      author: signedInUsername,
-      avatarUrl: profile?.avatar_url,
-      body: trimmed,
-      timeLabel: 'Now',
-      mine: true,
-      sessionOnly: true,
-    }
-    setThreads((current) =>
-      current.map((thread) =>
-        thread.id === threadId ? { ...thread, messages: [...thread.messages, message] } : thread,
-      ),
-    )
-  }, [profile?.avatar_url, signedInUsername])
 
   const value = useMemo<AppStateValue>(
     () => ({
@@ -242,15 +236,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       markAllNotificationsRead,
       notificationsEnabled,
       setNotificationsEnabled,
+      notificationSoundEnabled,
+      setNotificationSoundEnabled,
       sidebarOpen,
       setSidebarOpen,
       joinedCommunityIds,
       toggleCommunity,
-      threads,
-      ensureThread,
-      sendMessage,
       notice,
       pushNotice,
+      notificationNotice,
+      pushNotificationNotice,
+      dismissNotificationNotice,
       sessionCommentCount,
     }),
     [
@@ -277,14 +273,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       notificationsEnabled,
+      notificationSoundEnabled,
+      setNotificationSoundEnabled,
       sidebarOpen,
       joinedCommunityIds,
       toggleCommunity,
-      threads,
-      ensureThread,
-      sendMessage,
       notice,
       pushNotice,
+      notificationNotice,
+      pushNotificationNotice,
+      dismissNotificationNotice,
       sessionCommentCount,
     ],
   )

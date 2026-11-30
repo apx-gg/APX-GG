@@ -1,7 +1,5 @@
 import type {
   AnalysisRecord,
-  AppNotification,
-  ChatThread,
   CommunityGroup,
   DemoUser,
   Friend,
@@ -11,6 +9,16 @@ import type {
   Post,
   SampleClip,
 } from '../types/index.ts'
+import siegeCover from '../assets/games/siege.jpg'
+import cs2Cover from '../assets/games/cs2.jpg'
+import apexCover from '../assets/games/apex.jpg'
+import callOfDutyCover from '../assets/games/call-of-duty.jpg'
+import theFinalsCover from '../assets/games/the-finals.jpg'
+import fragpunkCover from '../assets/games/fragpunk.jpg'
+import overwatchCover from '../assets/games/overwatch-2.jpg'
+import pubgCover from '../assets/games/pubg.jpg'
+import rocketLeagueCover from '../assets/games/rocket-league.jpg'
+import dotaCover from '../assets/games/dota-2.jpg'
 
 /**
  * Hand-written demonstration library.
@@ -27,15 +35,16 @@ export const demoUser: DemoUser = {
 export const games: Game[] = [
   {
     id: 'siege',
-    name: 'Rainbow Six Siege',
+    name: 'Rainbow Six Siege X',
     shortName: 'Siege',
     genre: 'Tactical',
     accent: '#C4A574',
     blurb: 'Site executes, trades, and information.',
+    coverImage: siegeCover,
   },
   {
     id: 'valorant',
-    name: 'Valorant',
+    name: 'VALORANT',
     shortName: 'Valorant',
     genre: 'Tactical',
     accent: '#E26D73',
@@ -48,6 +57,7 @@ export const games: Game[] = [
     genre: 'Tactical',
     accent: '#D7A15A',
     blurb: 'Utility timing and openings.',
+    coverImage: cs2Cover,
   },
   {
     id: 'apex',
@@ -56,6 +66,86 @@ export const games: Game[] = [
     genre: 'Battle royale',
     accent: '#D06A4F',
     blurb: 'Fights, third parties, and resets.',
+    coverImage: apexCover,
+  },
+  {
+    id: 'call_of_duty',
+    name: 'Call of Duty',
+    shortName: 'CoD',
+    genre: 'FPS',
+    accent: '#8A9B72',
+    blurb: 'Black Ops 7, Warzone, gunfights, and team tempo.',
+    coverImage: callOfDutyCover,
+  },
+  {
+    id: 'fortnite',
+    name: 'Fortnite',
+    shortName: 'Fortnite',
+    genre: 'Battle royale',
+    accent: '#63A9FF',
+    blurb: 'Builds, edits, rotations, and endgame decisions.',
+  },
+  {
+    id: 'overwatch2',
+    name: 'Overwatch 2',
+    shortName: 'Overwatch',
+    genre: 'Hero shooter',
+    accent: '#F5A623',
+    blurb: 'Team fights, hero matchups, and objective timing.',
+    coverImage: overwatchCover,
+  },
+  {
+    id: 'rocket_league',
+    name: 'Rocket League',
+    shortName: 'Rocket League',
+    genre: 'Sports',
+    accent: '#31A8E0',
+    blurb: 'Rotations, mechanics, and team pressure.',
+    coverImage: rocketLeagueCover,
+  },
+  {
+    id: 'pubg',
+    name: 'PUBG: Battlegrounds',
+    shortName: 'PUBG',
+    genre: 'Battle royale',
+    accent: '#E1A448',
+    blurb: 'Positioning, rotations, and squad fights.',
+    coverImage: pubgCover,
+  },
+  {
+    id: 'the_finals',
+    name: 'THE FINALS',
+    shortName: 'FINALS',
+    genre: 'FPS',
+    accent: '#69B8A0',
+    blurb: 'Objective pressure, roles, and resets.',
+    coverImage: theFinalsCover,
+  },
+  {
+    id: 'fragpunk',
+    name: 'FragPunk',
+    shortName: 'FragPunk',
+    genre: 'Tactical',
+    accent: '#E46FA6',
+    blurb: 'Tactical rounds and shard-powered plays.',
+    coverImage: fragpunkCover,
+  },
+  {
+    id: 'league_of_legends',
+    name: 'League of Legends',
+    shortName: 'League',
+    genre: 'MOBA',
+    accent: '#C49A53',
+    blurb: 'Laning, objective control, and team fights.',
+  },
+  {
+    id: 'dota2',
+    name: 'Dota 2',
+    shortName: 'Dota 2',
+    genre: 'MOBA',
+    accent: '#C64D3C',
+    blurb: 'Drafts, map control, and coordinated fights.',
+    coverImage: dotaCover,
   },
 ]
 
@@ -226,30 +316,6 @@ export const friends: Friend[] = [
   { id: 'quiet', username: 'quietframe', initials: 'QF', status: 'offline', detail: 'Offline · sample account' },
 ]
 
-export const notifications: AppNotification[] = [
-  {
-    id: 'note-comment',
-    title: 'nova.line commented',
-    body: 'Sample comment on a demonstration post. No live activity is connected.',
-    timeLabel: '8m',
-    href: '/social',
-  },
-  {
-    id: 'note-report',
-    title: 'Sample report is ready to view',
-    body: 'The Clubhouse garage note is hand-written demo copy, not an analysis result.',
-    timeLabel: '1h',
-    href: '/history',
-  },
-  {
-    id: 'note-message',
-    title: 'hex.ctrl sent a message',
-    body: 'Open the sample thread. Messages stay in this session only.',
-    timeLabel: '3h',
-    href: '/messages?thread=hex',
-  },
-]
-
 export const briefs: IntelBrief[] = [
   {
     id: 'intel-siege',
@@ -302,42 +368,6 @@ export const communities: CommunityGroup[] = [
     gameId: 'cs2',
     membersLabel: 'Sample group',
     description: 'Utility timing and mid-round calls. The join button is session-only.',
-  },
-]
-
-export const threads: ChatThread[] = [
-  {
-    id: 'nova',
-    username: 'nova.line',
-    initials: 'NL',
-    messages: [
-      {
-        id: 'msg-nova-1',
-        author: 'nova.line',
-        body: 'Can you look at the A main duel when you have a minute? It is a sample thread.',
-        timeLabel: 'Yesterday',
-      },
-      {
-        id: 'msg-nova-2',
-        author: 'kai.mercer',
-        body: 'I can. I will mark the head line. This reply is also demonstration copy.',
-        timeLabel: 'Yesterday',
-        mine: true,
-      },
-    ],
-  },
-  {
-    id: 'hex',
-    username: 'hex.ctrl',
-    initials: 'HC',
-    messages: [
-      {
-        id: 'msg-hex-1',
-        author: 'hex.ctrl',
-        body: 'Was the Mirage smoke late, or did the angle never close?',
-        timeLabel: '2h',
-      },
-    ],
   },
 ]
 

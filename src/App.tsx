@@ -4,7 +4,9 @@ import { AppStateProvider } from './context/AppState.tsx'
 import { AppShell } from './layout/AppShell.tsx'
 import { navigation } from './layout/navigation.ts'
 import { HomePage } from './pages/HomePage.tsx'
-import { FriendsPanel } from './components/FriendsPanel.tsx'
+import { FriendsPage } from './pages/FriendsPage.tsx'
+import { SocialPage } from './pages/SocialPage.tsx'
+import { PublicPlayerPage } from './pages/PublicPlayerPage.tsx'
 import { MessagesPage } from './pages/MessagesPage.tsx'
 import { ProfilePage } from './pages/ProfilePage.tsx'
 import { SectionPlaceholder } from './pages/SectionPlaceholder.tsx'
@@ -41,12 +43,15 @@ function App() {
                       key={item.to}
                       path={item.to.slice(1)}
                     element={item.to === '/friends'
-                      ? <FriendsPanel variant="page" />
-                      : item.to === '/messages'
+                      ? <FriendsPage />
+                      : item.to === '/social'
+                        ? <SocialPage />
+                        : item.to === '/messages'
                         ? <MessagesPage />
                         : <SectionPlaceholder title={item.label} />}
                     />
                   ))}
+                <Route path="players/:username" element={<PublicPlayerPage />} />
                 <Route path="settings" element={<SecuritySettingsPage />} />
                 <Route path="settings/security" element={<SecuritySettingsPage />} />
                 <Route path="profile" element={<ProfilePage />} />

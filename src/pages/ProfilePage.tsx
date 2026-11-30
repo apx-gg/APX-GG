@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { ImagePlus, LoaderCircle, Trash2, Upload } from 'lucide-react'
-import { Avatar } from '../components/Avatar.tsx'
+import { Check, LoaderCircle, ShieldAlert, Upload } from 'lucide-react'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { useAuth } from '../context/AuthContext.tsx'
 import { AVATAR_BUCKET } from '../lib/avatar.ts'
 import { supabase } from '../lib/supabase.ts'
-import { card, primaryButton, secondaryButton } from '../styles/ui.ts'
+import { card, primaryButton } from '../styles/ui.ts'
+import { GameManager } from '../components/GameManager.tsx'
+import { PresenceSettings } from '../components/PresenceSettings.tsx'
+import { ProfileBannerSettings } from '../components/ProfileBannerSettings.tsx'
+import { Modal } from '../components/Modal.tsx'
+import { ProfileBioSettings } from '../components/ProfileBioSettings.tsx'
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -31,7 +35,7 @@ function getOwnAvatarContentType(path: string, userId: string): string | null {
 }
 
 export function ProfilePage() {
-  const { user, profile, refreshProfile } = useAuth()
+  const { user, profile, profileLoading, refreshProfile } = useAuth()
   const [source, setSource] = useState<HTMLImageElement | null>(null)
   const [objectUrl, setObjectUrl] = useState<string | null>(null)
   const [positionX, setPositionX] = useState(50)
@@ -41,7 +45,74 @@ export function ProfilePage() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const previewRef = useRef<HTMLCanvasElement>(null)
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null)
+  const [draggingPicture, setDraggingPicture] = useState(false)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+  const avatarPickerApprovedRef = useRef(false)
+  const policyAcknowledgedRef = useRef(false)
+  const [policyOpen, setPolicyOpen] = useState(false)
+  const [policyAccepted, setPolicyAccepted] = useState(false)
+  const [policyAcknowledged, setPolicyAcknowledged] = useState(false)
+  const [pendingImageAction, setPendingImageAction] = useState<(() => void) | null>(null)
   const currentAvatar = profile?.avatar_url ?? null
+  const userId = user?.id
+
+  useEffect(() => {
+    if (!userId) {
+      policyAcknowledgedRef.current = false
+      setPolicyAcknowledged(false)
+      return
+    }
+    try {
+      const accepted = localStorage.getItem(`apx-profile-image-policy:${userId}`) === 'accepted'
+      policyAcknowledgedRef.current = accepted
+      setPolicyAcknowledged(accepted)
+    } catch {
+      policyAcknowledgedRef.current = false
+      setPolicyAcknowledged(false)
+    }
+  }, [userId])
+
+  function openAvatarPicker() {
+    avatarPickerApprovedRef.current = true
+    avatarInputRef.current?.click()
+  }
+
+  function requestImageChange(openPicker: () => void) {
+    if (!user) return
+    if (policyAcknowledgedRef.current) {
+      openPicker()
+      return
+    }
+    try {
+      if (localStorage.getItem(`apx-profile-image-policy:${user.id}`) === 'accepted') {
+        policyAcknowledgedRef.current = true
+        setPolicyAcknowledged(true)
+        openPicker()
+        return
+      }
+    } catch {
+      // If browser storage is disabled, this browser session can still acknowledge.
+    }
+    setPolicyAccepted(false)
+    setPendingImageAction(() => openPicker)
+    setPolicyOpen(true)
+  }
+
+  function acceptImagePolicy() {
+    if (!user || !policyAccepted) return
+    try {
+      localStorage.setItem(`apx-profile-image-policy:${user.id}`, 'accepted')
+    } catch {
+      // Keep the acknowledgment for this page session if storage is unavailable.
+    }
+    policyAcknowledgedRef.current = true
+    setPolicyAcknowledged(true)
+    const openPicker = pendingImageAction
+    setPendingImageAction(null)
+    setPolicyOpen(false)
+    openPicker?.()
+  }
 
   useEffect(() => {
     if (!objectUrl) {
@@ -92,6 +163,38 @@ export function ProfilePage() {
     setPositionY(50)
     setZoom(1)
     setSource(null)
+  }
+
+  function startPictureDrag(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragStartRef.current = { x: event.clientX, y: event.clientY }
+    setDraggingPicture(true)
+  }
+
+  function movePictureDrag(event: React.PointerEvent<HTMLCanvasElement>) {
+    const previous = dragStartRef.current
+    const canvas = previewRef.current
+    if (!previous || !source || !canvas) return
+    const rect = canvas.getBoundingClientRect()
+    const scale = Math.max(PREVIEW_SIZE / source.naturalWidth, PREVIEW_SIZE / source.naturalHeight) * zoom
+    const overflowX = Math.max(0, source.naturalWidth * scale - PREVIEW_SIZE)
+    const overflowY = Math.max(0, source.naturalHeight * scale - PREVIEW_SIZE)
+    const deltaX = (event.clientX - previous.x) * PREVIEW_SIZE / rect.width
+    const deltaY = (event.clientY - previous.y) * PREVIEW_SIZE / rect.height
+    if (overflowX > 0) setPositionX((value) => Math.max(0, Math.min(100, value - deltaX / overflowX * 100)))
+    if (overflowY > 0) setPositionY((value) => Math.max(0, Math.min(100, value - deltaY / overflowY * 100)))
+    dragStartRef.current = { x: event.clientX, y: event.clientY }
+  }
+
+  function finishPictureDrag() {
+    dragStartRef.current = null
+    setDraggingPicture(false)
+  }
+
+  function zoomPictureWithWheel(event: React.WheelEvent<HTMLCanvasElement>) {
+    event.preventDefault()
+    setZoom((value) => Math.max(1, Math.min(3, value * (event.deltaY < 0 ? 1.06 : 0.94))))
   }
 
   async function savePicture() {
@@ -214,40 +317,41 @@ export function ProfilePage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader eyebrow="ACCOUNT" title="Profile settings" description="Manage the picture players see across APX.GG." />
-      <section className={`${card} p-4 sm:p-6`}>
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-          <Avatar initials={profile?.username.slice(0, 2).toUpperCase() ?? 'AP'} avatarUrl={profile?.avatar_url} apxFallback />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-ink">{profile?.display_name}</p>
-            <p className="mt-1 text-sm text-muted">@{profile?.username}</p>
-            <p className="mt-2 text-xs text-muted">JPG, PNG, or WebP · up to 5 MiB</p>
-          </div>
-          {currentAvatar ? (
-            <button type="button" className={secondaryButton} disabled={busy} onClick={() => void removePicture()}>
-              <Trash2 size={15} /> Remove picture
-            </button>
-          ) : null}
-        </div>
-
-        <div className="mt-6 border-t border-line pt-5">
-          <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line px-4 text-sm text-ink transition-colors hover:border-accent-soft/50 hover:bg-white/[0.03]">
-            <ImagePlus size={16} />
-            {currentAvatar ? 'Choose a replacement' : 'Choose a profile picture'}
-            <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => selectFile(event.target.files?.[0])} />
-          </label>
-        </div>
+    <div className="mx-auto max-w-4xl space-y-3">
+      <PageHeader eyebrow="ACCOUNT" title="Profile settings" description="Shape how players see you across APX.GG." />
+      <section className={`${card} p-3 sm:p-4`}>
+        <ProfileBannerSettings
+          onRequestImageChange={requestImageChange}
+          onRequestAvatarChange={() => requestImageChange(openAvatarPicker)}
+          onRemoveAvatar={() => void removePicture()}
+          avatarBusy={busy}
+          showFirstTimeImageInfo={!policyAcknowledged}
+        />
+        <input
+          ref={avatarInputRef}
+          className="sr-only"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onClick={(event) => {
+            if (avatarPickerApprovedRef.current) avatarPickerApprovedRef.current = false
+            else {
+              event.preventDefault()
+              requestImageChange(openAvatarPicker)
+            }
+          }}
+          onChange={(event) => { selectFile(event.target.files?.[0]); event.currentTarget.value = '' }}
+        />
 
         {source ? (
-          <div className="mt-5 grid gap-5 md:grid-cols-[minmax(0,1fr)_220px] md:items-center">
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_200px] md:items-center">
             <div className="space-y-4">
               <label className="block space-y-2 text-sm text-ink">
-                Zoom
+                Zoom · scroll over the preview to adjust
                 <input className="w-full accent-accent" type="range" min="1" max="3" step="0.01" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} />
               </label>
               <label className="block space-y-2 text-sm text-ink">
-                Reposition horizontally
+                Horizontal position · drag the image to move it
                 <input className="w-full accent-accent" type="range" min="0" max="100" value={positionX} onChange={(event) => setPositionX(Number(event.target.value))} />
               </label>
               <label className="block space-y-2 text-sm text-ink">
@@ -257,20 +361,44 @@ export function ProfilePage() {
             </div>
             <div className="space-y-3 text-center">
               <p className="text-xs text-muted">Preview</p>
-              <canvas ref={previewRef} className="mx-auto aspect-square w-44 rounded-full border border-line bg-background object-cover" aria-label="Cropped profile picture preview" />
+              <canvas
+                ref={previewRef}
+                className={`mx-auto aspect-square w-44 touch-none rounded-full border border-line bg-background object-cover ${draggingPicture ? 'cursor-grabbing' : 'cursor-grab'}`}
+                aria-label="Drag to reposition the profile picture. Scroll over the preview to zoom."
+                onPointerDown={startPictureDrag}
+                onPointerMove={movePictureDrag}
+                onPointerUp={finishPictureDrag}
+                onPointerCancel={finishPictureDrag}
+                onWheel={zoomPictureWithWheel}
+              />
               <button type="button" className={`${primaryButton} w-full`} disabled={busy} onClick={() => void savePicture()}>
                 {busy ? <LoaderCircle size={15} className="animate-spin" /> : <Upload size={15} />}
                 {busy ? 'Saving…' : 'Save picture'}
               </button>
             </div>
           </div>
+          </div>
         ) : null}
 
         {error ? <p role="alert" className="mt-4 text-sm text-rose-300">{error}</p> : null}
         {notice ? <p role="status" className="mt-4 text-sm text-emerald-300">{notice}</p> : null}
-        {!source && !currentAvatar ? <p className="mt-4 text-sm text-muted">Your APX avatar will use your initials until you add a picture.</p> : null}
       </section>
-      <p className="mt-3 text-xs leading-5 text-muted">Your crop is processed in this browser and saved as a square WebP image. Profile pictures are visible to anyone who can view a shared APX profile.</p>
+      <ProfileBioSettings key={`${profile?.id ?? 'pending'}:${profileLoading}`} />
+      {policyOpen ? (
+        <Modal title="APX profile image policy" onClose={() => { setPolicyOpen(false); setPendingImageAction(null) }}>
+          <div className="flex items-start gap-3 rounded-lg border border-line bg-background/70 p-3">
+            <ShieldAlert size={18} className="mt-0.5 shrink-0 text-accent-soft" />
+            <p className="text-sm leading-6 text-ink">APX does not condone racism, sexual harassment, or lewd images as profile pictures or banners. Prohibited uploads are subject to immediate flagging and may result in losing profile picture and banner privileges.</p>
+          </div>
+          <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-muted">
+            <input type="checkbox" checked={policyAccepted} onChange={(event) => setPolicyAccepted(event.target.checked)} className="h-4 w-4 accent-violet-500" />
+            I understand
+          </label>
+          <button type="button" disabled={!policyAccepted} className={`${primaryButton} mt-4 w-full`} onClick={acceptImagePolicy}><Check size={15} />I understand and continue</button>
+        </Modal>
+      ) : null}
+      <GameManager />
+      <PresenceSettings />
     </div>
   )
 }

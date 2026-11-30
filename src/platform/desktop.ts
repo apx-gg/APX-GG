@@ -13,6 +13,10 @@ export type DesktopResult = {
   message: string
 }
 
+export type ActivityListener = () => void
+
+export type ActivitySubscription = (listener: ActivityListener) => () => void
+
 export const desktopBridge = {
   isAvailable: false,
 
@@ -23,5 +27,14 @@ export const desktopBridge = {
       message:
         'Desktop gameplay capture is not connected yet. It will be added with the Electron shell.',
     }
+  },
+
+  /**
+   * Electron's preload bridge can call this listener for user activity
+   * signals without exposing keys or input contents. The web build has no
+   * system-wide activity source and intentionally returns a no-op cleanup.
+   */
+  subscribeToSystemActivity(_listener: ActivityListener): ReturnType<ActivitySubscription> {
+    return () => undefined
   },
 }

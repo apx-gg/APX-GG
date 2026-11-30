@@ -19,8 +19,8 @@ export function AuthShell({
   return (
     <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-background px-4 py-8">
       <div className="w-full max-w-[440px]">
-        <Link to="/login" aria-label="APX.GG sign in" className="mb-6 inline-flex">
-          <Logo />
+        <Link to="/login" aria-label="APX.GG sign in" className="mb-6 flex justify-center">
+          <Logo className="w-40 max-w-full" />
         </Link>
         <section className={`${card} p-5 shadow-2xl sm:p-7`}>
           <p className="text-[10px] font-medium tracking-[0.17em] text-accent-soft">{eyebrow}</p>

@@ -8,7 +8,7 @@ import { SearchField } from '../components/SearchField.tsx'
 import { useAppState } from '../context/AppState.tsx'
 import { focusRing } from '../styles/ui.ts'
 
-type MenuName = 'search' | 'games' | 'notifications' | 'profile' | null
+type MenuName = 'search' | 'notifications' | 'profile' | null
 
 export function TopBar() {
   const { setSidebarOpen } = useAppState()
@@ -66,7 +66,7 @@ export function TopBar() {
         onOpen={() => setMenu('search')}
         inputRef={inputRef}
       />
-      <GameSwitcher open={menu === 'games'} onToggle={() => toggle('games')} />
+      <GameSwitcher />
       <NotificationMenu open={menu === 'notifications'} onToggle={() => toggle('notifications')} />
       <ProfileMenu open={menu === 'profile'} onToggle={() => toggle('profile')} />
     </header>

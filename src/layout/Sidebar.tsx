@@ -52,7 +52,7 @@ export function Sidebar() {
                         end={item.end}
                         className={({ isActive }) =>
                           cn(
-                            'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-colors',
+                            'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150',
                             focusRing,
                             isActive
                               ? 'bg-[#231433] font-medium text-accent-soft'
@@ -64,8 +64,8 @@ export function Sidebar() {
                           <>
                             <span
                               className={cn(
-                                'absolute -left-3 top-0 h-full w-[3px] bg-accent transition-opacity',
-                                isActive ? 'opacity-100' : 'opacity-0',
+                              'absolute -left-3 top-0 h-full w-[3px] origin-center scale-y-75 bg-accent transition-[opacity,transform] duration-200',
+                                isActive ? 'scale-y-100 opacity-100' : 'scale-y-75 opacity-0',
                               )}
                               aria-hidden="true"
                             />

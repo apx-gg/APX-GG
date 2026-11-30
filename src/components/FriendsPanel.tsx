@@ -1,97 +1,60 @@
-import { MessageSquare } from 'lucide-react'
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { friends } from '../data/library.ts'
-import { useAppState } from '../context/AppState.tsx'
-import { cn } from '../lib/cn.ts'
+import { Link } from 'react-router-dom'
+import { ArrowRight, LoaderCircle, Users } from 'lucide-react'
+import { useSocialOverview } from '../hooks/useSocialOverview.ts'
+import { getInitials } from '../lib/username.ts'
 import { card, focusRing } from '../styles/ui.ts'
-import type { Friend, FriendStatus } from '../types/index.ts'
 import { Avatar } from './Avatar.tsx'
+import { games } from '../data/library.ts'
+import { usePresence } from '../context/PresenceContext.tsx'
+import { PresenceIndicator } from './PresenceIndicator.tsx'
+import { useFriendNicknames } from '../context/FriendNicknameContext.tsx'
 
-const statusLabel: Record<FriendStatus, string> = {
-  online: 'Online',
-  recent: 'Recently active',
-  offline: 'Offline',
-}
-
-export function FriendsPanel({ variant }: { variant: 'rail' | 'page' }) {
-  const [selectedId, setSelectedId] = useState<string | null>(friends[0]?.id ?? null)
-  const selected = friends.find((friend) => friend.id === selectedId) ?? null
-  const { ensureThread } = useAppState()
-  const navigate = useNavigate()
-
-  function openMessage(friend: Friend) {
-    ensureThread(friend.id)
-    navigate(`/messages?thread=${friend.id}`)
-  }
-
-  const list = (
-    <ul className={cn(variant === 'rail' && 'space-y-1', variant === 'page' && 'space-y-1')}>
-      {friends.map((friend) => {
-        const active = friend.id === selectedId
-        return (
-          <li key={friend.id}>
-            <button
-              type="button"
-              onClick={() => setSelectedId(friend.id)}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors',
-                focusRing,
-                active ? 'bg-white/[0.04]' : 'hover:bg-white/[0.04]',
-              )}
-            >
-              <Avatar initials={friend.initials} avatarUrl={friend.avatarUrl} size="sm" status={friend.status} />
-              <span className="min-w-0">
-                <span className="block truncate text-sm text-ink">{friend.username}</span>
-                <span className="block truncate text-[11px] text-muted">
-                  {statusLabel[friend.status]}
-                </span>
-              </span>
-            </button>
-          </li>
-        )
-      })}
-    </ul>
-  )
-
-  const detail = selected ? (
-    <div className={cn(variant === 'rail' ? 'mt-3 border-t border-line pt-3' : `${card} p-4`)}>
-      <div className="flex items-center gap-3">
-        <Avatar initials={selected.initials} avatarUrl={selected.avatarUrl} status={selected.status} />
-        <div>
-          <p className="text-sm font-medium text-ink">{selected.username}</p>
-          <p className="text-[11px] text-muted">{statusLabel[selected.status]}</p>
-        </div>
-      </div>
-      <p className="mt-3 text-sm leading-6 text-muted">{selected.detail}</p>
-      <button
-        type="button"
-        className={`mt-3 inline-flex items-center gap-2 text-sm font-medium text-accent-soft hover:text-ink ${focusRing}`}
-        onClick={() => openMessage(selected)}
-      >
-        <MessageSquare size={15} />
-        Message
-      </button>
-    </div>
-  ) : null
-
-  if (variant === 'rail') {
-    return (
-      <aside className={`${card} p-3 xl:sticky xl:top-0`}>
-        <div className="mb-2 flex items-center justify-between px-2">
-          <h2 className="text-sm font-medium text-ink">Friends</h2>
-          <span className="text-[11px] text-muted">Sample</span>
-        </div>
-        {list}
-        {detail}
-      </aside>
-    )
-  }
-
+export function FriendsPanel({ variant = 'rail' }: { variant?: 'rail' | 'page' }) {
+  const { overview, loading, error } = useSocialOverview()
+  const { getPresence, getPresenceActivity } = usePresence()
+  const { getDisplayName, getNickname } = useFriendNicknames()
+  const friends = variant === 'rail' ? overview.friends.slice(0, 6) : overview.friends
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-      <div className={`${card} p-2`}>{list}</div>
-      {detail}
-    </div>
+    <aside className={`${card} p-3`}>
+      <div className="mb-2 flex items-center justify-between px-2">
+        <h2 className="text-sm font-medium text-ink">Friends</h2>
+        <Link className={`inline-flex items-center gap-1 text-[11px] text-accent-soft hover:text-ink ${focusRing}`} to="/friends">See all <ArrowRight size={12} /></Link>
+      </div>
+      {loading ? <p className="flex items-center gap-2 px-2 py-4 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading friends…</p> : null}
+      {!loading && error ? <p role="alert" className="px-2 py-3 text-xs text-rose-300">Friends could not be loaded.</p> : null}
+      {!loading && !error && friends.length ? (
+        <ul className="space-y-1">
+          {friends.map((friend) => {
+            const mainGame = friend.games.find((item) => item.is_main) ?? friend.games[0]
+            const displayName = getDisplayName(friend.id, friend.username)
+            const nickname = getNickname(friend.id)
+            return (
+              <li key={friend.id}>
+                <Link to={`/players/${encodeURIComponent(friend.username)}`} className={`flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-white/[0.04] ${focusRing}`}>
+                  <Avatar initials={getInitials(displayName)} avatarUrl={friend.avatar_url} size="sm" apxFallback />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-baseline gap-1.5">
+                      <span className="truncate text-sm text-ink">{displayName}</span>
+                      {nickname && nickname.toLowerCase() !== friend.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({friend.display_name})</span> : null}
+                    </span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-[11px] text-muted">{mainGame ? games.find((game) => game.id === mainGame.game_id)?.shortName ?? mainGame.game_id : 'No main game selected'}</span>
+                      <PresenceIndicator status={getPresence(friend.id)} compact activityLabel={getPresenceActivity(friend.id)} />
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+      {!loading && !error && friends.length === 0 ? (
+        <div className="px-2 py-5 text-center">
+          <Users size={18} className="mx-auto text-muted" />
+          <p className="mt-2 text-xs text-muted">Your APX friends will appear here.</p>
+          <Link className={`mt-2 inline-block text-xs text-accent-soft hover:text-ink ${focusRing}`} to="/social">Find players</Link>
+        </div>
+      ) : null}
+    </aside>
   )
 }

@@ -1,4 +1,17 @@
-export type GameId = 'siege' | 'valorant' | 'cs2' | 'apex'
+export type GameId =
+  | 'siege'
+  | 'valorant'
+  | 'cs2'
+  | 'apex'
+  | 'call_of_duty'
+  | 'fortnite'
+  | 'overwatch2'
+  | 'rocket_league'
+  | 'pubg'
+  | 'the_finals'
+  | 'fragpunk'
+  | 'league_of_legends'
+  | 'dota2'
 
 export type Game = {
   id: GameId
@@ -7,6 +20,7 @@ export type Game = {
   genre: string
   accent: string
   blurb: string
+  coverImage?: string
 }
 
 export type SampleClip = {
@@ -83,24 +97,6 @@ export type CommunityGroup = {
   gameId: GameId
   membersLabel: string
   description: string
-}
-
-export type ChatMessage = {
-  id: string
-  author: string
-  avatarUrl?: string | null
-  body: string
-  timeLabel: string
-  mine?: boolean
-  sessionOnly?: boolean
-}
-
-export type ChatThread = {
-  id: string
-  username: string
-  initials: string
-  avatarUrl?: string | null
-  messages: ChatMessage[]
 }
 
 export type DemoUser = {

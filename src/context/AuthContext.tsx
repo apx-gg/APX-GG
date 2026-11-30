@@ -31,6 +31,44 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+function isMissingProfileColumn(error: { code?: string; message: string }, column: string): boolean {
+  return (error.code === '42703' || error.code === 'PGRST204')
+    && new RegExp(column, 'i').test(error.message)
+}
+
+async function loadProfile(userId: string): Promise<{ data: Profile | null; error: Error | null }> {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') }
+  function normalize(data: Record<string, unknown> | null) {
+    return data ? { ...data, banner_url: data.banner_url ?? null, bio: data.bio ?? null } as unknown as Profile : null
+  }
+
+  const current = await supabase.from('profiles')
+    .select('id, username, display_name, avatar_url, banner_url, bio, created_at, updated_at')
+    .eq('id', userId).maybeSingle()
+  if (!current.error) return { data: normalize(current.data as Record<string, unknown> | null), error: null }
+
+  if (isMissingProfileColumn(current.error, 'bio')) {
+    const withoutBio = await supabase.from('profiles')
+      .select('id, username, display_name, avatar_url, banner_url, created_at, updated_at')
+      .eq('id', userId).maybeSingle()
+    if (!withoutBio.error) return { data: normalize(withoutBio.data as Record<string, unknown> | null), error: null }
+    if (!isMissingProfileColumn(withoutBio.error, 'banner_url')) return { data: null, error: withoutBio.error }
+  } else if (!isMissingProfileColumn(current.error, 'banner_url')) {
+    return { data: null, error: current.error }
+  } else {
+    const withoutBanner = await supabase.from('profiles')
+      .select('id, username, display_name, avatar_url, bio, created_at, updated_at')
+      .eq('id', userId).maybeSingle()
+    if (!withoutBanner.error) return { data: normalize(withoutBanner.data as Record<string, unknown> | null), error: null }
+    if (!isMissingProfileColumn(withoutBanner.error, 'bio')) return { data: null, error: withoutBanner.error }
+  }
+
+  const legacy = await supabase.from('profiles')
+    .select('id, username, display_name, avatar_url, created_at, updated_at')
+    .eq('id', userId).maybeSingle()
+  return { data: normalize(legacy.data as Record<string, unknown> | null), error: legacy.error }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -47,11 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!userId || !supabase) return
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, display_name, avatar_url, created_at, updated_at')
-      .eq('id', userId)
-      .maybeSingle()
+    const { data, error } = await loadProfile(userId)
     if (!error) setProfile(data as Profile | null)
   }, [userId])
 
@@ -108,11 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileError(null)
     setProfileLoading(true)
 
-    void supabase
-      .from('profiles')
-      .select('id, username, display_name, avatar_url, created_at, updated_at')
-      .eq('id', userId)
-      .maybeSingle()
+    void loadProfile(userId)
       .then(({ data, error }) => {
         if (!active) return
         setProfile(data as Profile | null)

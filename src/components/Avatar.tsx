@@ -17,7 +17,7 @@ export function Avatar({
   apxFallback = false,
 }: {
   initials: string
-  size?: 'sm' | 'md'
+  size?: 'sm' | 'md' | 'lg'
   status?: FriendStatus
   avatarUrl?: string | null
   apxFallback?: boolean
@@ -31,7 +31,7 @@ export function Avatar({
       <span
         className={cn(
           'grid place-items-center overflow-hidden rounded-full bg-[#221C33] font-medium text-accent-soft',
-          size === 'sm' ? 'h-8 w-8 text-[11px]' : 'h-9 w-9 text-xs',
+          size === 'sm' ? 'h-8 w-8 text-[11px]' : size === 'lg' ? 'h-16 w-16 text-base' : 'h-9 w-9 text-xs',
         )}
       >
         {resolvedAvatarUrl && !imageFailed ? (
