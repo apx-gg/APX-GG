@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import { ArrowLeft, BellOff, CalendarDays, Check, ChevronRight, Clipboard, Clock3, Ellipsis, Eye, FileText, Image, Link2, ListChecks, LoaderCircle, MessageCircle, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, Reply, Search, Send, Settings, Smile, SquarePen, Trash2, Users, Video, X } from 'lucide-react'
+import { ArrowLeft, BellOff, CalendarDays, Camera, Check, ChevronRight, Clipboard, Clock3, Ellipsis, Eye, FileText, Image, Link2, ListChecks, LoaderCircle, LogOut, MessageCircle, MicOff, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, Reply, Search, Send, Settings, Shield, Smile, SquarePen, Trash2, UserPlus, UserX, Users, Video, X } from 'lucide-react'
 import { Avatar } from '../components/Avatar.tsx'
 import { DefaultProfileBanner } from '../components/DefaultProfileBanner.tsx'
 import { GameMark } from '../components/GameMark.tsx'
+import { PlayerHoverCard } from '../components/PlayerHoverCard.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { PresenceIndicator } from '../components/PresenceIndicator.tsx'
+import type { VoiceMember, VoiceRosterMember } from '../components/DirectVoiceControl.tsx'
+import { VoiceDeafenIcon } from '../components/VoiceDeafenIcon.tsx'
 import { useAuth } from '../context/AuthContext.tsx'
 import { usePresence } from '../context/PresenceContext.tsx'
 import { useFriendNicknames } from '../context/FriendNicknameContext.tsx'
@@ -17,6 +20,7 @@ import { games } from '../data/library.ts'
 import { loadSocialOverview, searchPlayers, type PlayerProfile } from '../services/social.ts'
 import {
   createAttachmentUrl,
+  addGroupConversationMembers,
   deleteDirectMessage,
   editDirectMessage,
   loadDirectConversations,
@@ -26,22 +30,34 @@ import {
   hideDirectConversationsForUser,
   searchDirectMessages,
   loadPinnedDirectMessageIds,
+  loadGroupMemberSuggestions,
+  leaveGroupConversation,
+  renameGroupConversation,
+  removeGroupConversationMember,
+  saveGroupConversationAvatar,
   saveDirectConversationPreferences,
   sendDirectMessage,
   setDirectMessagePinned,
+  setGroupConversationMemberRole,
+  suggestGroupConversationMembers,
+  reviewGroupMemberSuggestion,
   startGroupConversation,
   startDirectConversation,
   toggleDirectMessageReaction,
   type DirectConversation,
   type DirectMessage,
+  type GroupMemberRole,
+  type GroupMemberSuggestion,
 } from '../services/directMessages.ts'
 import { supabase } from '../lib/supabase.ts'
 import { card, field, focusRing, primaryButton, secondaryButton } from '../styles/ui.ts'
 
 const MESSAGE_REACTIONS = ['❤️', '😭', '👍', '🍆', '😂', '😮', '😢', '🎯']
 const REFRESH_MS = 8_000
+const DirectVoiceControl = lazy(() => import('../components/DirectVoiceControl.tsx').then((module) => ({ default: module.DirectVoiceControl })))
+type GroupPeopleAction = 'add' | 'suggest'
 type ConversationPanel = 'profile' | 'settings'
-type ConversationSettingsTab = 'pinned' | 'links' | 'photos' | 'files'
+type ConversationSettingsTab = 'members' | 'roles' | 'pinned' | 'links' | 'photos' | 'files'
 
 export function MessagesPage() {
   const { user, profile } = useAuth()
@@ -64,10 +80,12 @@ export function MessagesPage() {
   const [file, setFile] = useState<File | null>(null)
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null)
   const [editing, setEditing] = useState<DirectMessage | null>(null)
-  const [otherTyping, setOtherTyping] = useState(false)
+  const [typingUserIds, setTypingUserIds] = useState<string[]>([])
   const [dismissedHintUserId, setDismissedHintUserId] = useState<string | null>(null)
   const [mobileChatOpen, setMobileChatOpen] = useState(false)
   const [conversationPanel, setConversationPanel] = useState<ConversationPanel>('profile')
+  const [voiceConnected, setVoiceConnected] = useState(false)
+  const [voiceRosterMembers, setVoiceRosterMembers] = useState<VoiceRosterMember[]>([])
   const [conversationListCollapsed, setConversationListCollapsed] = useState(false)
   const [unreadConversationIds, setUnreadConversationIds] = useState<string[]>([])
   const [selectionMode, setSelectionMode] = useState(false)
@@ -77,12 +95,26 @@ export function MessagesPage() {
   const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<ConversationSettingsTab>('pinned')
+  const [selectedGroupInviteIds, setSelectedGroupInviteIds] = useState<string[]>([])
+  const [groupInviteSearch, setGroupInviteSearch] = useState('')
+  const [groupInviteOpen, setGroupInviteOpen] = useState(false)
+  const [groupPeopleAction, setGroupPeopleAction] = useState<GroupPeopleAction>('add')
+  const [groupInviteError, setGroupInviteError] = useState<string | null>(null)
+  const [groupSuggestions, setGroupSuggestions] = useState<GroupMemberSuggestion[]>([])
+  const [reviewingSuggestionId, setReviewingSuggestionId] = useState<string | null>(null)
   const [pinnedMessageIds, setPinnedMessageIds] = useState<string[]>([])
   const [nicknameEditing, setNicknameEditing] = useState(false)
   const [nicknameDraft, setNicknameDraft] = useState('')
   const [settingsBusy, setSettingsBusy] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
+  const [groupNameEditing, setGroupNameEditing] = useState(false)
+  const [groupNameDraft, setGroupNameDraft] = useState('')
+  const [groupNameBusy, setGroupNameBusy] = useState(false)
+  const [groupNameError, setGroupNameError] = useState<string | null>(null)
+  const [groupAvatarBusy, setGroupAvatarBusy] = useState(false)
+  const [groupAvatarError, setGroupAvatarError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const groupAvatarInput = useRef<HTMLInputElement>(null)
   const conversationSearchInput = useRef<HTMLInputElement>(null)
   const conversationToolbar = useRef<HTMLDivElement>(null)
   const previousToolbarRects = useRef(new Map<string, DOMRect>())
@@ -91,7 +123,7 @@ export function MessagesPage() {
   const accountUserIdRef = useRef<string | undefined>(user?.id)
   const typingChannelRef = useRef<RealtimeChannel | null>(null)
   const typingTimerRef = useRef<number | null>(null)
-  const otherTypingTimerRef = useRef<number | null>(null)
+  const typingTimersRef = useRef(new Map<string, number>())
   const lastTypingSentAtRef = useRef(0)
   const draftRef = useRef(draft)
   const editingRef = useRef(editing)
@@ -130,6 +162,29 @@ export function MessagesPage() {
     return () => document.removeEventListener('pointerdown', closeSearchOnOutsideClick)
   }, [searchOpen])
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null
+  const activeVoiceMembers: VoiceMember[] = active ? active.is_group
+    ? [
+        ...(user && profile ? [{ id: user.id, username: profile.username, display_name: profile.display_name, avatar_url: profile.avatar_url }] : []),
+        ...active.participants,
+      ].map((member) => ({ id: member.id, username: member.username ?? '', display_name: getDisplayName(member.id, member.display_name), avatar_url: member.avatar_url }))
+    : [
+        ...(user && profile ? [{ id: user.id, username: profile.username, display_name: profile.display_name, avatar_url: profile.avatar_url }] : []),
+        { id: active.player.id, username: active.player.username, display_name: getDisplayName(active.player.id, active.player.display_name), avatar_url: active.player.avatar_url },
+      ]
+    : []
+  const reportVoiceConnection = useCallback((connected: boolean) => setVoiceConnected(connected), [])
+  const reportVoiceRoster = useCallback((membersInVoice: VoiceRosterMember[]) => setVoiceRosterMembers(membersInVoice), [])
+  useEffect(() => { setVoiceConnected(false); setVoiceRosterMembers([]) }, [activeId])
+  const canManageGroup = Boolean(active?.is_group && (active.my_role === 'admin' || active.my_role === 'operator'))
+  const canSuggestGroupMembers = Boolean(active?.is_group && active.my_role === 'member')
+  const isGroupAdmin = active?.is_group && active.my_role === 'admin'
+  const activeGroupMembers = active?.is_group ? [
+    ...(user && profile ? [{ id: user.id, username: profile.username, display_name: profile.display_name, avatar_url: profile.avatar_url, role: active.my_role ?? 'member' as GroupMemberRole, joined_at: null }] : []),
+    ...active.participants,
+  ] : []
+  const activeGroupMemberIds = new Set(active?.is_group ? active.participants.map((participant) => participant.id) : [])
+  const availableGroupInviteFriends = friends.filter((friend) => friend.id !== user?.id && !activeGroupMemberIds.has(friend.id)
+    && `${getDisplayName(friend.id, friend.display_name)} ${friend.username}`.toLowerCase().includes(groupInviteSearch.trim().toLowerCase()))
   const activeDisplayName = active
     ? active.is_group
       ? active.title || active.participants.map((participant) => getDisplayName(participant.id, participant.display_name)).join(', ')
@@ -141,6 +196,10 @@ export function MessagesPage() {
   const activeGame = activeFriend?.games.find((game) => game.is_main)
     ?? [...(activeFriend?.games ?? [])].sort((left, right) => Date.parse(right.last_played_at ?? '') - Date.parse(left.last_played_at ?? ''))[0]
   const activeGameInfo = activeGame ? games.find((game) => game.id === activeGame.game_id) : undefined
+  const settingsTabs = [
+    ...(active?.is_group ? [['members', 'Members', Users], ['roles', 'Roles', Shield]] as const : []),
+    ['pinned', 'Pinned', Pin], ['links', 'Links', Link2], ['photos', 'Photos', Image], ['files', 'Files', FileText],
+  ] as const
   const friendIds = useMemo(() => new Set(friends.map((friend) => friend.id)), [friends])
   const filteredConversations = conversations.filter((conversation) => {
     const needle = query.trim().toLowerCase()
@@ -153,8 +212,7 @@ export function MessagesPage() {
     ? playerResults.filter((player) => !conversations.some((conversation) => conversation.player.id === player.id))
     : []
   const draftableFriends = friends.filter((friend) =>
-    !conversations.some((conversation) => !conversation.is_group && conversation.player.id === friend.id)
-    && `${friend.display_name} ${friend.username}`.toLowerCase().includes(draftQuery.trim().toLowerCase()),
+    `${friend.display_name} ${friend.username}`.toLowerCase().includes(draftQuery.trim().toLowerCase()),
   )
 
   const showMessageHint = useMemo(() => {
@@ -184,6 +242,13 @@ export function MessagesPage() {
     if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current)
     typingTimerRef.current = null
     publishTyping(false)
+  }
+
+  function removeTypingUser(typingUserId: string) {
+    const timer = typingTimersRef.current.get(typingUserId)
+    if (timer !== undefined) window.clearTimeout(timer)
+    typingTimersRef.current.delete(typingUserId)
+    setTypingUserIds((current) => current.filter((id) => id !== typingUserId))
   }
 
   function handleDraftChange(value: string) {
@@ -245,6 +310,30 @@ export function MessagesPage() {
       if (showLoading && accountUserIdRef.current === user.id && activeConversationRef.current === conversationId) setLoadingMessages(false)
     }
   }, [user])
+
+  useEffect(() => {
+    if (!active?.is_group || !user) { setGroupSuggestions([]); return }
+    let current = true
+    const load = async () => {
+      try {
+        const suggestions = await loadGroupMemberSuggestions(active.id)
+        if (current) setGroupSuggestions(suggestions)
+      } catch (cause) {
+        if (current) setSettingsError(cause instanceof Error ? cause.message : 'Group suggestions could not be loaded.')
+      }
+    }
+    void load()
+    const interval = window.setInterval(() => void load(), REFRESH_MS)
+    return () => { current = false; window.clearInterval(interval) }
+  }, [active?.id, active?.is_group, user])
+
+  function openGroupPeople(action: GroupPeopleAction) {
+    setGroupPeopleAction(action)
+    setSelectedGroupInviteIds([])
+    setGroupInviteSearch('')
+    setGroupInviteError(null)
+    setGroupInviteOpen(true)
+  }
 
   useEffect(() => {
     accountUserIdRef.current = user?.id
@@ -332,19 +421,27 @@ export function MessagesPage() {
     setError(null)
     void refreshMessages(activeId, true)
     if (!supabase) return
-    setOtherTyping(false)
     const otherPlayerId = active?.is_group ? null : activePlayerId
+    setTypingUserIds([])
+    typingTimersRef.current.forEach((timer) => window.clearTimeout(timer))
+    typingTimersRef.current.clear()
     const channel = supabase.channel(`apx-direct:${activeId}`, { config: { private: true } })
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (!otherPlayerId || !payload || payload.user_id !== otherPlayerId) return
+        const typingUserId = typeof payload?.user_id === 'string' ? payload.user_id : null
+        const isConversationMember = active?.is_group
+          ? active.participants.some((participant) => participant.id === typingUserId)
+          : typingUserId === otherPlayerId
+        if (!typingUserId || typingUserId === user.id || !isConversationMember) return
         const isTyping = payload.is_typing === true
-        setOtherTyping(isTyping)
-        if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
-        otherTypingTimerRef.current = isTyping
-          ? window.setTimeout(() => setOtherTyping(false), 2800)
-          : null
+        if (!isTyping) { removeTypingUser(typingUserId); return }
+        const existingTimer = typingTimersRef.current.get(typingUserId)
+        if (existingTimer !== undefined) window.clearTimeout(existingTimer)
+        setTypingUserIds((current) => current.includes(typingUserId) ? current : [...current, typingUserId])
+        typingTimersRef.current.set(typingUserId, window.setTimeout(() => removeTypingUser(typingUserId), 2800))
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'apx_direct_messages', filter: `conversation_id=eq.${activeId}` }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'apx_direct_messages', filter: `conversation_id=eq.${activeId}` }, ({ new: newMessage }) => {
+        const senderId = (newMessage as { sender_id?: string } | null)?.sender_id
+        if (senderId && senderId !== user.id) removeTypingUser(senderId)
         void refreshMessages(activeId)
         void refreshConversations()
         if (user) {
@@ -370,7 +467,8 @@ export function MessagesPage() {
       publishTyping(false)
       if (typingChannelRef.current === channel) typingChannelRef.current = null
       if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current)
-      if (otherTypingTimerRef.current !== null) window.clearTimeout(otherTypingTimerRef.current)
+      typingTimersRef.current.forEach((timer) => window.clearTimeout(timer))
+      typingTimersRef.current.clear()
       void supabase?.removeChannel(channel)
     }
   }, [activeId, active?.is_group, activePlayerId, publishTyping, refreshConversations, refreshMessages, user])
@@ -445,9 +543,146 @@ export function MessagesPage() {
   useEffect(() => {
     setNicknameDraft(active?.nickname ?? '')
     setNicknameEditing(false)
+    setGroupNameDraft(active?.is_group ? active.title ?? '' : '')
+    setGroupNameEditing(false)
+    setGroupNameError(null)
+    setGroupAvatarError(null)
+    setGroupInviteOpen(false)
+    setGroupInviteSearch('')
+    setSelectedGroupInviteIds([])
+    setSettingsTab('pinned')
     setConversationPanel('profile')
     setSettingsError(null)
   }, [active?.id, active?.nickname])
+
+  async function saveGroupName() {
+    if (!active?.is_group || !canManageGroup || !user || groupNameBusy) return
+    setGroupNameBusy(true)
+    setGroupNameError(null)
+    const title = groupNameDraft.trim() || null
+    try {
+      await renameGroupConversation(active.id, title)
+      setConversations((current) => current.map((conversation) => conversation.id === active.id
+        ? { ...conversation, title }
+        : conversation))
+      setGroupNameEditing(false)
+    } catch (cause) {
+      setGroupNameError(cause instanceof Error ? cause.message : 'Group name could not be saved.')
+    } finally {
+      setGroupNameBusy(false)
+    }
+  }
+
+  async function changeGroupAvatar(fileToUpload: File | null) {
+    if (!active?.is_group || !canManageGroup || !user || groupAvatarBusy) return
+    setGroupAvatarBusy(true)
+    setGroupAvatarError(null)
+    try {
+      const path = await saveGroupConversationAvatar({ conversationId: active.id, userId: user.id, file: fileToUpload })
+      setConversations((current) => current.map((conversation) => conversation.id === active.id
+        ? { ...conversation, avatar_path: path, avatar_url: null }
+        : conversation))
+      await refreshConversations()
+    } catch (cause) {
+      setGroupAvatarError(cause instanceof Error ? cause.message : 'Group picture could not be updated.')
+      await refreshConversations()
+    } finally {
+      setGroupAvatarBusy(false)
+      if (groupAvatarInput.current) groupAvatarInput.current.value = ''
+    }
+  }
+
+  async function addSelectedGroupMembers() {
+    if (!active?.is_group || (!canManageGroup && !canSuggestGroupMembers) || !selectedGroupInviteIds.length || settingsBusy) return
+    setSettingsBusy(true)
+    setSettingsError(null)
+    setGroupInviteError(null)
+    try {
+      if (groupPeopleAction === 'suggest') {
+        await suggestGroupConversationMembers(active.id, selectedGroupInviteIds)
+      } else {
+        await addGroupConversationMembers(active.id, selectedGroupInviteIds)
+      }
+      setSelectedGroupInviteIds([])
+      setGroupInviteSearch('')
+      setGroupInviteOpen(false)
+      if (groupPeopleAction === 'suggest') await refreshGroupSuggestions(active.id)
+      await refreshConversations()
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'That action could not be completed.'
+      setGroupInviteError(message)
+    } finally { setSettingsBusy(false) }
+  }
+
+  async function refreshGroupSuggestions(conversationId: string) {
+    try { setGroupSuggestions(await loadGroupMemberSuggestions(conversationId)) }
+    catch (cause) { setSettingsError(cause instanceof Error ? cause.message : 'Group suggestions could not be loaded.') }
+  }
+
+  async function reviewGroupSuggestion(suggestionId: string, approve: boolean) {
+    if (!active?.is_group || !canManageGroup || reviewingSuggestionId) return
+    setReviewingSuggestionId(suggestionId)
+    setSettingsError(null)
+    try {
+      await reviewGroupMemberSuggestion(suggestionId, approve)
+      await Promise.all([refreshGroupSuggestions(active.id), refreshConversations()])
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : 'The suggestion could not be reviewed.')
+    } finally { setReviewingSuggestionId(null) }
+  }
+
+  async function removeGroupMember(memberId: string, displayName: string) {
+    if (!active?.is_group || !isGroupAdmin || settingsBusy) return
+    const leavesOneMember = active.participants.length + 1 === 2
+    const warning = leavesOneMember
+      ? `Remove ${displayName}? This will leave one person in the group. The chat will be deleted automatically in two days unless someone is added before then.`
+      : `Remove ${displayName} from this group?`
+    if (!window.confirm(warning)) return
+    setSettingsBusy(true)
+    setSettingsError(null)
+    try {
+      await removeGroupConversationMember(active.id, memberId)
+      await refreshConversations()
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : 'That member could not be removed.')
+    } finally { setSettingsBusy(false) }
+  }
+
+  async function leaveActiveGroup() {
+    if (!active?.is_group || !user || settingsBusy) return
+    const leavesOneMember = active.participants.length === 1
+    const warning = leavesOneMember
+      ? 'Leave this group? One person will remain, and the chat will be deleted automatically in two days unless someone is added before then.'
+      : 'Leave this group? You will no longer be able to read or send messages here.'
+    if (!window.confirm(warning)) return
+    setSettingsBusy(true)
+    setSettingsError(null)
+    try {
+      await leaveGroupConversation(active.id)
+      const nextConversations = conversations.filter((conversation) => conversation.id !== active.id)
+      setConversations(nextConversations)
+      setMessages([])
+      setConversationPanel('profile')
+      setActiveId(nextConversations[0]?.id ?? '')
+      activeConversationRef.current = nextConversations[0]?.id ?? ''
+      setSearchParams(nextConversations[0] ? { thread: nextConversations[0].id } : {}, { replace: true })
+      setMobileChatOpen(Boolean(nextConversations[0]))
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : 'You could not leave this group.')
+    } finally { setSettingsBusy(false) }
+  }
+
+  async function changeGroupMemberRole(memberId: string, role: GroupMemberRole) {
+    if (!active?.is_group || !isGroupAdmin || settingsBusy) return
+    setSettingsBusy(true)
+    setSettingsError(null)
+    try {
+      await setGroupConversationMemberRole(active.id, memberId, role)
+      await refreshConversations()
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : 'The member role could not be changed.')
+    } finally { setSettingsBusy(false) }
+  }
 
   useEffect(() => {
     if (!user || !activeId) { setPinnedMessageIds([]); return }
@@ -553,9 +788,21 @@ export function MessagesPage() {
     setBusy(true)
     setError(null)
     try {
-      const id = draftSelectedIds.length === 1
+      // Refresh before matching so a chat created elsewhere is reused instead of duplicated.
+      const latestConversations = await loadDirectConversations(user.id)
+      setConversations(latestConversations)
+
+      const selectedIds = new Set(draftSelectedIds)
+      const existingConversation = draftSelectedIds.length === 1
+        ? latestConversations.find((conversation) => !conversation.is_group && conversation.player.id === draftSelectedIds[0])
+        : latestConversations.find((conversation) => {
+          if (!conversation.is_group || conversation.participants.length !== selectedIds.size) return false
+          return conversation.participants.every((participant) => selectedIds.has(participant.id))
+        })
+
+      const id = existingConversation?.id ?? (draftSelectedIds.length === 1
         ? await startDirectConversation(draftSelectedIds[0])
-        : await startGroupConversation(draftSelectedIds)
+        : await startGroupConversation(draftSelectedIds))
       await refreshConversations()
       setDraftModalOpen(false)
       setDraftSelectedIds([])
@@ -656,7 +903,7 @@ export function MessagesPage() {
             {loading ? <p className="flex items-center gap-2 p-3 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading conversations…</p> : null}
             {filteredConversations.map((conversation) => (
               <button key={conversation.id} type="button" title={conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}${unreadConversationIds.includes(conversation.id) ? ', unread message' : ''}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
-                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? null : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-accent" aria-hidden="true" /> : null}</span>
+                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? conversation.avatar_url : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-accent" aria-hidden="true" /> : null}</span>
                 {selectionMode ? <span className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[9px] ${selectedConversationIds.includes(conversation.id) ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span> : null}
                 {!conversationListCollapsed ? <span className="apx-conversation-details min-w-0 flex-1">
                   <span className="flex min-w-0 items-baseline gap-1.5 truncate">
@@ -682,14 +929,23 @@ export function MessagesPage() {
           {active ? <>
             <header className="flex items-center gap-2.5 border-b border-line px-3 py-3 sm:px-4">
               <button type="button" className={`rounded-md px-1.5 py-1 text-xs text-muted md:hidden ${focusRing}`} onClick={() => setMobileChatOpen(false)}>Back</button>
-              <Avatar initials={getInitials(active.is_group ? activeDisplayName : active.player.display_name)} avatarUrl={active.is_group ? null : active.player.avatar_url} />
+              <span className={active.is_group ? 'group relative shrink-0' : 'shrink-0'}>
+                <Avatar initials={getInitials(active.is_group ? activeDisplayName : active.player.display_name)} avatarUrl={active.is_group ? active.avatar_url : active.player.avatar_url} />
+                {active.is_group && canManageGroup ? <button type="button" aria-label="Change group picture" title="Change group picture" disabled={groupAvatarBusy} onClick={() => groupAvatarInput.current?.click()} className={`absolute inset-0 grid place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-60 ${focusRing}`}><Camera size={15} /></button> : null}
+              </span>
               <div className="min-w-0 flex-1">
-                <p className="flex min-w-0 items-baseline gap-1.5">
+                {active.is_group && groupNameEditing ? <div className="flex min-w-0 items-center gap-1.5">
+                  <input autoFocus aria-label="Group chat name" className={`${field} h-8 min-w-0 max-w-56 py-1 text-xs`} value={groupNameDraft} maxLength={48} placeholder="Name this group" onChange={(event) => setGroupNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void saveGroupName() } if (event.key === 'Escape') setGroupNameEditing(false) }} />
+                  <button type="button" aria-label="Save group name" title="Save group name" disabled={groupNameBusy} onClick={() => void saveGroupName()} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-accent-soft hover:bg-white/5 disabled:opacity-50 ${focusRing}`}>{groupNameBusy ? <LoaderCircle size={13} className="animate-spin" /> : <Check size={13} />}</button>
+                  <button type="button" aria-label="Cancel group name edit" title="Cancel" onClick={() => setGroupNameEditing(false)} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted hover:bg-white/5 hover:text-ink ${focusRing}`}><X size={13} /></button>
+                </div> : <p className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-sm font-medium text-ink">{activeDisplayName}</span>
                   {activeNickname && activeNickname.toLowerCase() !== active.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({active.player.display_name})</span> : null}
-                </p>
+                  {active.is_group && canManageGroup ? <button type="button" aria-label="Edit group name" title="Edit group name" onClick={() => { setGroupNameDraft(active.title ?? ''); setGroupNameError(null); setGroupNameEditing(true) }} className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><Pencil size={12} /></button> : null}
+                </p>}
+                {active.is_group && groupNameError ? <p role="alert" className="mt-1 text-[10px] text-rose-300">{groupNameError}</p> : null}
                 <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                  {active.is_group ? <span className="shrink-0 text-[10px] text-muted">{active.participants.length + 1} members</span> : <><span className="shrink-0 text-[10px] text-muted">@{active.player.username}</span><PresenceIndicator status={getPresence(active.player.id)} activityLabel={getPresenceActivity(active.player.id)} animateSurfing /></>}
+                {active.is_group ? <span className="shrink-0 text-[10px] text-muted">{active.participants.length + 1} members{active.my_role ? ` · ${active.my_role}` : ''}</span> : <><span className="shrink-0 text-[10px] text-muted">@{active.player.username}</span><PresenceIndicator status={getPresence(active.player.id)} activityLabel={getPresenceActivity(active.player.id)} animateSurfing /></>}
                   {activeGameInfo ? <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[10px] text-muted" title={`${activeGame?.is_main ? 'Main game' : 'Recently played'}: ${activeGameInfo.name}`}>
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent-soft" aria-hidden="true" />
                     <span className="truncate">{`${activeGame?.is_main ? 'Main game' : 'Last played'} · ${activeGameInfo.name}`}</span>
@@ -713,10 +969,19 @@ export function MessagesPage() {
                   && Date.parse(message.created_at) - Date.parse(previous.created_at) < 5 * 60 * 1000)
                 return <MessageBubble key={message.id} message={message} mine={message.sender_id === user?.id} selfAvatarUrl={profile?.avatar_url} selfDisplayName={profile?.display_name || profile?.username || 'You'} otherDisplayName={active.is_group ? message.sender.display_name : activeDisplayName} showGroupStart={!sameGroup} pinned={pinnedMessageIds.includes(message.id)} onPin={() => void togglePin(message)} onReply={() => { setReplyingTo(message); setEditing(null) }} onEdit={() => beginEdit(message)} onDelete={() => void removeMessage(message)} onReact={(emoji) => void react(message, emoji)} />
               })}
-              {otherTyping ? <div className="flex items-end gap-2" aria-live="polite" aria-label={`${activeDisplayName} is typing`}>
-                <Avatar initials={getInitials(active.is_group ? activeDisplayName : active.player.display_name)} avatarUrl={active.is_group ? null : active.player.avatar_url} size="sm" />
+              {typingUserIds.length > 0 ? <div className="flex items-end gap-2" aria-live="polite" aria-label={`${typingUserIds.length} ${typingUserIds.length === 1 ? 'person is' : 'people are'} typing`}>
+                <div className="flex -space-x-2">{typingUserIds.slice(0, 3).map((typingUserId) => {
+                  const typingPlayer = active.is_group ? active.participants.find((participant) => participant.id === typingUserId) : active.player
+                  return typingPlayer ? <span key={typingUserId} className="rounded-full border-2 border-card"><Avatar initials={getInitials(getDisplayName(typingPlayer.id, typingPlayer.display_name))} avatarUrl={typingPlayer.avatar_url} size="sm" /></span> : null
+                })}</div>
                 <div className="flex items-center gap-1 rounded-xl border border-line bg-background px-3 py-2 text-xs text-muted">
-                  <span>{activeDisplayName} is typing</span>
+                  <span>{active.is_group
+                    ? typingUserIds.length === 1
+                      ? `${getDisplayName(typingUserIds[0], active.participants.find((participant) => participant.id === typingUserIds[0])?.display_name ?? 'Player')} is typing`
+                      : typingUserIds.length === 2
+                        ? `${typingUserIds.slice(0, 2).map((id) => getDisplayName(id, active.participants.find((participant) => participant.id === id)?.display_name ?? 'Player')).join(' and ')} are typing`
+                        : `${typingUserIds.length} people are typing`
+                    : `${activeDisplayName} is typing`}</span>
                   <span className="apx-typing-dots flex gap-0.5" aria-hidden="true"><i className="h-1 w-1 rounded-full bg-accent-soft" /><i className="h-1 w-1 rounded-full bg-accent-soft" /><i className="h-1 w-1 rounded-full bg-accent-soft" /></span>
                 </div>
               </div> : null}
@@ -729,6 +994,7 @@ export function MessagesPage() {
               <div className="flex items-end gap-2">
                 <button type="button" aria-label="Attach an image, clip, or file" title="Attach image, clip, or file" disabled={Boolean(editing) || busy} onClick={() => fileInput.current?.click()} className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink disabled:opacity-40 ${focusRing}`}><Paperclip size={16} /></button>
                 <input ref={fileInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf,text/plain,application/zip" onChange={(event) => setFile(event.target.files?.[0] ?? null)} aria-label="Choose attachment" />
+              <input ref={groupAvatarInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const pickedFile = event.target.files?.[0]; if (pickedFile) void changeGroupAvatar(pickedFile) }} aria-label="Choose group picture" />
                 <textarea className={`${field} max-h-32 min-h-10 resize-y py-2`} value={draft} onChange={(event) => handleDraftChange(event.target.value)} placeholder={editing ? 'Edit your message' : 'Write a message'} aria-label="Message text" maxLength={10000} rows={1} onBlur={stopTyping} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
                 <button type="submit" disabled={busy || (!draft.trim() && !file)} className={`${primaryButton} h-10 shrink-0 px-3`}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}<span className="sr-only">{editing ? 'Save edit' : 'Send message'}</span></button>
               </div>
@@ -738,17 +1004,35 @@ export function MessagesPage() {
         </section>
 
         <aside aria-label={conversationPanel === 'profile' ? 'Player profile' : 'Conversation settings'} className={`${conversationPanel === 'settings' ? 'fixed inset-y-20 right-3 z-40 flex w-[min(88vw,300px)] shadow-2xl xl:static xl:w-auto xl:shadow-none' : 'hidden xl:flex'} min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-card xl:bg-transparent`}>
-          {active && conversationPanel === 'profile' ? <div key="player-profile" className="apx-page-enter min-h-0 flex-1 overflow-y-auto">
-            {active.is_group ? <div className="p-4">
-              <div className="grid h-16 w-16 place-items-center rounded-xl border border-line bg-accent-muted text-accent-soft"><Users size={24} /></div>
-              <h2 className="mt-4 break-words text-sm font-semibold text-ink">{activeDisplayName}</h2>
-              <p className="mt-1 text-[11px] text-muted">Group chat · {active.participants.length + 1} members</p>
-              <div className="my-4 border-t border-line" />
-              <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-muted">Members</p>
-              <div className="space-y-1.5">{active.participants.map((participant) => <div key={participant.id} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1">
-                <Avatar initials={getInitials(participant.display_name)} avatarUrl={participant.avatar_url} size="sm" />
-                <div className="min-w-0"><p className="truncate text-xs text-ink">{getDisplayName(participant.id, participant.display_name)}</p><p className="truncate text-[10px] text-muted">@{participant.username}</p></div>
-              </div>)}</div>
+          {active && conversationPanel === 'profile' ? <div key="player-profile" className="apx-page-enter flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+            {active.is_group ? <div className="p-3">
+              <div className="flex items-center gap-2.5">
+                <span className="group relative shrink-0 rounded-full">
+                  <Avatar initials={getInitials(activeDisplayName)} avatarUrl={active.avatar_url} size="md" />
+                  {canManageGroup ? <button type="button" aria-label="Change group picture" title="Change group picture" disabled={groupAvatarBusy} onClick={() => groupAvatarInput.current?.click()} className={`absolute inset-0 grid place-items-center rounded-full bg-black/65 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 disabled:opacity-60 ${focusRing}`}><Camera size={15} /></button> : null}
+                </span>
+                <div className="min-w-0 flex-1"><h2 className="break-words text-xs font-semibold text-ink">{activeDisplayName}</h2><p className="mt-0.5 text-[10px] text-muted">Group chat · {active.participants.length + 1} members</p></div>
+                {canManageGroup ? <button type="button" aria-label="Edit group name in chat header" title="Edit group name in chat header" onClick={() => { setGroupNameDraft(active.title ?? ''); setGroupNameError(null); setGroupNameEditing(true) }} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><Pencil size={13} /></button> : null}
+              </div>
+              {groupAvatarError ? <p role="alert" className="mt-2 text-[10px] leading-4 text-rose-300">{groupAvatarError}</p> : null}
+              {canManageGroup ? <p className="mt-1 text-[9px] text-muted">Hover the group picture to change it · JPG, PNG, or WebP up to 5 MiB.</p> : null}
+              <div className="my-3 border-t border-line" />
+              <p className="mb-1.5 flex items-center justify-between text-[9px] font-medium uppercase tracking-wider text-muted"><span>Members</span>{voiceConnected ? <span className="tabular-nums">{voiceRosterMembers.length}/{activeGroupMembers.length}</span> : null}</p>
+              <div aria-hidden={voiceConnected} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${voiceConnected ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}><div className="min-h-0 overflow-hidden"><div className="space-y-1">{activeGroupMembers.map((participant) => <PlayerHoverCard key={participant.id} playerId={participant.id} username={participant.username} displayName={getDisplayName(participant.id, participant.display_name)} avatarUrl={participant.avatar_url}>
+                <div className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1">
+                  <Avatar initials={getInitials(getDisplayName(participant.id, participant.display_name))} avatarUrl={participant.avatar_url} size="xs" />
+                  <div className="min-w-0 flex-1"><p className="truncate text-[11px] text-ink">{getDisplayName(participant.id, participant.display_name)}{participant.id === user?.id ? <span className="ml-1 text-[9px] text-muted">you</span> : null}</p><p className="truncate text-[9px] text-muted">@{participant.username}</p></div>
+                  <span className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[8px] capitalize text-muted">{participant.role}</span>
+                </div>
+              </PlayerHoverCard>)}</div></div></div>
+              {voiceConnected ? <div aria-live="polite" className="space-y-1 overflow-hidden">
+                {voiceRosterMembers.map((member) => <div key={member.id} className="apx-voice-member-enter flex items-center gap-2 rounded-md px-1 py-1">
+                  <span className={`rounded-full ${member.speaking ? 'apx-voice-speaking' : ''}`}><Avatar initials={getInitials(member.display_name)} avatarUrl={member.avatar_url} size="xs" /></span>
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink">{member.display_name}{member.id === user?.id ? <span className="ml-1 text-[9px] text-muted">you</span> : null}</span>
+                  {member.deafened ? <span title="Deafened" aria-label="Deafened" className="text-muted"><VoiceDeafenIcon deafened size={13} /></span> : !member.microphoneEnabled ? <span title="Muted" aria-label="Muted" className="text-muted"><MicOff size={13} /></span> : null}
+                </div>)}
+              </div> : null}
             </div> : <>
             <div className="relative h-24 shrink-0">
               <div className="absolute inset-0 overflow-hidden">
@@ -805,6 +1089,7 @@ export function MessagesPage() {
               </section>
             </div>
             </>}
+            </div>
           </div> : active ? <div key="conversation-settings" className="apx-page-enter flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-2 border-b border-line px-3 py-3"><button type="button" aria-label="Back to player profile" onClick={() => setConversationPanel('profile')} className="rounded p-1 text-muted hover:text-ink"><ArrowLeft size={14} /></button><h2 className="text-xs font-semibold text-ink">Chat settings</h2></div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -813,12 +1098,47 @@ export function MessagesPage() {
                 <p className="mt-1 text-[10px] leading-4 text-muted">{active.muted_until && Date.parse(active.muted_until) > Date.now() ? `Muted until ${formatTimestamp(active.muted_until)}.` : 'Notifications are on for this chat.'}</p>
                 <div className="mt-2 flex flex-wrap gap-1"><button type="button" disabled={settingsBusy} onClick={() => void muteConversation(1)} className="rounded-md border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-50">1 hour</button><button type="button" disabled={settingsBusy} onClick={() => void muteConversation(8)} className="rounded-md border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-50">8 hours</button><button type="button" disabled={settingsBusy} onClick={() => void muteConversation(24)} className="rounded-md border border-line px-2 py-1 text-[10px] text-muted hover:text-ink disabled:opacity-50">24 hours</button>{active.muted_until && Date.parse(active.muted_until) > Date.now() ? <button type="button" disabled={settingsBusy} onClick={() => void muteConversation(null)} className="rounded-md border border-line px-2 py-1 text-[10px] text-accent-soft hover:text-ink disabled:opacity-50">Unmute</button> : null}</div>
               </section>
-              <div role="tablist" aria-label="Conversation content" className="mt-4 grid grid-cols-4 border-b border-line">
-                {([
-                  ['pinned', 'Pinned', Pin], ['links', 'Links', Link2], ['photos', 'Photos', Image], ['files', 'Files', FileText],
-                ] as const).map(([tabId, label, Icon]) => <button key={tabId} type="button" role="tab" aria-selected={settingsTab === tabId} onClick={() => setSettingsTab(tabId)} className={`flex flex-col items-center gap-1 border-b-2 px-1 pb-2 pt-1 text-[9px] transition ${settingsTab === tabId ? 'border-accent text-accent-soft' : 'border-transparent text-muted hover:text-ink'}`}><Icon size={13} />{label}</button>)}
+              <div role="tablist" aria-label="Conversation settings sections" className={`mt-4 grid ${active.is_group ? 'grid-cols-3' : 'grid-cols-4'} border-b border-line`}>
+                {settingsTabs.map(([tabId, label, Icon]) => <button key={tabId} type="button" role="tab" aria-selected={settingsTab === tabId} onClick={() => setSettingsTab(tabId)} className={`flex flex-col items-center gap-1 border-b-2 px-1 pb-2 pt-1 text-[9px] transition ${settingsTab === tabId ? 'border-accent text-accent-soft' : 'border-transparent text-muted hover:text-ink'}`}><Icon size={13} />{label}</button>)}
               </div>
               <div role="tabpanel" className="pt-2">
+                {settingsTab === 'members' && active.is_group ? <div className="space-y-2">
+                  {active.delete_after ? <div role="status" className="rounded-lg border border-rose-400/25 bg-rose-400/[0.07] p-2.5 text-[10px] leading-4 text-muted"><span className="font-medium text-rose-300">This group is scheduled for deletion.</span> It will be removed {formatTimestamp(active.delete_after)} if nobody joins before then.</div> : null}
+                  <div className="flex items-center justify-between gap-2"><p className="text-[10px] font-medium uppercase tracking-wider text-muted">{activeGroupMembers.length} members</p>{canManageGroup || canSuggestGroupMembers ? <button type="button" onClick={() => openGroupPeople(canManageGroup ? 'add' : 'suggest')} className={`inline-flex h-7 items-center gap-1 rounded-md border border-line px-2 text-[10px] text-ink hover:bg-white/5 ${focusRing}`}><UserPlus size={12} />{canManageGroup ? 'Add people' : 'Suggest people'}</button> : null}</div>
+                  {canManageGroup && groupSuggestions.length ? <section aria-label="Suggested group members" className="space-y-1.5 rounded-md border border-line/70 bg-background/50 p-2">
+                    <p className="text-[9px] font-medium uppercase tracking-wider text-muted">Suggestions to review · {groupSuggestions.length}</p>
+                    {groupSuggestions.map((suggestion) => {
+                      const suggestedBy = activeGroupMembers.find((member) => member.id === suggestion.suggested_by)
+                      return <div key={suggestion.id} className="flex items-center gap-2">
+                        <Avatar initials={getInitials(suggestion.player.display_name)} avatarUrl={suggestion.player.avatar_url} size="xs" />
+                        <div className="min-w-0 flex-1"><p className="truncate text-[10px] text-ink">{suggestion.player.display_name} <span className="text-muted">@{suggestion.player.username}</span></p><p className="truncate text-[9px] text-muted">Suggested by {suggestedBy ? getDisplayName(suggestedBy.id, suggestedBy.display_name) : 'a member'}</p></div>
+                        <button type="button" aria-label={`Approve ${suggestion.player.display_name}`} disabled={reviewingSuggestionId !== null || settingsBusy} onClick={() => void reviewGroupSuggestion(suggestion.id, true)} className={`grid h-6 w-6 place-items-center rounded border border-line text-muted hover:text-accent-soft disabled:opacity-40 ${focusRing}`}><Check size={12} /></button>
+                        <button type="button" aria-label={`Decline ${suggestion.player.display_name}`} disabled={reviewingSuggestionId !== null || settingsBusy} onClick={() => void reviewGroupSuggestion(suggestion.id, false)} className={`grid h-6 w-6 place-items-center rounded border border-line text-muted hover:text-rose-300 disabled:opacity-40 ${focusRing}`}><X size={12} /></button>
+                      </div>
+                    })}
+                  </section> : null}
+                  <div className="space-y-1">{activeGroupMembers.map((member) => <PlayerHoverCard key={member.id} playerId={member.id} username={member.username} displayName={getDisplayName(member.id, member.display_name)} avatarUrl={member.avatar_url}>
+                    <div className="flex w-full min-w-0 items-center gap-2 rounded-md border border-line/60 px-2 py-1.5">
+                      <Avatar initials={getInitials(getDisplayName(member.id, member.display_name))} avatarUrl={member.avatar_url} size="xs" />
+                      <div className="min-w-0 flex-1"><p className="truncate text-[10px] text-ink">{getDisplayName(member.id, member.display_name)}{member.id === user?.id ? <span className="ml-1 text-muted">you</span> : null}</p><p className="truncate text-[9px] text-muted">@{member.username} · <span className="capitalize">{member.role}</span></p></div>
+                      {isGroupAdmin && member.id !== user?.id ? <button type="button" aria-label={`Remove ${getDisplayName(member.id, member.display_name)} from group`} title="Remove from group" disabled={settingsBusy} onClick={() => void removeGroupMember(member.id, getDisplayName(member.id, member.display_name))} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted hover:bg-rose-400/10 hover:text-rose-300 disabled:opacity-40 ${focusRing}`}><UserX size={13} /></button> : null}
+                    </div>
+                  </PlayerHoverCard>)}</div>
+                  <button type="button" disabled={settingsBusy} onClick={() => void leaveActiveGroup()} className={`mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-line text-[10px] text-muted hover:border-rose-400/30 hover:text-rose-300 disabled:opacity-40 ${focusRing}`}><LogOut size={12} />Leave group</button>
+                </div> : null}
+                {settingsTab === 'roles' && active.is_group ? <div className="space-y-3">
+                  <div className="space-y-2 text-[9px] leading-4 text-muted">
+                    <p><span className="font-medium text-ink">Member</span> · Chat and share attachments. Cannot manage the group.</p>
+                    <p><span className="font-medium text-ink">Operator</span> · Member access, plus edit the name and picture and add people.</p>
+                    <p><span className="font-medium text-ink">Admin</span> · Full group controls, including removing people and assigning roles.</p>
+                  </div>
+                  <div className="space-y-1.5">{activeGroupMembers.map((member) => <div key={member.id} className="flex min-w-0 items-center gap-2 rounded-md border border-line/60 px-2 py-1.5">
+                    <Avatar initials={getInitials(getDisplayName(member.id, member.display_name))} avatarUrl={member.avatar_url} size="xs" />
+                    <span className="min-w-0 flex-1 truncate text-[10px] text-ink">{getDisplayName(member.id, member.display_name)}{member.id === user?.id ? <span className="ml-1 text-muted">you</span> : null}</span>
+                    {isGroupAdmin ? <select aria-label={`Role for ${getDisplayName(member.id, member.display_name)}`} disabled={settingsBusy} value={member.role} onChange={(event) => void changeGroupMemberRole(member.id, event.target.value as GroupMemberRole)} className="h-7 rounded-md border border-line bg-background px-1.5 text-[9px] capitalize text-ink disabled:opacity-50"><option value="member">Member</option><option value="operator">Operator</option><option value="admin">Admin</option></select> : <span className="text-[9px] capitalize text-muted">{member.role}</span>}
+                  </div>)}</div>
+                  {!isGroupAdmin ? <p className="text-[9px] text-muted">Only the group admin can change roles.</p> : null}
+                </div> : null}
                 {settingsTab === 'pinned' ? <div className="space-y-1.5">
                   {messages.filter((message) => pinnedMessageIds.includes(message.id)).map((message) => <button key={message.id} type="button" onClick={() => setJumpToMessageId(message.id)} className="block w-full rounded-md px-2 py-2 text-left text-[10px] leading-4 text-muted hover:bg-white/5"><span className="line-clamp-2 text-ink">{message.body || message.attachment_name || 'Attachment'}</span><span className="mt-0.5 block">{formatTimestamp(message.created_at)}</span></button>)}
                   {pinnedMessageIds.length === 0 ? <p className="px-2 py-3 text-[10px] text-muted">Pinned messages will appear here.</p> : null}
@@ -830,6 +1150,7 @@ export function MessagesPage() {
               {settingsError ? <p role="alert" className="mt-2 text-[10px] leading-4 text-rose-300">{settingsError}</p> : null}
             </div>
           </div> : <div className="grid flex-1 place-items-center px-4 text-center"><p className="text-xs leading-5 text-muted">Choose a conversation to view their profile.</p></div>}
+          {active ? <Suspense fallback={<div className="border-t border-line p-3 text-[10px] text-muted">Loading voice controls…</div>}><DirectVoiceControl key={active.id} conversationId={active.id} currentUser={{ id: user?.id ?? '', username: profile?.username ?? '', display_name: profile?.display_name ?? 'You', avatar_url: profile?.avatar_url }} members={activeVoiceMembers} onConnectedChange={reportVoiceConnection} onRosterChange={reportVoiceRoster} /></Suspense> : null}
         </aside>
       </div>
       {draftModalOpen ? <div className="fixed inset-0 z-[80] grid place-items-center bg-black/65 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraftModalOpen(false) }}>
@@ -840,7 +1161,7 @@ export function MessagesPage() {
           </header>
           <div className="p-4">
             <input autoFocus className={`${field} h-10`} value={draftQuery} onChange={(event) => setDraftQuery(event.target.value)} placeholder="Search friends" aria-label="Search friends" />
-            <p className="mb-2 mt-3 text-[10px] font-medium uppercase tracking-wider text-muted">Friends without an existing chat</p>
+            <p className="mb-2 mt-3 text-[10px] font-medium uppercase tracking-wider text-muted">APX friends</p>
             <div className="max-h-72 min-h-24 space-y-1 overflow-y-auto">
               {draftableFriends.map((friend) => {
                 const selected = draftSelectedIds.includes(friend.id)
@@ -850,12 +1171,39 @@ export function MessagesPage() {
                   <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${selected ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`}><Check size={13} /></span>
                 </button>
               })}
-              {draftableFriends.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted">{friends.length === 0 ? 'You do not have any APX friends yet.' : 'No friends without an existing chat match that search.'}</p> : null}
+              {draftableFriends.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted">{friends.length === 0 ? 'You do not have any APX friends yet.' : 'No friends match that search.'}</p> : null}
             </div>
           </div>
           <footer className="flex items-center justify-between border-t border-line px-5 py-3">
             <span className="text-xs text-muted">{draftSelectedIds.length} selected</span>
             <div className="flex gap-2"><button type="button" onClick={() => setDraftModalOpen(false)} className={`${secondaryButton} h-9 px-3 text-xs`}>Cancel</button><button type="button" disabled={!draftSelectedIds.length || busy} onClick={() => void createDraftConversation()} className={`${primaryButton} h-9 px-3 text-xs disabled:opacity-45`}>{busy ? <LoaderCircle size={13} className="animate-spin" /> : draftSelectedIds.length > 1 ? <Users size={13} /> : <MessageCircle size={13} />}{draftSelectedIds.length > 1 ? 'Create group' : 'Start chat'}</button></div>
+          </footer>
+        </section>
+      </div> : null}
+      {groupInviteOpen && active?.is_group && (canManageGroup || canSuggestGroupMembers) ? <div className="fixed inset-0 z-[80] grid place-items-center bg-black/65 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget && !settingsBusy) setGroupInviteOpen(false) }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="add-group-people-title" className="w-full max-w-md overflow-hidden rounded-xl border border-line bg-card shadow-2xl" onKeyDown={(event) => { if (event.key === 'Escape' && !settingsBusy) setGroupInviteOpen(false) }}>
+          <header className="flex items-start justify-between border-b border-line px-5 py-4">
+            <div><h2 id="add-group-people-title" className="text-base font-semibold text-ink">{groupPeopleAction === 'suggest' ? 'Suggest people' : 'Add people'}</h2><p className="mt-1 text-xs text-muted">{groupPeopleAction === 'suggest' ? 'Choose APX friends for an operator or admin to review.' : 'Choose one or more APX friends to add to this group.'}</p></div>
+            <button type="button" aria-label="Close add people" disabled={settingsBusy} onClick={() => setGroupInviteOpen(false)} className={`grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-white/5 hover:text-ink disabled:opacity-40 ${focusRing}`}><X size={16} /></button>
+          </header>
+          <div className="p-4">
+            <input autoFocus className={`${field} h-10`} value={groupInviteSearch} onChange={(event) => setGroupInviteSearch(event.target.value)} placeholder="Search friends" aria-label="Search APX friends to add" />
+            <p className="mb-2 mt-3 text-[10px] font-medium uppercase tracking-wider text-muted">Friends not in this group</p>
+            <div className="max-h-72 min-h-24 space-y-1 overflow-y-auto">
+              {availableGroupInviteFriends.map((friend) => {
+                const selected = selectedGroupInviteIds.includes(friend.id)
+                return <button key={friend.id} type="button" aria-pressed={selected} onClick={() => setSelectedGroupInviteIds((current) => selected ? current.filter((id) => id !== friend.id) : [...current, friend.id])} className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition ${selected ? 'border-accent/60 bg-accent-muted' : 'border-transparent hover:bg-white/[0.04]'} ${focusRing}`}>
+                  <Avatar initials={getInitials(getDisplayName(friend.id, friend.display_name))} avatarUrl={friend.avatar_url} size="sm" />
+                  <span className="min-w-0 flex-1"><span className="block truncate text-sm text-ink">{getDisplayName(friend.id, friend.display_name)}</span><span className="block truncate text-[11px] text-muted">@{friend.username}</span></span>
+                  <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${selected ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`}><Check size={13} /></span>
+                </button>
+              })}
+              {availableGroupInviteFriends.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted">{friends.length === 0 ? 'You do not have any APX friends yet.' : 'No friends are available to add.'}</p> : null}
+            </div>
+          </div>
+          <footer className="flex items-center justify-between border-t border-line px-5 py-3">
+            <span className="text-xs text-muted">{selectedGroupInviteIds.length} selected</span>
+            <div className="flex flex-col items-end gap-1"><div className="flex gap-2"><button type="button" disabled={settingsBusy} onClick={() => setGroupInviteOpen(false)} className={`${secondaryButton} h-9 px-3 text-xs`}>Cancel</button><button type="button" disabled={!selectedGroupInviteIds.length || settingsBusy} onClick={() => void addSelectedGroupMembers()} className={`${primaryButton} h-9 px-3 text-xs disabled:opacity-45`}>{settingsBusy ? <LoaderCircle size={13} className="animate-spin" /> : <UserPlus size={13} />}{groupPeopleAction === 'suggest' ? 'Submit suggestion' : `Add ${selectedGroupInviteIds.length || ''} people`}</button></div>{groupInviteError ? <p role="alert" className="max-w-64 text-right text-[10px] text-rose-300">{groupInviteError}</p> : null}</div>
           </footer>
         </section>
       </div> : null}

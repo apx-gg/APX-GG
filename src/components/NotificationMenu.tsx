@@ -102,21 +102,51 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                 const actor = item.actor
                 const actorName = actor ? getDisplayName(actor.id, actor.display_name) : 'A player'
                 const actorNickname = actor ? getNickname(actor.id) : null
-                const title = accepted
+                const developerEvent = item.kind.startsWith('developer_') || item.kind === 'release_published'
+                const feedbackEvent = item.kind.startsWith('feedback_') || item.kind.startsWith('suggestion_')
+                const title = item.kind === 'developer_critical_bug'
+                  ? 'Critical bug report needs attention'
+                  : item.kind === 'developer_bug_report'
+                    ? 'New APX bug report'
+                    : item.kind === 'developer_suggestion'
+                      ? 'New APX feature suggestion'
+                      : item.kind === 'developer_feedback_reply'
+                        ? 'Player added report information'
+                        : item.kind === 'release_published'
+                          ? 'APX release published'
+                          : item.kind === 'feedback_received'
+                  ? 'Your feedback was received'
+                  : item.kind === 'feedback_status_changed'
+                    ? 'Your report was updated'
+                    : item.kind === 'feedback_reply'
+                      ? 'The APX team replied to your report'
+                      : item.kind === 'suggestion_shipped'
+                        ? 'A player suggestion shipped'
+                        : item.kind === 'suggestion_status_changed'
+                          ? 'A player suggestion was updated'
+                : accepted
                   ? `${actorName} accepted your friend request`
                   : item.kind === 'friend_request_received'
                     ? `Friend request from ${actorName === 'A player' ? 'APX player' : actorName}`
                     : item.kind === 'message'
                       ? `${actorName} sent you a message`
                       : `${actorName === 'A player' ? 'APX' : actorName} community update`
-                const body = accepted
+                const body = developerEvent
+                  ? 'Open Developer Center to review the update.'
+                  : feedbackEvent
+                  ? item.kind === 'feedback_received' ? 'Your ticket is in the APX Feedback Center.' : 'Open What’s New to view the update.'
+                  : accepted
                   ? `@${actor?.username ?? 'player'} is now your friend.`
                   : item.kind === 'friend_request_received'
                     ? `${actorNickname && actor ? `${actor.display_name} · ` : ''}@${actor?.username ?? 'player'} wants to connect with you.`
                     : item.kind === 'message'
                       ? 'Open your messages to continue the conversation.'
                       : 'Open APX Social to view the community update.'
-                const href = item.kind === 'message'
+                const href = developerEvent
+                  ? '/developer'
+                  : feedbackEvent
+                  ? `/whats-new?view=${item.kind.startsWith('suggestion_') ? 'suggestions' : 'submissions'}`
+                  : item.kind === 'message'
                   ? '/messages'
                   : item.kind === 'friend_request_received'
                     ? '/friends?tab=requests'

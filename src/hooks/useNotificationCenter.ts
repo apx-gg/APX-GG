@@ -108,6 +108,31 @@ export function useNotificationCenter() {
               : 'A player'
             pushNotificationNotice(`${senderName} sent you a message.`, preview, href)
           }
+        } else if (fresh.some((row) => row.kind.startsWith('developer_') || row.kind === 'release_published')) {
+          const developerNotification = fresh.find((row) => row.kind.startsWith('developer_') || row.kind === 'release_published')!
+          const message = developerNotification.kind === 'developer_critical_bug'
+            ? 'A critical APX bug report needs attention.'
+            : developerNotification.kind === 'developer_bug_report'
+              ? 'A new APX bug report was submitted.'
+              : developerNotification.kind === 'developer_suggestion'
+                ? 'A new APX feature suggestion was submitted.'
+                : developerNotification.kind === 'developer_feedback_reply'
+                  ? 'A player added information to an APX report.'
+                  : 'A new APX release was published.'
+          pushNotificationNotice(message, undefined, '/developer')
+        } else if (fresh.some((row) => row.kind.startsWith('feedback_') || row.kind.startsWith('suggestion_'))) {
+          const feedbackNotification = fresh.find((row) => row.kind.startsWith('feedback_') || row.kind.startsWith('suggestion_'))!
+          const message = feedbackNotification.kind === 'feedback_received'
+            ? 'APX received your report.'
+            : feedbackNotification.kind === 'feedback_reply'
+              ? 'The APX team replied to your report.'
+              : feedbackNotification.kind === 'suggestion_shipped'
+                ? 'A player suggestion has shipped.'
+                : feedbackNotification.kind === 'suggestion_status_changed'
+                  ? 'A player suggestion was updated.'
+                  : 'Your APX report was updated.'
+          const view = feedbackNotification.kind.startsWith('suggestion_') ? 'suggestions' : 'submissions'
+          pushNotificationNotice(message, undefined, `/whats-new?view=${view}`)
         } else {
           const messages = fresh.slice(0, 2).map((row) => row.kind === 'friend_request_accepted'
             ? `${row.actor ? getDisplayName(row.actor.id, row.actor.display_name) : 'A player'} accepted your friend request.`

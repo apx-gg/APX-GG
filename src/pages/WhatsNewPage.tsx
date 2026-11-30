@@ -1,0 +1,138 @@
+import { useEffect, useState } from 'react'
+import { ArrowRight, ArrowUpRight, Clock3, Sparkles, Wrench } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { releaseNotes, formatReleaseDate, releaseReadKey } from '../data/whatsNew.ts'
+import type { ReleaseHighlight, ReleaseNotes } from '../data/whatsNew.ts'
+import { Modal } from '../components/Modal.tsx'
+import { WhatsNewFeedbackCard } from '../components/WhatsNewFeedbackCard.tsx'
+import { FeedbackCenterPanel } from '../components/FeedbackCenterPanels.tsx'
+import { card, quietButton } from '../styles/ui.ts'
+import { useAuth } from '../context/AuthContext.tsx'
+import { isFeedbackAdmin } from '../services/feedback.ts'
+import { loadPublicReleases } from '../services/developer.ts'
+import { toReleaseNotes } from '../lib/releases.ts'
+
+type Section = 'release' | 'report' | 'suggestions' | 'submissions' | 'developer'
+const sections: { id: Section; label: string }[] = [
+  { id: 'release', label: 'Release Notes' },
+  { id: 'report', label: 'Report a Bug' },
+  { id: 'suggestions', label: 'Feature Suggestions' },
+  { id: 'submissions', label: 'My Submissions' },
+  { id: 'developer', label: 'Developer Updates' },
+]
+
+export function WhatsNewPage() {
+  const [selectedHighlight, setSelectedHighlight] = useState<ReleaseHighlight | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { user } = useAuth()
+  const userId = user?.id
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [databaseReleases, setDatabaseReleases] = useState<ReleaseNotes[] | null>(null)
+  const requestedSection = searchParams.get('view') as Section | null
+  const availableReleases = databaseReleases ?? releaseNotes
+  const latestPublishedRelease = [...availableReleases].reverse().find((release) => release.published) ?? null
+  const visibleReleases = latestPublishedRelease
+    ? availableReleases.filter((release) => release.published).reverse()
+    : availableReleases.filter((release) => !release.published).reverse()
+  const showingDraft = !latestPublishedRelease
+
+  useEffect(() => {
+    if (!userId || !latestPublishedRelease) return
+    try { window.localStorage.setItem(releaseReadKey(userId, latestPublishedRelease.id), 'read') }
+    catch { /* The page still opens normally if browser storage is unavailable. */ }
+  }, [userId, latestPublishedRelease])
+
+  useEffect(() => {
+    let live = true
+    void isFeedbackAdmin().then((allowed) => { if (live) setIsAdmin(allowed) }).catch(() => { if (live) setIsAdmin(false) })
+    void loadPublicReleases().then((releases) => { if (live && releases.length) setDatabaseReleases(releases.map(toReleaseNotes)) }).catch(() => { /* Continue showing the bundled release notes until the migration is applied. */ })
+    return () => { live = false }
+  }, [user?.id])
+
+  const section = requestedSection === 'developer' && !isAdmin
+    ? 'release'
+    : sections.some((item) => item.id === requestedSection) ? requestedSection! : 'release'
+
+  function selectSection(next: Section) {
+    const params = new URLSearchParams(searchParams)
+    if (next === 'release') params.delete('view')
+    else params.set('view', next)
+    setSearchParams(params)
+  }
+
+  const tabs = sections.filter((item) => item.id !== 'developer' || isAdmin)
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
+        <div>
+          <p className="text-[10px] font-semibold tracking-[0.18em] text-accent-soft">APX RELEASE NOTES</p>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">What’s New</h1>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted">Product updates, player ideas, and a direct line to the APX team.</p>
+        </div>
+        {showingDraft ? <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted">Next release · draft</span> : null}
+      </header>
+
+      <div role="tablist" aria-label="What's New and Feedback Center" className="flex gap-1 overflow-x-auto border-b border-line">
+        {tabs.map((item) => <button key={item.id} type="button" role="tab" aria-selected={section === item.id} onClick={() => selectSection(item.id)} className={`relative shrink-0 px-3 py-2.5 text-xs transition-colors ${section === item.id ? 'font-medium text-accent-soft' : 'text-muted hover:text-ink'}`}>
+          {item.label}{section === item.id ? <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent" /> : null}
+        </button>)}
+      </div>
+
+      {section === 'report' ? <div className="mx-auto max-w-2xl"><WhatsNewFeedbackCard openOnMount /></div> : <div>
+        <main className="min-w-0">
+          {section === 'suggestions' ? <FeedbackCenterPanel mode="suggestions" /> : null}
+          {section === 'submissions' ? <FeedbackCenterPanel mode="submissions" /> : null}
+          {section === 'developer' && isAdmin ? <FeedbackCenterPanel mode="developer" /> : null}
+          {section === 'release' ? <div className="space-y-6">
+            {visibleReleases.length === 0 ? (
+              <section className={`${card} px-5 py-12 text-center`}>
+                <Sparkles size={20} className="mx-auto text-accent-soft" />
+                <h2 className="mt-3 text-base font-medium text-ink">No updates published yet</h2>
+                <p className="mt-1 text-sm text-muted">New APX release notes will appear here.</p>
+              </section>
+            ) : visibleReleases.map((release) => (
+              <article key={release.id} className="space-y-4">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                  <span className="font-medium text-ink">{release.version}</span>
+                  <span className="inline-flex items-center gap-1.5"><Clock3 size={12} />{release.releasedAt ? formatReleaseDate(release.releasedAt) : 'Release time pending · Eastern Time'}</span>
+                </div>
+                <div className="grid gap-3">
+                  {release.highlights.map((highlight) => <section key={highlight.title} className="release-hero relative overflow-hidden rounded-lg border border-accent/25 bg-surface p-5 sm:p-7">
+                    <div className="relative z-10 max-w-3xl">
+                      <p className="inline-flex items-center gap-2 text-[10px] font-semibold tracking-[0.16em] text-accent-soft"><Sparkles size={13} /> FEATURED UPDATE</p>
+                      <h2 className="mt-3 text-xl font-semibold tracking-tight text-ink sm:text-2xl">{highlight.title}</h2>
+                      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{highlight.summary}</p>
+                      {highlight.details.length ? <ul className="mt-4 space-y-2 border-t border-line/80 pt-4 text-sm leading-6 text-muted">
+                        {highlight.details.map((detail) => <li key={detail} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />{detail}</li>)}
+                      </ul> : null}
+                      <button type="button" aria-label={`Read more about ${highlight.title}`} onClick={() => setSelectedHighlight(highlight)} className={`${quietButton} mt-4 px-0 text-accent-soft hover:text-ink`}>
+                        Read more <ArrowRight size={14} />
+                      </button>
+                    </div>
+                    <div className="release-hero-mark" aria-hidden="true">APX</div>
+                  </section>)}
+                </div>
+                {release.improvements.length ? <section className={`${card} p-4 sm:p-5`}>
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><Wrench size={15} className="text-accent-soft" />Improvements & fixes</h2>
+                  <ul className="mt-3 space-y-2 text-sm leading-6 text-muted">
+                    {release.improvements.map((improvement) => <li key={improvement} className="flex gap-2"><ArrowUpRight size={14} className="mt-1 shrink-0 text-muted" />{improvement}</li>)}
+                  </ul>
+                </section> : null}
+              </article>
+            ))}
+            {showingDraft ? <p className="text-xs leading-5 text-muted">This is a working preview. The daily update popup will appear after this entry is published.</p> : null}
+          </div> : null}
+        </main>
+      </div>}
+
+      {selectedHighlight ? <Modal title={selectedHighlight.title} onClose={() => setSelectedHighlight(null)}>
+        <div className="space-y-5">
+          <p className="text-sm leading-6 text-muted">{selectedHighlight.summary}</p>
+          <section><h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-accent-soft">How to use it</h3><ol className="mt-3 space-y-2 text-sm leading-6 text-muted">{selectedHighlight.howToUse.map((step, index) => <li key={step} className="flex gap-3"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-muted text-[10px] font-semibold text-accent-soft">{index + 1}</span><span>{step}</span></li>)}</ol></section>
+          <section className="border-t border-line pt-4"><h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-accent-soft">What we added</h3><ul className="mt-3 space-y-2 text-sm leading-6 text-muted">{selectedHighlight.details.map((feature) => <li key={feature} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />{feature}</li>)}</ul></section>
+        </div>
+      </Modal> : null}
+    </div>
+  )
+}

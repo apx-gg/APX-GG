@@ -6,6 +6,16 @@ export type NotificationKind =
   | 'friend_request_accepted'
   | 'message'
   | 'community'
+  | 'feedback_received'
+  | 'feedback_status_changed'
+  | 'feedback_reply'
+  | 'suggestion_status_changed'
+  | 'suggestion_shipped'
+  | 'release_published'
+  | 'developer_bug_report'
+  | 'developer_critical_bug'
+  | 'developer_suggestion'
+  | 'developer_feedback_reply'
 
 export type SocialNotification = {
   id: string

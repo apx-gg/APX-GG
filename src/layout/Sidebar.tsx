@@ -1,4 +1,5 @@
-import { Settings } from 'lucide-react'
+import { Settings, Wrench } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { Avatar } from '../components/Avatar.tsx'
 import { Logo } from '../components/Logo.tsx'
@@ -9,10 +10,39 @@ import { useAppState } from '../context/AppState.tsx'
 import { cn } from '../lib/cn.ts'
 import { focusRing } from '../styles/ui.ts'
 import { navSections, navigation } from './navigation.ts'
+import { latestPublishedRelease, releaseReadKey, releaseUpdateCount, type ReleaseNotes } from '../data/whatsNew.ts'
+import { useLocation } from 'react-router-dom'
+import { isFeedbackAdmin } from '../services/feedback.ts'
+import { loadPublicReleases } from '../services/developer.ts'
+import { toReleaseNotes } from '../lib/releases.ts'
 
 export function Sidebar() {
   const { sidebarOpen, setSidebarOpen } = useAppState()
-  const { profile } = useAuth()
+  const { profile, user } = useAuth()
+  const userId = user?.id
+  const { pathname } = useLocation()
+  const [canOpenDeveloperCenter, setCanOpenDeveloperCenter] = useState(false)
+  const [latestRelease, setLatestRelease] = useState<ReleaseNotes | null>(latestPublishedRelease)
+
+  useEffect(() => {
+    let live = true
+    if (!userId) return
+    void isFeedbackAdmin().then((allowed) => { if (live) setCanOpenDeveloperCenter(allowed) }).catch(() => { if (live) setCanOpenDeveloperCenter(false) })
+    return () => { live = false }
+  }, [userId])
+  useEffect(() => {
+    let live = true
+    if (!userId) return
+    void loadPublicReleases().then((releases) => {
+      if (live && releases.length) setLatestRelease(toReleaseNotes(releases[0]))
+    }).catch(() => {
+      if (live) setLatestRelease(latestPublishedRelease)
+    })
+    return () => { live = false }
+  }, [userId])
+  const hasUnseenRelease = Boolean(profile && latestRelease && releaseUpdateCount(latestRelease) > 1
+    && pathname !== '/whats-new'
+    && !hasReadLatestRelease(profile.id, latestRelease.id))
   const displayName = profile?.display_name ?? demoUser.name
   const usernameLabel = profile ? `@${profile.username}` : demoUser.title
 
@@ -70,7 +100,10 @@ export function Sidebar() {
                               aria-hidden="true"
                             />
                             <item.icon size={16} strokeWidth={1.75} />
-                            <span>{item.label}</span>
+                            <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                              {item.label}
+                              {item.to === '/whats-new' && hasUnseenRelease ? <span className="apx-whats-new-ping" aria-label="New updates" title="New updates" /> : null}
+                            </span>
                           </>
                         )}
                       </NavLink>
@@ -79,6 +112,21 @@ export function Sidebar() {
               </ul>
             </div>
           ))}
+          {user && canOpenDeveloperCenter ? (
+            <div>
+              <p className="px-3 pb-1.5 text-[10px] font-medium tracking-[0.16em] text-muted">WORKSPACE</p>
+              <NavLink
+                to="/developer"
+                className={({ isActive }) => cn(
+                  'relative flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150',
+                  focusRing,
+                  isActive ? 'apx-nav-active font-medium text-accent-soft' : 'text-muted hover:bg-white/[0.04] hover:text-ink',
+                )}
+              >
+                {({ isActive }) => <><span className={cn('absolute -left-3 top-0 h-full w-[3px] origin-center scale-y-75 bg-accent transition-[opacity,transform] duration-200', isActive ? 'scale-y-100 opacity-100' : 'scale-y-75 opacity-0')} aria-hidden="true" /><Wrench size={16} strokeWidth={1.75} /><span>Developer</span></>}
+              </NavLink>
+            </div>
+          ) : null}
         </nav>
 
         <div className="space-y-1 border-t border-line p-3">
@@ -116,4 +164,12 @@ export function Sidebar() {
       </aside>
     </>
   )
+}
+
+function hasReadLatestRelease(userId: string, releaseId: string): boolean {
+  try {
+    return window.localStorage.getItem(releaseReadKey(userId, releaseId)) === 'read'
+  } catch {
+    return false
+  }
 }

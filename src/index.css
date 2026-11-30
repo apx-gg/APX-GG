@@ -118,6 +118,22 @@
   background-image: radial-gradient(80% 90% at 100% 0%, rgba(193, 18, 47, 0.055), transparent 68%);
 }
 
+.release-hero {
+  background-image: linear-gradient(110deg, color-mix(in srgb, var(--apx-accent) 9%, var(--apx-surface)), var(--apx-surface) 55%);
+}
+.release-hero-mark {
+  position: absolute;
+  right: -0.1em;
+  bottom: -0.34em;
+  color: color-mix(in srgb, var(--apx-accent) 8%, transparent);
+  font-size: clamp(6rem, 21vw, 13rem);
+  font-weight: 800;
+  letter-spacing: -0.1em;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
 @keyframes apx-page-enter {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
@@ -125,6 +141,11 @@
 
 @keyframes apx-popover-enter {
   from { opacity: 0; transform: translateY(-5px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes apx-player-hover-enter {
+  from { opacity: 0; transform: translateY(5px) scale(0.975); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -141,6 +162,12 @@
 @keyframes apx-modal-enter {
   from { opacity: 0; transform: translateY(6px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes apx-release-dialog-enter {
+  0% { opacity: 0; transform: translateY(18px) scale(0.96); }
+  68% { opacity: 1; transform: translateY(-2px) scale(1.005); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes apx-bell-nudge {
@@ -167,16 +194,78 @@
 
 .apx-page-enter { animation: apx-page-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .apx-popover-enter { animation: apx-popover-enter 160ms ease-out both; transform-origin: top right; }
+.apx-player-hover-enter { animation: apx-player-hover-enter 180ms cubic-bezier(0.2, 0.7, 0.2, 1) both; transform-origin: top left; }
 .apx-toast-enter { animation: apx-toast-enter 180ms ease-out both; transform-origin: top right; }
 .apx-toast-preview { animation: apx-toast-preview 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .apx-modal-enter { animation: apx-modal-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.apx-release-dialog-enter { animation: apx-release-dialog-enter 380ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.apx-feedback-dialog { max-height: min(600px, calc(100dvh - 7rem)); }
+.apx-feedback-dialog-container { padding-top: 6rem; }
 .apx-bell-nudge { animation: apx-bell-nudge 420ms ease-in-out both; }
 .apx-settings-spin { animation: apx-settings-spin 320ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .apx-presence-online { animation: apx-presence-pulse 2.8s ease-in-out infinite; }
 .apx-typing-dots > i { animation: apx-typing-dot-jump 900ms ease-in-out infinite; }
 .apx-typing-dots > i:nth-child(2) { animation-delay: 150ms; }
 .apx-typing-dots > i:nth-child(3) { animation-delay: 300ms; }
+.apx-whats-new-ping {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--apx-accent-hover);
+}
+.apx-whats-new-ping::after {
+  position: absolute;
+  inset: -3px;
+  border: 1px solid color-mix(in srgb, var(--apx-accent-hover) 70%, transparent);
+  border-radius: inherit;
+  content: '';
+  animation: apx-whats-new-pulse 1.8s ease-out infinite;
+}
+@keyframes apx-whats-new-pulse {
+  0% { opacity: 0.7; transform: scale(0.65); }
+  100% { opacity: 0; transform: scale(1.65); }
+}
 .apx-message-grid { transition: grid-template-columns 260ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+.apx-voice-control {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 1px solid var(--apx-border);
+  border-radius: 0.55rem;
+  color: var(--apx-muted);
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+.apx-voice-control:hover { transform: translateY(-1px); color: var(--apx-ink); background: color-mix(in srgb, var(--apx-ink) 5%, transparent); }
+.apx-voice-control:active { transform: scale(0.94); }
+.apx-voice-control--active { color: var(--apx-accent-hover); border-color: color-mix(in srgb, var(--apx-accent) 45%, var(--apx-border)); background: var(--apx-accent-subtle); }
+.apx-voice-control--deafened { color: var(--apx-muted); background: color-mix(in srgb, var(--apx-muted) 12%, transparent); }
+.apx-voice-control--leave:hover { color: #fca5a5; border-color: color-mix(in srgb, #ef4444 35%, var(--apx-border)); background: color-mix(in srgb, #ef4444 10%, transparent); }
+@keyframes apx-voice-mute-action {
+  0%, 100% { transform: scale(1); }
+  38% { transform: scale(0.88) rotate(-8deg); }
+  72% { transform: scale(1.06) rotate(4deg); }
+}
+@keyframes apx-voice-deafen-action {
+  0%, 100% { transform: scale(1); }
+  30% { transform: scale(0.9); }
+  58% { transform: scale(1.08); }
+  78% { transform: scale(0.98); }
+}
+@keyframes apx-voice-leave-action {
+  0% { opacity: 1; transform: translateX(0) scale(1); }
+  55% { opacity: 0.75; transform: translateX(3px) scale(0.94); }
+  100% { opacity: 0; transform: translateX(8px) scale(0.88); }
+}
+.apx-voice-control--mute-animate { animation: apx-voice-mute-action 340ms ease-out; }
+.apx-voice-control--deafen-animate { animation: apx-voice-deafen-action 360ms ease-out; }
+.apx-voice-control--leave-animate { animation: apx-voice-leave-action 160ms ease-in forwards; }
+.apx-voice-speaking { position: relative; display: inline-flex; border-radius: 9999px; box-shadow: 0 0 0 2px #22c55e, 0 0 0 4px color-mix(in srgb, #22c55e 22%, transparent); animation: apx-voice-ring 1.45s ease-out infinite; }
+@keyframes apx-voice-ring { 50% { box-shadow: 0 0 0 2px #22c55e, 0 0 0 5px color-mix(in srgb, #22c55e 13%, transparent); } }
+.apx-voice-member-enter { animation: apx-voice-member-enter 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes apx-voice-member-enter { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

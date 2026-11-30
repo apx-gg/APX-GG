@@ -7,6 +7,7 @@ import {
   MessageSquare,
   Newspaper,
   ScanSearch,
+  Sparkles,
   UserRound,
   Users,
   type LucideIcon,
@@ -23,6 +24,7 @@ export type NavEntry = {
 
 export const navigation: NavEntry[] = [
   { label: 'Home', to: '/', icon: Home, section: 'Main', end: true },
+  { label: "What's New", to: '/whats-new', icon: Sparkles, section: 'Main' },
   { label: 'Gameplay Analysis', to: '/analysis', icon: ScanSearch, section: 'Main' },
   { label: 'APX Social', to: '/social', icon: Users, section: 'Main' },
   { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Main' },

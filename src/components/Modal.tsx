@@ -6,10 +6,14 @@ export function Modal({
   title,
   onClose,
   children,
+  panelClassName = '',
+  containerClassName = '',
 }: {
   title: string
   onClose: () => void
   children: ReactNode
+  panelClassName?: string
+  containerClassName?: string
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -23,7 +27,7 @@ export function Modal({
   }, [onClose])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${containerClassName}`}>
       <div className="absolute inset-0 bg-black/65 apx-modal-enter" onClick={onClose} />
       <div
         ref={panelRef}
@@ -31,9 +35,9 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="relative z-10 flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl outline-none apx-modal-enter"
+        className={`relative z-10 flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl outline-none apx-modal-enter ${panelClassName}`}
       >
-        <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-5 py-4">
           <h2 className="text-base font-semibold text-ink">{title}</h2>
           <button
             type="button"
@@ -44,7 +48,7 @@ export function Modal({
             <X size={16} />
           </button>
         </header>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
       </div>
     </div>
   )

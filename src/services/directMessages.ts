@@ -21,12 +21,31 @@ export type DirectMessage = {
   reactions: DirectMessageReaction[]
 }
 
+export type GroupMemberRole = 'member' | 'operator' | 'admin'
+export type GroupMemberSuggestion = {
+  id: string
+  conversation_id: string
+  suggested_user_id: string
+  suggested_by: string
+  status: 'pending' | 'approved' | 'declined'
+  created_at: string
+  player: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url' | 'banner_url' | 'bio' | 'created_at'>
+}
+type GroupParticipant = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'> & {
+  role?: GroupMemberRole
+  joined_at?: string | null
+}
+
 export type DirectConversation = {
   id: string
   updated_at: string
   is_group: boolean
   title: string | null
-  participants: Array<Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url'>>
+  avatar_path: string | null
+  avatar_url: string | null
+  my_role: GroupMemberRole | null
+  delete_after: string | null
+  participants: GroupParticipant[]
   player: Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url' | 'banner_url' | 'bio' | 'created_at'>
   friend_since: string | null
   nickname: string | null
@@ -54,6 +73,8 @@ type MessageRow = Omit<DirectMessage, 'sender' | 'reactions' | 'reply_to_body'> 
 }
 
 const BUCKET = 'apx-message-attachments'
+const GROUP_AVATAR_BUCKET = 'apx-group-pictures'
+const GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024
 const FILE_MAX_BYTES = 25 * 1024 * 1024
@@ -63,6 +84,13 @@ function client() {
 }
 
 function handleError(error: { code?: string; message: string }, context: string): never {
+  if ((error.code === 'PGRST202' || error.code === 'PGRST204' || error.code === 'PGRST205' || error.code === '42P01')
+    && /group_avatar_path|set_apx_group_conversation_avatar|apx-group-pictures/i.test(error.message)) {
+    throw new Error('Group pictures are not configured yet. Review and apply the APX group picture migration.')
+  }
+  if (/bucket not found/i.test(error.message)) {
+    throw new Error('Group pictures are not configured yet. Review and apply the APX group picture migration.')
+  }
   if ((error.code === 'PGRST202' || error.code === 'PGRST204' || error.code === 'PGRST205' || error.code === '42703' || error.code === '42P01')
     && /group|conversation_type|conversation_members|create_apx_group/i.test(error.message)) {
     throw new Error('Group chats are not configured yet. Review and apply the APX group conversations migration.')
@@ -109,6 +137,32 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
     ? await db.from('apx_direct_conversations').select('id,user_one_id,user_two_id,updated_at,conversation_type,title').in('id', groupIds).eq('conversation_type', 'group')
     : { data: [], error: null }
   if (groupsResult.error) handleError(groupsResult.error, 'Could not load group conversations')
+  let groupAvatarPathsById = new Map<string, string>()
+  let groupDeleteAfterById = new Map<string, string>()
+  if (groupIds.length) {
+    const avatarPaths = await db.from('apx_direct_conversations').select('id,group_avatar_path').in('id', groupIds)
+    if (avatarPaths.error) {
+      if (!['42703', 'PGRST204'].includes(avatarPaths.error.code ?? '') || !/group_avatar_path/i.test(avatarPaths.error.message)) {
+        handleError(avatarPaths.error, 'Could not load group pictures')
+      }
+    } else {
+      groupAvatarPathsById = new Map((avatarPaths.data ?? []).flatMap((row) => row.group_avatar_path ? [[row.id, row.group_avatar_path]] : []))
+    }
+    const deleteAfter = await db.from('apx_direct_conversations').select('id,delete_after').in('id', groupIds)
+    if (deleteAfter.error) {
+      if (!['42703', 'PGRST204'].includes(deleteAfter.error.code ?? '') || !/delete_after/i.test(deleteAfter.error.message)) {
+        handleError(deleteAfter.error, 'Could not load group expiration details')
+      }
+    } else {
+      groupDeleteAfterById = new Map((deleteAfter.data ?? []).flatMap((row) => row.delete_after ? [[row.id, row.delete_after]] : []))
+    }
+  }
+  const groupAvatarPaths = [...new Set(groupAvatarPathsById.values())]
+  const signedGroupAvatars = groupAvatarPaths.length
+    ? await db.storage.from(GROUP_AVATAR_BUCKET).createSignedUrls(groupAvatarPaths, 60 * 60)
+    : { data: [], error: null }
+  if (signedGroupAvatars.error) handleError(signedGroupAvatars.error, 'Could not load group pictures')
+  const groupAvatarUrlsByPath = new Map((signedGroupAvatars.data ?? []).flatMap((item) => item.signedUrl ? [[item.path, item.signedUrl]] : []))
   const rows = [...(left.data ?? []), ...(right.data ?? []), ...(groupsResult.data ?? [])] as ConversationRow[]
   const uniqueRows = [...new Map(rows.map((row) => [row.id, row])).values()]
   uniqueRows.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
@@ -117,9 +171,20 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
   const directRows = uniqueRows.filter((row) => row.conversation_type !== 'group')
   const otherIds = directRows.map((row) => row.user_one_id === userId ? row.user_two_id : row.user_one_id)
   const conversationIds = uniqueRows.map((row) => row.id)
-  const groupParticipantRows = groupIds.length
-    ? await db.from('apx_direct_conversation_members').select('conversation_id,user_id').in('conversation_id', groupIds)
+  let groupParticipantRows = groupIds.length
+    ? await db.from('apx_direct_conversation_members').select('conversation_id,user_id,role,joined_at').in('conversation_id', groupIds)
     : { data: [], error: null }
+  if (groupParticipantRows.error && ['42703', 'PGRST204'].includes(groupParticipantRows.error.code ?? '')
+    && /role|joined_at/i.test(groupParticipantRows.error.message)) {
+    const legacyMembers = await db.from('apx_direct_conversation_members').select('conversation_id,user_id,added_by,joined_at').in('conversation_id', groupIds)
+    groupParticipantRows = {
+      data: legacyMembers.data?.map((member) => ({
+        ...member,
+        role: member.user_id === member.added_by ? 'admin' as const : 'member' as const,
+      })) ?? null,
+      error: legacyMembers.error,
+    } as typeof groupParticipantRows
+  }
   if (groupParticipantRows.error) handleError(groupParticipantRows.error, 'Could not load group members')
   const groupOtherIds = [...new Set((groupParticipantRows.data ?? []).map((row) => row.user_id).filter((id) => id !== userId))]
   const [extendedPlayers, messages, friendshipsAsFirst, friendshipsAsSecond] = await Promise.all([
@@ -176,9 +241,12 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
   }
   return uniqueRows.flatMap<DirectConversation>((row) => {
     if (row.conversation_type === 'group') {
-      const participants = (groupParticipantRows.data ?? [])
-        .filter((member) => member.conversation_id === row.id)
-        .map((member) => playersById.get(member.user_id))
+      const participantRows = (groupParticipantRows.data ?? []).filter((member) => member.conversation_id === row.id)
+      const participants = participantRows
+        .map((member) => {
+          const player = playersById.get(member.user_id)
+          return player ? { ...player, role: (member.role as GroupMemberRole | undefined) ?? 'member', joined_at: member.joined_at ?? null } : null
+        })
         .filter((player): player is NonNullable<typeof player> => Boolean(player))
       const preference = preferencesByConversationId.get(row.id)
       if (preference?.hidden_at || !participants.length) return []
@@ -187,6 +255,10 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
         updated_at: row.updated_at,
         is_group: true,
         title: row.title ?? null,
+        avatar_path: groupAvatarPathsById.get(row.id) ?? null,
+        avatar_url: groupAvatarUrlsByPath.get(groupAvatarPathsById.get(row.id) ?? '') ?? null,
+        my_role: (participantRows.find((member) => member.user_id === userId)?.role as GroupMemberRole | undefined) ?? 'member',
+        delete_after: groupDeleteAfterById.get(row.id) ?? null,
         participants,
         player: { ...participants[0], banner_url: null, bio: null, created_at: new Date().toISOString() },
         friend_since: null,
@@ -203,6 +275,10 @@ export async function loadDirectConversations(userId: string): Promise<DirectCon
       updated_at: row.updated_at,
       is_group: false,
       title: null,
+      avatar_path: null,
+      avatar_url: null,
+      my_role: null,
+      delete_after: null,
       participants: player ? [player] : [],
       player,
       friend_since: friendSinceByPlayerId.get(playerId) ?? null,
@@ -451,6 +527,127 @@ export async function startGroupConversation(memberIds: string[], title?: string
   })
   if (error) handleError(error, 'Could not start group chat')
   return data as string
+}
+
+export async function renameGroupConversation(conversationId: string, title: string | null): Promise<void> {
+  const cleanTitle = title?.trim() || null
+  if (cleanTitle && cleanTitle.length > 48) throw new Error('Group names can be up to 48 characters.')
+  const { error } = await client().rpc('rename_apx_group_conversation', {
+    p_conversation_id: conversationId,
+    p_title: cleanTitle,
+  })
+  if (error) handleError(error, 'Could not rename group chat')
+}
+
+export async function saveGroupConversationAvatar(input: {
+  conversationId: string
+  userId: string
+  file: File | null
+}): Promise<string | null> {
+  const db = client()
+  let uploadedPath: string | null = null
+  if (input.file) {
+    const extensionByMime: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+    const extension = extensionByMime[input.file.type]
+    if (!extension || input.file.size > GROUP_AVATAR_MAX_BYTES) {
+      throw new Error('Choose a JPG, PNG, or WebP image up to 5 MiB.')
+    }
+    try {
+      const decodedImage = await createImageBitmap(input.file)
+      decodedImage.close()
+    } catch {
+      throw new Error('That image could not be opened. Choose a valid JPG, PNG, or WebP file.')
+    }
+    uploadedPath = `${input.conversationId}/${input.userId}/${crypto.randomUUID()}.${extension}`
+    const { error: uploadError } = await db.storage.from(GROUP_AVATAR_BUCKET).upload(uploadedPath, input.file, {
+      contentType: input.file.type,
+      upsert: false,
+    })
+    if (uploadError) handleError(uploadError, 'Group picture upload failed')
+  }
+
+  const { data: previousPath, error } = await db.rpc('set_apx_group_conversation_avatar', {
+    p_conversation_id: input.conversationId,
+    p_object_path: uploadedPath,
+  })
+  if (error) {
+    if (uploadedPath) await db.storage.from(GROUP_AVATAR_BUCKET).remove([uploadedPath])
+    handleError(error, 'Could not update group picture')
+  }
+  if (previousPath && previousPath !== uploadedPath) {
+    const { error: removeError } = await db.storage.from(GROUP_AVATAR_BUCKET).remove([previousPath as string])
+    if (removeError) throw new Error('The group picture was updated, but the previous picture could not be cleaned up.')
+  }
+  return uploadedPath
+}
+
+async function callGroupRpc<T>(name: string, args: Record<string, unknown>, context: string): Promise<T> {
+  const { data, error } = await client().rpc(name, args)
+  if (error) handleError(error, context)
+  return data as T
+}
+
+export async function addGroupConversationMembers(conversationId: string, memberIds: string[]): Promise<number> {
+  return callGroupRpc<number>('add_apx_group_members', {
+    p_conversation_id: conversationId,
+    p_member_ids: memberIds,
+  }, 'Could not add group members')
+}
+
+export async function loadGroupMemberSuggestions(conversationId: string): Promise<GroupMemberSuggestion[]> {
+  const db = client()
+  const { data, error } = await db.from('apx_group_member_suggestions')
+    .select('id,conversation_id,suggested_user_id,suggested_by,status,created_at')
+    .eq('conversation_id', conversationId)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true })
+  if (error) handleError(error, 'Could not load group member suggestions')
+  const rows = (data ?? []) as Omit<GroupMemberSuggestion, 'player'>[]
+  if (!rows.length) return []
+  const { data: players, error: playersError } = await db.from('profiles')
+    .select('id,username,display_name,avatar_url,banner_url,bio,created_at')
+    .in('id', rows.map((row) => row.suggested_user_id))
+  if (playersError) handleError(playersError, 'Could not load suggested player profiles')
+  const playerById = new Map((players ?? []).map((player) => [player.id, player as GroupMemberSuggestion['player']]))
+  return rows.flatMap((row) => {
+    const player = playerById.get(row.suggested_user_id)
+    return player ? [{ ...row, player }] : []
+  })
+}
+
+export async function suggestGroupConversationMembers(conversationId: string, playerIds: string[]): Promise<number> {
+  return callGroupRpc<number>('suggest_apx_group_members', {
+    p_conversation_id: conversationId,
+    p_suggested_user_ids: playerIds,
+  }, 'Could not submit player suggestions')
+}
+
+export async function reviewGroupMemberSuggestion(suggestionId: string, approve: boolean): Promise<void> {
+  await callGroupRpc<undefined>('review_apx_group_member_suggestion', {
+    p_suggestion_id: suggestionId,
+    p_approve: approve,
+  }, approve ? 'Could not approve player suggestion' : 'Could not decline player suggestion')
+}
+
+export async function removeGroupConversationMember(conversationId: string, memberId: string): Promise<string | null> {
+  return callGroupRpc<string | null>('remove_apx_group_member', {
+    p_conversation_id: conversationId,
+    p_member_id: memberId,
+  }, 'Could not remove group member')
+}
+
+export async function leaveGroupConversation(conversationId: string): Promise<string | null> {
+  return callGroupRpc<string | null>('leave_apx_group_conversation', {
+    p_conversation_id: conversationId,
+  }, 'Could not leave group')
+}
+
+export async function setGroupConversationMemberRole(conversationId: string, memberId: string, role: GroupMemberRole): Promise<void> {
+  await callGroupRpc<undefined>('set_apx_group_member_role', {
+    p_conversation_id: conversationId,
+    p_member_id: memberId,
+    p_role: role,
+  }, 'Could not update member role')
 }
 
 function safeExtension(file: File): string {

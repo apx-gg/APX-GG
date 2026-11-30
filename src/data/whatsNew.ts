@@ -1,0 +1,119 @@
+export type ReleaseHighlight = {
+  title: string
+  summary: string
+  howToUse: string[]
+  details: string[]
+}
+
+export type ReleaseNotes = {
+  id: string
+  version: string
+  releasedAt: string | null
+  published: boolean
+  highlights: ReleaseHighlight[]
+  improvements: string[]
+}
+
+// Add each release here with its most important player-facing feature first.
+export const releaseNotes: ReleaseNotes[] = [
+  {
+    // Change this announcement revision to show the popup again to everyone.
+    id: 'apx-social-voice-v0-2-reminder',
+    version: 'v0.2',
+    releasedAt: '2026-11-30T00:30:00-05:00',
+    published: true,
+    highlights: [
+      {
+        title: 'Voice is live in APX DMs',
+        summary: 'A major APX milestone: jump into a real-time voice call with a friend or bring the whole group together, right from your conversation.',
+        howToUse: [
+          'Open a direct message or group chat and choose Join voice in the voice controls.',
+          'Use the controls in the profile panel to mute, deafen, adjust audio devices, or leave the call.',
+        ],
+        details: [
+          'Start a LiveKit-powered call from a one-to-one DM or a group chat.',
+          'See who joined, who is speaking, and each player’s mute or deafen state.',
+          'Choose your microphone and speaker devices, then tune their input and output levels.',
+          'Distinct join and leave pings keep the group in sync; solo-call reminders prevent an empty call from lingering.',
+          'Mute, deafen, and leave controls each have their own subtle animation and sound.',
+        ],
+      },
+      {
+        title: 'Group conversations have more control',
+        summary: 'Start group DMs with friends and manage the conversation together.',
+        howToUse: [
+          'In Messages, use the new-chat button and select the friends you want in the conversation.',
+          'Open the group settings to manage its name, picture, people, and roles.',
+          'Members can submit suggestions for new people; an admin or operator can review them.',
+        ],
+        details: [
+          'Set a group name and picture, invite or remove people, and view the member roster.',
+          'Admins, operators, and members have different group-management permissions.',
+          'Members can suggest people to join; an admin or operator reviews each suggestion.',
+          'Selecting the same group of friends returns you to their existing conversation.',
+        ],
+      },
+      {
+        title: 'A more expressive messaging experience',
+        summary: 'APX messages now make room for reactions, real-time activity, and personal touches.',
+        howToUse: [
+          'Press and hold a message to open its reactions and message actions.',
+          'Start typing to show your activity to the other people in the conversation.',
+          'Set a friend nickname from their profile; it stays private to your account.',
+        ],
+        details: [
+          'React to messages, reply, and use message actions from the message menu.',
+          'Typing indicators work in group chats and show multiple people typing together.',
+          'Set private friend nicknames that only you see across APX.',
+          'New message alerts can open the matching conversation directly.',
+        ],
+      },
+      {
+        title: 'Make your player profile yours',
+        summary: 'Give friends more context about the player behind the handle.',
+        howToUse: [
+          'Open Profile Settings to update your picture, banner, bio, and selected games.',
+          'Use the quick presence control beside your name to switch between Online, Away, and Offline.',
+        ],
+        details: [
+          'Customize your profile picture and banner, add an optional bio, and choose the games shown on your profile.',
+          'Set Online, Away, or Offline presence, with friend presence updating in real time.',
+          'Friend nicknames are private to the person who sets them.',
+        ],
+      },
+    ],
+    improvements: [
+      'Voice control sounds follow the notification sound preference; animations respect reduced motion.',
+      'Group voice members are shown in the conversation profile panel with a live participant count.',
+      'Friend presence supports Online, Away, and Offline states and updates in real time.',
+      'Friend request and acceptance notifications can take you straight to the relevant conversation or player.',
+    ],
+  },
+]
+
+export const latestPublishedRelease = [...releaseNotes].reverse().find((release) => release.published) ?? null
+
+export function releaseReadKey(userId: string, releaseId: string): string {
+  return `apx-whats-new-read:${userId}:${releaseId}`
+}
+
+export function releaseUpdateCount(release: ReleaseNotes): number {
+  return release.highlights.length + release.improvements.length
+}
+
+export function formatReleaseDate(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Release time unavailable'
+
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    timeZoneName: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? ''
+  return `${part('hour')}:${part('minute')} ${part('dayPeriod')} ${part('timeZoneName')} · ${part('month')} ${part('day')}, ${part('year')}`
+}

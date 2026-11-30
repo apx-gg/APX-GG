@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnalysisModal } from '../components/AnalysisModal.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
 import { useAppState } from '../context/AppState.tsx'
@@ -7,10 +7,15 @@ import { PresenceProvider } from '../context/PresenceContext.tsx'
 import { FriendNicknameProvider } from '../context/FriendNicknameContext.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { TopBar } from './TopBar.tsx'
+import { DailyReleaseDialog } from '../components/DailyReleaseDialog.tsx'
+import { useAuth } from '../context/AuthContext.tsx'
+import { latestPublishedRelease } from '../data/whatsNew.ts'
 
 export function AppShell() {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const { setSidebarOpen, analysisOpen, reportId, notice } = useAppState()
+  const { user } = useAuth()
 
   useEffect(() => {
     setSidebarOpen(false)
@@ -31,6 +36,7 @@ export function AppShell() {
         </div>
         {analysisOpen ? <AnalysisModal /> : null}
         {reportId ? <ReportModal /> : null}
+        {user ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} onReadMore={() => navigate('/whats-new')} /> : null}
         {notice ? (
           <div
             role="status"

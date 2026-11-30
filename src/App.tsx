@@ -4,6 +4,7 @@ import { AppStateProvider } from './context/AppState.tsx'
 import { AppShell } from './layout/AppShell.tsx'
 import { navigation } from './layout/navigation.ts'
 import { HomePage } from './pages/HomePage.tsx'
+import { WhatsNewPage } from './pages/WhatsNewPage.tsx'
 import { FriendsPage } from './pages/FriendsPage.tsx'
 import { SocialPage } from './pages/SocialPage.tsx'
 import { PublicPlayerPage } from './pages/PublicPlayerPage.tsx'
@@ -17,6 +18,7 @@ import { RegisterPage } from './pages/auth/RegisterPage.tsx'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage.tsx'
 import { SecuritySettingsPage } from './pages/auth/SecuritySettingsPage.tsx'
 import { UpdatePasswordPage } from './pages/auth/UpdatePasswordPage.tsx'
+import { DeveloperCenterPage } from './pages/DeveloperCenterPage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
 function App() {
@@ -42,19 +44,22 @@ function App() {
                     <Route
                       key={item.to}
                       path={item.to.slice(1)}
-                    element={item.to === '/friends'
-                      ? <FriendsPage />
-                      : item.to === '/social'
-                        ? <SocialPage />
-                        : item.to === '/messages'
-                        ? <MessagesPage />
-                        : <SectionPlaceholder title={item.label} />}
+                      element={item.to === '/friends'
+                        ? <FriendsPage />
+                        : item.to === '/whats-new'
+                          ? <WhatsNewPage />
+                          : item.to === '/social'
+                            ? <SocialPage />
+                            : item.to === '/messages'
+                              ? <MessagesPage />
+                              : <SectionPlaceholder title={item.label} />}
                     />
                   ))}
                 <Route path="players/:username" element={<PublicPlayerPage />} />
                 <Route path="settings" element={<SecuritySettingsPage />} />
                 <Route path="settings/security" element={<SecuritySettingsPage />} />
                 <Route path="profile" element={<ProfilePage />} />
+                <Route path="developer" element={<DeveloperCenterPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Route>
