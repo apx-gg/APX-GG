@@ -22,15 +22,15 @@ export const firstLoginAnnouncement: ReleaseNotes = {
   published: true,
   highlights: [
     {
-      title: 'The APX Desktop beta is here',
-      summary: 'The new APX website is live, and the APX Desktop beta is ready for players on Windows and macOS.',
+      title: 'The APX Desktop beta is here for Windows',
+      summary: 'The new APX website is live, and the APX Desktop beta is ready for Windows. Signed macOS installers are in progress.',
       howToUse: [
-        'Visit the APX download hub to get the desktop beta for your computer.',
+        'Visit the APX download hub to get the Windows desktop beta.',
         'Explore the new APX website and open APX Web whenever you want to play in your browser.',
       ],
       details: [
         'The new public APX website introduces the platform and brings downloads together in one place.',
-        'APX Desktop beta builds are available for Windows and macOS.',
+        'The Windows x64 beta is available now; macOS builds will return after signing and notarization.',
         'Your existing APX account and social experience are ready in the desktop app.',
       ],
     },

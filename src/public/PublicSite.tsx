@@ -245,7 +245,7 @@ function DownloadCard({
       <p className="public-download-detail">{children}</p>
       {url
         ? <a className="public-button public-button-primary public-download-action" href={url}>Download for {platform} <ArrowDownToLine size={16} /></a>
-        : <div className="public-coming-soon">COMING SOON <span>Desktop downloads are being prepared.</span></div>}
+        : <div className="public-coming-soon">TEMPORARILY UNAVAILABLE <span>macOS installers are being signed and notarized before release.</span></div>}
     </article>
   )
 }
@@ -256,7 +256,7 @@ function DownloadPage() {
       <section className="public-download-intro">
         <p className="public-eyebrow"><span /> APX DESKTOP BETA · v0.2.0</p>
         <h1>Your squad.<br /><em>One launch away.</em></h1>
-        <p>Get the APX Desktop beta for Windows or macOS. APX Web is available now, too.</p>
+        <p>Get the APX Desktop beta for Windows. Signed and notarized macOS installers are in progress. APX Web is available now, too.</p>
       </section>
       <section className="public-download-grid" aria-label="Desktop downloads">
         <DownloadCard platform="Windows" edition="x64 · Windows 10 and 11" format=".exe" url={APX_DESKTOP_DOWNLOADS.windows}>APX Desktop beta installer for 64-bit Windows.</DownloadCard>
