@@ -23,7 +23,7 @@ import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
 function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/app">
       <AuthProvider>
         <AppStateProvider>
           <Routes>
