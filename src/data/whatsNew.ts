@@ -14,6 +14,30 @@ export type ReleaseNotes = {
   improvements: string[]
 }
 
+// One-time launch announcement shown to each signed-in player after this update.
+export const firstLoginAnnouncement: ReleaseNotes = {
+  id: 'apx-desktop-beta-launch-v0-2-0',
+  version: 'v0.2.0',
+  releasedAt: null,
+  published: true,
+  highlights: [
+    {
+      title: 'The APX Desktop beta is here',
+      summary: 'The new APX website is live, and the APX Desktop beta is ready for players on Windows and macOS.',
+      howToUse: [
+        'Visit the APX download hub to get the desktop beta for your computer.',
+        'Explore the new APX website and open APX Web whenever you want to play in your browser.',
+      ],
+      details: [
+        'The new public APX website introduces the platform and brings downloads together in one place.',
+        'APX Desktop beta builds are available for Windows and macOS.',
+        'Your existing APX account and social experience are ready in the desktop app.',
+      ],
+    },
+  ],
+  improvements: [],
+}
+
 // Add each release here with its most important player-facing feature first.
 export const releaseNotes: ReleaseNotes[] = [
   {

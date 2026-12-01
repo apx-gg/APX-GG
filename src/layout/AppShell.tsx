@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import { AnalysisModal } from '../components/AnalysisModal.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
 import { useAppState } from '../context/AppState.tsx'
@@ -13,7 +13,6 @@ import { latestPublishedRelease } from '../data/whatsNew.ts'
 
 export function AppShell() {
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const { setSidebarOpen, analysisOpen, reportId, notice } = useAppState()
   const { user } = useAuth()
 
@@ -36,7 +35,7 @@ export function AppShell() {
         </div>
         {analysisOpen ? <AnalysisModal /> : null}
         {reportId ? <ReportModal /> : null}
-        {user ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} onReadMore={() => navigate('/whats-new')} /> : null}
+        {user ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} /> : null}
         {notice ? (
           <div
             role="status"

@@ -226,11 +226,13 @@ function LandingPage() {
 
 function DownloadCard({
   platform,
+  edition,
   format,
   url,
   children,
 }: {
   platform: 'Windows' | 'macOS'
+  edition: string
   format: '.exe' | '.dmg'
   url: string | null
   children: ReactNode
@@ -239,7 +241,7 @@ function DownloadCard({
   return (
     <article className="public-download-card">
       <div className="public-download-icon"><Icon size={25} strokeWidth={1.6} /></div>
-      <div className="public-download-card-heading"><div><h2>{platform}</h2><p>APX Desktop for {platform}</p></div><span>{format}</span></div>
+      <div className="public-download-card-heading"><div><h2>{platform}</h2><p>APX Desktop for {platform} · {edition}</p></div><span>{format}</span></div>
       <p className="public-download-detail">{children}</p>
       {url
         ? <a className="public-button public-button-primary public-download-action" href={url}>Download for {platform} <ArrowDownToLine size={16} /></a>
@@ -252,20 +254,21 @@ function DownloadPage() {
   return (
     <main className="public-download-page">
       <section className="public-download-intro">
-        <p className="public-eyebrow"><span /> APX DESKTOP</p>
+        <p className="public-eyebrow"><span /> APX DESKTOP BETA · v0.2.0</p>
         <h1>Your squad.<br /><em>One launch away.</em></h1>
-        <p>We’re getting APX Desktop ready for Windows and macOS. APX Web is here while we prepare the desktop releases.</p>
+        <p>Get the APX Desktop beta for Windows or macOS. APX Web is available now, too.</p>
       </section>
       <section className="public-download-grid" aria-label="Desktop downloads">
-        <DownloadCard platform="Windows" format=".exe" url={APX_DESKTOP_DOWNLOADS.windows}>Installer for Windows 10 and 11.</DownloadCard>
-        <DownloadCard platform="macOS" format=".dmg" url={APX_DESKTOP_DOWNLOADS.macos}>Disk image for Apple silicon and Intel Macs.</DownloadCard>
+        <DownloadCard platform="Windows" edition="x64 · Windows 10 and 11" format=".exe" url={APX_DESKTOP_DOWNLOADS.windows}>APX Desktop beta installer for 64-bit Windows.</DownloadCard>
+        <DownloadCard platform="macOS" edition="Apple silicon" format=".dmg" url={APX_DESKTOP_DOWNLOADS.macosArm64}>APX Desktop beta for Apple silicon Macs.</DownloadCard>
+        <DownloadCard platform="macOS" edition="Intel" format=".dmg" url={APX_DESKTOP_DOWNLOADS.macosX64}>APX Desktop beta for Intel Macs.</DownloadCard>
       </section>
       <section className="public-web-option">
         <div className="public-web-option-icon"><Globe size={21} /></div>
         <div><p className="public-eyebrow">READY TO PLAY NOW</p><h2>Open APX Web</h2><p>Use the APX experience already available in your browser.</p></div>
         <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} /></a>
       </section>
-      <section className="public-download-footnote"><Gamepad2 size={17} /><p>BUILT BY GAMERS. FOR GAMERS.<br /><span>Desktop installers will appear here when they’re ready.</span></p></section>
+      <section className="public-download-footnote"><Gamepad2 size={17} /><p>BUILT BY GAMERS. FOR GAMERS.<br /><span>Choose the installer that matches your computer.</span></p></section>
     </main>
   )
 }
