@@ -2,12 +2,20 @@
   "name": "apx-gg",
   "private": true,
   "version": "0.0.0",
+  "desktopVersion": "0.2.0",
   "type": "module",
+  "main": "electron-dist/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:dev": "node scripts/desktop-dev.mjs",
+    "desktop:check": "tsc -p tsconfig.electron.json",
+    "desktop:package": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --publish never",
+    "desktop:package:current": "npm run desktop:package",
+    "desktop:package:mac": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --mac dmg --arm64 --publish never && electron-builder --mac dmg --x64 --publish never",
+    "desktop:package:win": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
@@ -24,6 +32,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.94.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"

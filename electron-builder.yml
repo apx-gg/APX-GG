@@ -1,0 +1,37 @@
+appId: gg.apx.desktop
+productName: APX
+directories:
+  app: electron-dist
+  buildResources: build
+  output: release
+artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
+files:
+  - "**/*"
+  - "!**/*.map"
+asar: true
+mac:
+  icon: build/icon.svg
+  target:
+    - target: dmg
+dmg:
+  title: "${productName} ${version}"
+  contents:
+    - x: 130
+      y: 220
+      type: file
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+win:
+  icon: build/icon.svg
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: APX
