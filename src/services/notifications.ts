@@ -6,6 +6,7 @@ export type NotificationKind =
   | 'friend_request_accepted'
   | 'message'
   | 'community'
+  | 'team_invitation'
   | 'feedback_received'
   | 'feedback_status_changed'
   | 'feedback_reply'

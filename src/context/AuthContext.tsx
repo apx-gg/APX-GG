@@ -39,13 +39,18 @@ function isMissingProfileColumn(error: { code?: string; message: string }, colum
 async function loadProfile(userId: string): Promise<{ data: Profile | null; error: Error | null }> {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') }
   function normalize(data: Record<string, unknown> | null) {
-    return data ? { ...data, banner_url: data.banner_url ?? null, bio: data.bio ?? null } as unknown as Profile : null
+    return data ? { ...data, banner_url: data.banner_url ?? null, bio: data.bio ?? null, team_badge_team_id: data.team_badge_team_id ?? null } as unknown as Profile : null
   }
 
   const current = await supabase.from('profiles')
-    .select('id, username, display_name, avatar_url, banner_url, bio, created_at, updated_at')
+    .select('id, username, display_name, avatar_url, banner_url, bio, team_badge_team_id, created_at, updated_at')
     .eq('id', userId).maybeSingle()
   if (!current.error) return { data: normalize(current.data as Record<string, unknown> | null), error: null }
+
+  if (isMissingProfileColumn(current.error, 'team_badge_team_id')) {
+    const withoutTeamBadge = await supabase.from('profiles').select('id, username, display_name, avatar_url, created_at, updated_at').eq('id', userId).maybeSingle()
+    return { data: normalize(withoutTeamBadge.data as Record<string, unknown> | null), error: withoutTeamBadge.error }
+  }
 
   if (isMissingProfileColumn(current.error, 'bio')) {
     const withoutBio = await supabase.from('profiles')

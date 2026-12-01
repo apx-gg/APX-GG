@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthMessage } from '../../components/auth/AuthMessage.tsx'
 import { AuthShell } from '../../components/auth/AuthShell.tsx'
@@ -16,6 +17,8 @@ export function RegisterPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showPasswordConfirmation, setShowPasswordConfirmation] = useState(false)
   const [availability, setAvailability] = useState<Availability>('idle')
   const [error, setError] = useState<string | null>(null)
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null)
@@ -117,7 +120,7 @@ export function RegisterPage() {
   return (
     <AuthShell
       title="Create your APX account"
-      description="Choose your unique APX username now. You can connect with players as soon as your email is verified."
+      description=""
       footer={
         <p className="text-center text-sm text-muted">
           Already have an account? <Link className="text-accent-soft hover:text-ink" to="/login">Sign in</Link>
@@ -153,12 +156,22 @@ export function RegisterPage() {
           </label>
           <label className="block space-y-1.5 text-sm text-ink">
             Password
-            <input className={field} type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} />
+            <span className="relative block">
+              <input className={`${field} pr-11`} type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} />
+              <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </span>
           </label>
           <p className="-mt-3 text-xs leading-5 text-muted">At least 8 characters, with at least one letter and one number.</p>
           <label className="block space-y-1.5 text-sm text-ink">
             Confirm password
-            <input className={field} type="password" autoComplete="new-password" minLength={8} required value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} />
+            <span className="relative block">
+              <input className={`${field} pr-11`} type={showPasswordConfirmation ? 'text' : 'password'} autoComplete="new-password" minLength={8} required value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} />
+              <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" onClick={() => setShowPasswordConfirmation((visible) => !visible)} aria-label={showPasswordConfirmation ? 'Hide password' : 'Show password'} aria-pressed={showPasswordConfirmation}>
+                {showPasswordConfirmation ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </span>
           </label>
           <button className={`${primaryButton} w-full`} type="submit" disabled={submitting || availability === 'checking' || availability === 'taken' || availability === 'error'}>
             {submitting ? 'Creating account…' : 'Create account'}

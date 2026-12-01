@@ -19,6 +19,14 @@
 .public-nav a, .public-mobile-nav a { color: #cfced0; font-size: 12px; font-weight: 550; letter-spacing: .05em; text-decoration: none; transition: color 160ms ease; }
 .public-nav a:hover, .public-mobile-nav a:hover { color: white; }
 .public-nav-web, .public-footer > a:last-of-type { display: inline-flex; align-items: center; gap: 6px; }
+.public-account-actions { display: flex; align-items: center; gap: 17px; margin-right: 17px; }
+.public-account-link, .public-account-signup { color: #cfced0; font-size: 11px; font-weight: 650; letter-spacing: .07em; text-decoration: none; text-transform: uppercase; transition: color 160ms ease, border-color 160ms ease, background 160ms ease; }
+.public-account-link:hover { color: white; }
+.public-account-signup { display: inline-flex; min-height: 38px; align-items: center; padding: 0 12px; border: 1px solid rgba(255,255,255,.24); border-radius: 3px; color: white; }
+.public-account-signup:hover { border-color: var(--public-crimson); background: rgba(193,18,47,.14); }
+.public-account-avatar-link { display: inline-flex; padding: 3px; border: 1px solid rgba(255,255,255,.28); border-radius: 999px; text-decoration: none; transition: border-color 160ms ease; }
+.public-account-avatar-link:hover { border-color: var(--public-crimson); }
+.public-account-avatar-link > span > span { background: #231014; color: #f4f4f4; }
 .public-header-cta { display: inline-flex; min-height: 42px; align-items: center; gap: 10px; padding: 0 17px; border: 1px solid rgba(255,255,255,.24); border-radius: 3px; color: white; font-size: 11px; font-weight: 650; letter-spacing: .08em; text-decoration: none; text-transform: uppercase; transition: background 160ms ease, border-color 160ms ease; }
 .public-header-cta:hover { border-color: var(--public-crimson); background: rgba(193,18,47,.14); }
 .public-menu-toggle, .public-mobile-nav { display: none; }
@@ -133,9 +141,11 @@
   .public-header-inner { width: calc(100% - 36px); height: 66px; }
   .public-brand { width: 105px; }
   .public-nav, .public-header-cta { display: none; }
+  .public-account-actions:not(.is-signed-in) { display: none; }
+  .public-account-actions.is-signed-in { margin-left: auto; margin-right: 12px; }
   .public-menu-toggle { display: inline-grid; width: 41px; height: 41px; place-items: center; border: 1px solid #454347; background: rgba(10,10,10,.55); color: white; }
   .public-mobile-nav { position: absolute; top: 66px; right: 0; left: 0; display: flex; max-height: 0; flex-direction: column; gap: 0; overflow: hidden; border-bottom: 0 solid transparent; background: rgba(8,8,8,.97); transition: max-height 200ms ease, border-color 200ms ease; }
-  .public-mobile-nav.is-open { max-height: 210px; border-bottom: 1px solid #333; }
+  .public-mobile-nav.is-open { max-height: 320px; border-bottom: 1px solid #333; }
   .public-mobile-nav a { display: flex; min-height: 51px; align-items: center; gap: 7px; padding: 0 21px; border-top: 1px solid rgba(255,255,255,.06); }
   .public-hero, .public-hero-inner { min-height: max(760px, 100svh); }
   .public-hero-inner { width: calc(100% - 42px); align-items: center; padding-top: 105px; padding-bottom: 110px; }

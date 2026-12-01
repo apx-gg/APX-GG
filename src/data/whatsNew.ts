@@ -113,6 +113,60 @@ export const releaseNotes: ReleaseNotes[] = [
       'Friend request and acceptance notifications can take you straight to the relevant conversation or player.',
     ],
   },
+  {
+    id: 'apx-site-windows-launch-v0-2-1',
+    version: 'v0.2.1',
+    releasedAt: '2026-11-30T22:00:00-05:00',
+    published: true,
+    highlights: [
+      {
+        title: 'The new APX site, Windows app, and APX Teams are here',
+        summary: 'The APX website and Windows desktop beta are available now, with APX Teams bringing squads a shared home for their roster, channels, and scrims.',
+        howToUse: [
+          'Visit the APX download hub to get the Windows desktop beta.',
+          'Explore the new APX website and open APX Web to use APX in your browser.',
+          'Open Teams in APX to create or join a team workspace.',
+        ],
+        details: [
+          'The new APX website introduces the platform and brings APX downloads together in one place.',
+          'The APX Desktop beta is available now for Windows x64.',
+          'Your existing APX account and social experience are ready in APX Desktop and APX Web.',
+          'APX Teams adds team profiles, rosters, channels, scrims, and shared strategy tools.',
+        ],
+      },
+      {
+        title: 'APX Teams gives your squad a home',
+        summary: 'Create a team workspace to organize a roster, team channels, scrims, and strategy together.',
+        howToUse: ['Open Teams from the Social section, create your team, and invite players to join.'],
+        details: [
+          'Team owners can manage team profiles, logos, roster invitations, channels, and member roles.',
+          'Team workspaces include announcements, scrims, activity, and a shared strategy book.',
+          'Public team profiles show only the roster information each player has chosen to make visible.',
+        ],
+      },
+      {
+        title: 'Friends gets a new social hub',
+        summary: 'Find and organize your APX friends with presence, game filters, favorites, requests, and blocked players in one place.',
+        howToUse: ['Open Friends to search by player name or username, filter by game, or switch between friend views.'],
+        details: [
+          'Browse all friends, online players, recently active friends, favorites, requests, and blocked players.',
+          'Favorite status is saved to your APX account and follows your existing friend relationships.',
+          'Presence and recent activity continue to follow player privacy settings.',
+        ],
+      },
+      {
+        title: 'Messages gets a cleaner home',
+        summary: 'A more focused APX Messages layout makes conversations, voice, and shared chat details easier to reach.',
+        howToUse: ['Open Messages to search conversations, start a chat, use the emoji picker, or show and hide conversation details.'],
+        details: [
+          'Conversation cards include presence, a recent message preview, and its timestamp.',
+          'Collapse conversation details when you want more space for the chat.',
+          'Continue to send, edit, delete, reply to, react to, and pin messages, with existing attachments and voice calls.',
+        ],
+      },
+    ],
+    improvements: [],
+  },
 ]
 
 export const latestPublishedRelease = [...releaseNotes].reverse().find((release) => release.published) ?? null

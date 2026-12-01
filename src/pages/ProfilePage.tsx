@@ -10,6 +10,7 @@ import { PresenceSettings } from '../components/PresenceSettings.tsx'
 import { ProfileBannerSettings } from '../components/ProfileBannerSettings.tsx'
 import { Modal } from '../components/Modal.tsx'
 import { ProfileBioSettings } from '../components/ProfileBioSettings.tsx'
+import { TeamBadgeSettings } from '../components/TeamBadgeSettings.tsx'
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
@@ -384,6 +385,7 @@ export function ProfilePage() {
         {notice ? <p role="status" className="mt-4 text-sm text-emerald-300">{notice}</p> : null}
       </section>
       <ProfileBioSettings key={`${profile?.id ?? 'pending'}:${profileLoading}`} />
+      <TeamBadgeSettings key={`${profile?.id ?? 'pending'}:${profile?.team_badge_team_id ?? ''}`} />
       {policyOpen ? (
         <Modal title="APX profile image policy" onClose={() => { setPolicyOpen(false); setPendingImageAction(null) }}>
           <div className="flex items-start gap-3 rounded-lg border border-line bg-background/70 p-3">

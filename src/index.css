@@ -262,6 +262,11 @@
 .apx-voice-control--mute-animate { animation: apx-voice-mute-action 340ms ease-out; }
 .apx-voice-control--deafen-animate { animation: apx-voice-deafen-action 360ms ease-out; }
 .apx-voice-control--leave-animate { animation: apx-voice-leave-action 160ms ease-in forwards; }
+.apx-voice-connecting-x { color: white; transform-origin: center; animation: apx-voice-connecting-x 900ms ease-in-out infinite; }
+@keyframes apx-voice-connecting-x {
+  0%, 100% { opacity: 0.7; transform: rotate(0deg) scale(0.82); }
+  50% { opacity: 1; transform: rotate(180deg) scale(1.12); }
+}
 .apx-voice-speaking { position: relative; display: inline-flex; border-radius: 9999px; box-shadow: 0 0 0 2px #22c55e, 0 0 0 4px color-mix(in srgb, #22c55e 22%, transparent); animation: apx-voice-ring 1.45s ease-out infinite; }
 @keyframes apx-voice-ring { 50% { box-shadow: 0 0 0 2px #22c55e, 0 0 0 5px color-mix(in srgb, #22c55e 13%, transparent); } }
 .apx-voice-member-enter { animation: apx-voice-member-enter 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }

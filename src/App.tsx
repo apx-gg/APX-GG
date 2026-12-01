@@ -19,6 +19,8 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage.tsx'
 import { SecuritySettingsPage } from './pages/auth/SecuritySettingsPage.tsx'
 import { UpdatePasswordPage } from './pages/auth/UpdatePasswordPage.tsx'
 import { DeveloperCenterPage } from './pages/DeveloperCenterPage.tsx'
+import { TeamsPage } from './pages/TeamsPage.tsx'
+import { PublicTeamProfilePage } from './pages/PublicTeamProfilePage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
 function App() {
@@ -27,6 +29,7 @@ function App() {
       <AuthProvider>
         <AppStateProvider>
           <Routes>
+            <Route path="/teams/:teamId" element={<PublicTeamProfilePage />} />
             <Route element={<GuestOnly />}>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
@@ -38,6 +41,7 @@ function App() {
             <Route element={<RequireAuth />}>
               <Route element={<AppShell />}>
                 <Route index element={<HomePage />} />
+                <Route path="social" element={<SocialPage />} />
                 {navigation
                   .filter((item) => item.to !== '/')
                   .map((item) => (
@@ -52,7 +56,9 @@ function App() {
                             ? <SocialPage />
                             : item.to === '/messages'
                               ? <MessagesPage />
-                              : <SectionPlaceholder title={item.label} />}
+                              : item.to === '/teams'
+                                ? <TeamsPage />
+                                : <SectionPlaceholder title={item.label} />}
                     />
                   ))}
                 <Route path="players/:username" element={<PublicPlayerPage />} />

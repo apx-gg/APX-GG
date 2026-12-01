@@ -12,7 +12,10 @@ export function Logo({ className }: { className?: string }) {
         className,
       )}
     >
-      <span className="relative block w-full">
+      <span
+        className="relative block w-full"
+        style={{ filter: 'drop-shadow(0 1px 5px rgba(225, 29, 72, 0.22)) drop-shadow(0 1px 1px rgba(255, 255, 255, 0.08))' }}
+      >
         <img
           src={wordmark}
           alt="APX"

@@ -11,8 +11,8 @@ const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'vid
 const maxFileBytes = 25 * 1024 * 1024
 type AttachmentDraft = { file: File; preview: string }
 
-export function WhatsNewFeedbackCard({ openOnMount = false }: { openOnMount?: boolean }) {
-  const [open, setOpen] = useState(openOnMount)
+export function WhatsNewFeedbackCard() {
+  const [open, setOpen] = useState(false)
   const [kind, setKind] = useState<ProductFeedbackKind | null>(null)
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState<FeedbackCategory>('Other')

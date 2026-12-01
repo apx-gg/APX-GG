@@ -104,6 +104,7 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                 const actorNickname = actor ? getNickname(actor.id) : null
                 const developerEvent = item.kind.startsWith('developer_') || item.kind === 'release_published'
                 const feedbackEvent = item.kind.startsWith('feedback_') || item.kind.startsWith('suggestion_')
+                const teamEvent = item.kind === 'team_invitation'
                 const title = item.kind === 'developer_critical_bug'
                   ? 'Critical bug report needs attention'
                   : item.kind === 'developer_bug_report'
@@ -124,6 +125,8 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                         ? 'A player suggestion shipped'
                         : item.kind === 'suggestion_status_changed'
                           ? 'A player suggestion was updated'
+                : teamEvent
+                  ? `${actorName} invited you to a team`
                 : accepted
                   ? `${actorName} accepted your friend request`
                   : item.kind === 'friend_request_received'
@@ -135,6 +138,8 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                   ? 'Open Developer Center to review the update.'
                   : feedbackEvent
                   ? item.kind === 'feedback_received' ? 'Your ticket is in the APX Feedback Center.' : 'Open What’s New to view the update.'
+                  : teamEvent
+                  ? 'Open APX Teams to review and accept your invitation.'
                   : accepted
                   ? `@${actor?.username ?? 'player'} is now your friend.`
                   : item.kind === 'friend_request_received'
@@ -142,7 +147,9 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                     : item.kind === 'message'
                       ? 'Open your messages to continue the conversation.'
                       : 'Open APX Social to view the community update.'
-                const href = developerEvent
+                const href = teamEvent
+                  ? '/teams'
+                  : developerEvent
                   ? '/developer'
                   : feedbackEvent
                   ? `/whats-new?view=${item.kind.startsWith('suggestion_') ? 'suggestions' : 'submissions'}`

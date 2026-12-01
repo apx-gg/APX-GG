@@ -13,6 +13,7 @@ export type ProfileGame = {
 }
 
 export type PlayerProfile = Pick<Profile, 'id' | 'username' | 'display_name' | 'avatar_url' | 'banner_url' | 'bio' | 'created_at'> & {
+  team_badge_team_id: string | null
   games: ProfileGame[]
 }
 
@@ -24,6 +25,7 @@ export type PlayerRequest = {
 
 export type SocialOverview = {
   friends: PlayerProfile[]
+  favoriteIds: string[]
   incoming: PlayerRequest[]
   outgoing: PlayerRequest[]
   blocked: PlayerProfile[]
@@ -64,11 +66,12 @@ function needsProfileColumn(error: { message: string; code?: string }, column: s
   return (error.code === '42703' || error.code === 'PGRST204') && new RegExp(column, 'i').test(error.message)
 }
 
-function withProfileDefaults<T extends Record<string, unknown>>(rows: T[]): (T & { banner_url: string | null; bio: string | null })[] {
+function withProfileDefaults<T extends Record<string, unknown>>(rows: T[]): (T & { banner_url: string | null; bio: string | null; team_badge_team_id: string | null })[] {
   return rows.map((row) => ({
     ...row,
     banner_url: (row.banner_url as string | null | undefined) ?? null,
     bio: (row.bio as string | null | undefined) ?? null,
+    team_badge_team_id: (row.team_badge_team_id as string | null | undefined) ?? null,
   }))
 }
 
@@ -77,8 +80,9 @@ type ProfileFilters = { ids?: string[]; username?: string; search?: { term: stri
 async function selectPlayerProfiles(filters: ProfileFilters) {
   let includeBanner = true
   let includeBio = true
+  let includeTeamBadge = true
   while (true) {
-    const columns = `id, username, display_name, avatar_url${includeBanner ? ', banner_url' : ''}${includeBio ? ', bio' : ''}, created_at`
+    const columns = `id, username, display_name, avatar_url${includeBanner ? ', banner_url' : ''}${includeBio ? ', bio' : ''}${includeTeamBadge ? ', team_badge_team_id' : ''}, created_at`
     let query = db().from('profiles').select(columns)
     if (filters.ids) query = query.in('id', filters.ids)
     if (filters.username) query = query.eq('username', filters.username)
@@ -98,6 +102,10 @@ async function selectPlayerProfiles(filters: ProfileFilters) {
     }
     if (includeBio && needsProfileColumn(result.error, 'bio')) {
       includeBio = false
+      continue
+    }
+    if (includeTeamBadge && needsProfileColumn(result.error, 'team_badge_team_id')) {
+      includeTeamBadge = false
       continue
     }
     return { rows: [], error: result.error }
@@ -221,12 +229,13 @@ export async function loadProfileGames(userId: string): Promise<ProfileGame[]> {
 
 export async function loadSocialOverview(userId: string): Promise<SocialOverview> {
   const client = db()
-  const [leftFriends, rightFriends, incomingRows, outgoingRows, blockRows] = await Promise.all([
+  const [leftFriends, rightFriends, incomingRows, outgoingRows, blockRows, favoriteRows] = await Promise.all([
     client.from('friendships').select('user_one_id,user_two_id').eq('user_one_id', userId),
     client.from('friendships').select('user_one_id,user_two_id').eq('user_two_id', userId),
     client.from('friend_requests').select('id,requester_id,recipient_id,created_at').eq('recipient_id', userId).order('created_at', { ascending: false }),
     client.from('friend_requests').select('id,requester_id,recipient_id,created_at').eq('requester_id', userId).order('created_at', { ascending: false }),
     client.from('user_blocks').select('blocker_id,blocked_id').eq('blocker_id', userId),
+    client.from('apx_friend_favorites').select('friend_id').eq('owner_id', userId),
   ])
   for (const [result, label] of [
     [leftFriends, 'Could not load friends'],
@@ -234,6 +243,7 @@ export async function loadSocialOverview(userId: string): Promise<SocialOverview
     [incomingRows, 'Could not load incoming requests'],
     [outgoingRows, 'Could not load outgoing requests'],
     [blockRows, 'Could not load blocked players'],
+    [favoriteRows, 'Could not load favorite friends'],
   ] as const) {
     if (result.error) fail(result.error, label)
   }
@@ -252,7 +262,28 @@ export async function loadSocialOverview(userId: string): Promise<SocialOverview
     requestViews(requestsOut, 'recipient_id'),
     loadPlayers(blocks.map((block) => block.blocked_id)),
   ])
-  return { friends, incoming, outgoing, blocked }
+  return { friends, incoming, outgoing, blocked, favoriteIds: ((favoriteRows.data ?? []) as { friend_id: string }[]).map((row) => row.friend_id) }
+}
+
+export async function setFriendFavorite(userId: string, friendId: string, favorite: boolean): Promise<void> {
+  if (!userId || userId === friendId) throw new Error('You can only favorite another player who is your friend.')
+  const client = db()
+  if (favorite) {
+    const { data: relationship, error: relationshipError } = await client
+      .from('friendships').select('user_one_id').eq('user_one_id', userId).eq('user_two_id', friendId).maybeSingle()
+    if (relationshipError) fail(relationshipError, 'Could not verify friendship')
+    if (!relationship) {
+      const { data: reverse, error: reverseError } = await client
+        .from('friendships').select('user_two_id').eq('user_two_id', userId).eq('user_one_id', friendId).maybeSingle()
+      if (reverseError) fail(reverseError, 'Could not verify friendship')
+      if (!reverse) throw new Error('Only current friends can be added to favorites.')
+    }
+    const { error } = await client.from('apx_friend_favorites').insert({ owner_id: userId, friend_id: friendId })
+    if (error && error.code !== '23505') fail(error, 'Could not favorite friend')
+    return
+  }
+  const { error } = await client.from('apx_friend_favorites').delete().eq('owner_id', userId).eq('friend_id', friendId)
+  if (error) fail(error, 'Could not remove friend from favorites')
 }
 
 export async function getRelationshipStatus(userId: string, targetId: string): Promise<RelationshipStatus> {

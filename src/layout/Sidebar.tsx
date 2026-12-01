@@ -112,21 +112,6 @@ export function Sidebar() {
               </ul>
             </div>
           ))}
-          {user && canOpenDeveloperCenter ? (
-            <div>
-              <p className="px-3 pb-1.5 text-[10px] font-medium tracking-[0.16em] text-muted">WORKSPACE</p>
-              <NavLink
-                to="/developer"
-                className={({ isActive }) => cn(
-                  'relative flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-[background-color,color,transform] duration-150',
-                  focusRing,
-                  isActive ? 'apx-nav-active font-medium text-accent-soft' : 'text-muted hover:bg-white/[0.04] hover:text-ink',
-                )}
-              >
-                {({ isActive }) => <><span className={cn('absolute -left-3 top-0 h-full w-[3px] origin-center scale-y-75 bg-accent transition-[opacity,transform] duration-200', isActive ? 'scale-y-100 opacity-100' : 'scale-y-75 opacity-0')} aria-hidden="true" /><Wrench size={16} strokeWidth={1.75} /><span>Developer</span></>}
-              </NavLink>
-            </div>
-          ) : null}
         </nav>
 
         <div className="space-y-1 border-t border-line p-3">
@@ -159,6 +144,17 @@ export function Sidebar() {
             <Settings size={16} strokeWidth={1.75} />
             <span>Settings</span>
           </NavLink>
+          {user && canOpenDeveloperCenter ? <NavLink
+            to="/developer"
+            className={({ isActive }) => cn(
+              'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-muted transition-colors hover:bg-white/[0.04] hover:text-ink',
+              focusRing,
+              isActive && 'bg-accent-muted text-ink',
+            )}
+          >
+            <Wrench size={16} strokeWidth={1.75} />
+            <span>Developer Center</span>
+          </NavLink> : null}
           <p className="px-2 pt-1 text-[11px] text-muted">{profile ? "Signed in securely" : "Demonstration profile"}</p>
         </div>
       </aside>

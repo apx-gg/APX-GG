@@ -9,7 +9,7 @@ import {
   ScanSearch,
   Sparkles,
   UserRound,
-  Users,
+  UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 import type { NavSection } from '../types/index.ts'
@@ -25,15 +25,15 @@ export type NavEntry = {
 export const navigation: NavEntry[] = [
   { label: 'Home', to: '/', icon: Home, section: 'Main', end: true },
   { label: "What's New", to: '/whats-new', icon: Sparkles, section: 'Main' },
-  { label: 'Gameplay Analysis', to: '/analysis', icon: ScanSearch, section: 'Main' },
-  { label: 'APX Social', to: '/social', icon: Users, section: 'Main' },
-  { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Main' },
-  { label: 'My Clips', to: '/clips', icon: Clapperboard, section: 'Library' },
-  { label: 'Analysis History', to: '/history', icon: History, section: 'Library' },
-  { label: 'Saved Content', to: '/saved', icon: Bookmark, section: 'Library' },
-  { label: 'Friends', to: '/friends', icon: UserRound, section: 'Community' },
-  { label: 'Messages', to: '/messages', icon: MessageSquare, section: 'Community' },
-  { label: 'Communities', to: '/communities', icon: Compass, section: 'Community' },
+  { label: 'Friends', to: '/friends', icon: UserRound, section: 'Social' },
+  { label: 'Messages', to: '/messages', icon: MessageSquare, section: 'Social' },
+  { label: 'Communities', to: '/communities', icon: Compass, section: 'Social' },
+  { label: 'Teams', to: '/teams', icon: UsersRound, section: 'Social' },
+  { label: 'Gameplay Analysis', to: '/analysis', icon: ScanSearch, section: 'Performance' },
+  { label: 'My Clips', to: '/clips', icon: Clapperboard, section: 'Performance' },
+  { label: 'Analysis History', to: '/history', icon: History, section: 'Performance' },
+  { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Discover' },
+  { label: 'Saved Content', to: '/saved', icon: Bookmark, section: 'Discover' },
 ]
 
-export const navSections: NavSection[] = ['Main', 'Library', 'Community']
+export const navSections: NavSection[] = ['Main', 'Social', 'Performance', 'Discover']

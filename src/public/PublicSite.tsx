@@ -17,8 +17,11 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import type { Session } from '@supabase/supabase-js'
 import type { LucideIcon } from 'lucide-react'
 import apxMark from '../assets/apx-mark.png'
+import { Avatar } from '../components/Avatar.tsx'
+import { supabase } from '../lib/supabase.ts'
 import { APX_DESKTOP_DOWNLOADS } from './downloads.ts'
 import './public-site.css'
 
@@ -30,6 +33,8 @@ type Feature = {
   title: string
   description: string
 }
+
+type PublicAccount = { username: string; displayName: string; avatarUrl: string | null }
 
 const liveFeatures: Feature[] = [
   { icon: Users, number: '01', title: 'APX Social', description: 'Find your people, share what you play, and build your gaming circle.' },
@@ -89,7 +94,54 @@ function CinematicBackdrop() {
 
 function SiteHeader({ page }: { page: WebsitePage }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [account, setAccount] = useState<PublicAccount | null>(null)
   const featureHref = page === 'landing' ? '#features' : '/#features'
+
+  useEffect(() => {
+    const client = supabase
+    if (!client) return
+
+    let active = true
+    let requestVersion = 0
+    const updateAccount = async (session: Session | null) => {
+      const version = ++requestVersion
+      const user = session?.user
+      if (!user) {
+        if (active) setAccount(null)
+        return
+      }
+
+      const metadata = user.user_metadata
+      const fallback: PublicAccount = {
+        username: typeof metadata.username === 'string' ? metadata.username : 'APX',
+        displayName: typeof metadata.display_name === 'string' ? metadata.display_name : 'APX player',
+        avatarUrl: typeof metadata.avatar_url === 'string' ? metadata.avatar_url : null,
+      }
+      if (active) setAccount(fallback)
+
+      const { data, error } = await client
+        .from('profiles')
+        .select('username,display_name,avatar_url')
+        .eq('id', user.id)
+        .maybeSingle()
+      if (!active || version !== requestVersion || error || !data) return
+      setAccount({
+        username: data.username,
+        displayName: data.display_name,
+        avatarUrl: data.avatar_url,
+      })
+    }
+
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      void updateAccount(session)
+    })
+    void client.auth.getSession().then(({ data }) => updateAccount(data.session))
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [])
 
   function closeMenu() {
     setMenuOpen(false)
@@ -104,6 +156,18 @@ function SiteHeader({ page }: { page: WebsitePage }) {
           <a href="/download" onClick={closeMenu}>Download</a>
           <a className="public-nav-web" href="/app" onClick={closeMenu}>Open APX Web <ArrowUpRight size={14} /></a>
         </nav>
+        <div className={`public-account-actions${account ? ' is-signed-in' : ''}`}>
+          {account ? (
+            <a className="public-account-avatar-link" href="/app/profile" aria-label={`Open APX profile for ${account.username}`} title={account.displayName}>
+              <Avatar initials={account.username.slice(0, 1).toUpperCase()} size="sm" avatarUrl={account.avatarUrl} />
+            </a>
+          ) : (
+            <>
+              <a className="public-account-link" href="/app/login">Log in</a>
+              <a className="public-account-signup" href="/app/register">Sign up</a>
+            </>
+          )}
+        </div>
         <a className="public-header-cta" href="/download">Get APX <ArrowRight size={15} /></a>
         <button
           className="public-menu-toggle"
@@ -120,6 +184,10 @@ function SiteHeader({ page }: { page: WebsitePage }) {
         <a href={featureHref} onClick={closeMenu}>Features</a>
         <a href="/download" onClick={closeMenu}>Download APX</a>
         <a href="/app" onClick={closeMenu}>Open APX Web <ArrowUpRight size={14} /></a>
+        {account ? <a href="/app/profile" onClick={closeMenu}>My APX profile</a> : <>
+          <a href="/app/login" onClick={closeMenu}>Log in</a>
+          <a href="/app/register" onClick={closeMenu}>Sign up</a>
+        </>}
       </div>
     </header>
   )

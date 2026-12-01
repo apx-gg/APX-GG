@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext.tsx'
 import { loadSocialOverview, type SocialOverview } from '../services/social.ts'
 
-const emptyOverview: SocialOverview = { friends: [], incoming: [], outgoing: [], blocked: [] }
+const emptyOverview: SocialOverview = { friends: [], favoriteIds: [], incoming: [], outgoing: [], blocked: [] }
 const REFRESH_INTERVAL_MS = 5_000
 
 export function useSocialOverview() {

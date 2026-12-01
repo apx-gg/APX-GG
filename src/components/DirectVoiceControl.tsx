@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { LoaderCircle, Mic, MicOff, Phone, PhoneOff, Settings2, X } from 'lucide-react'
+import { Mic, MicOff, Phone, PhoneOff, Settings2, X } from 'lucide-react'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { supabase } from '../lib/supabase.ts'
 import { getInitials } from '../lib/username.ts'
@@ -410,10 +410,9 @@ export function DirectVoiceControl({
           <button type="button" disabled={leaveInProgressRef.current} aria-label="Leave voice" title="Leave voice" onClick={() => void leaveVoice()} className={`apx-voice-control apx-voice-control--leave ${controlAnimation === 'leave' ? 'apx-voice-control--leave-animate' : ''} ${focusRing}`}><PhoneOff size={15} /></button>
         </div>
         <p className="mt-1 text-[9px] text-muted">{deafened ? 'Deafened · audio and microphone off' : microphoneEnabled ? 'Connected · microphone on' : 'Connected · microphone muted'}</p>
-      </> : <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-muted">Voice call</span>
+      </> : <div className="flex items-center justify-end gap-2">
         <button type="button" disabled={status === 'connecting'} onClick={() => void joinVoice()} className={`${primaryButton} h-8 px-2.5 text-[10px] disabled:opacity-50`}>
-          {status === 'connecting' ? <LoaderCircle size={13} className="animate-spin" /> : <Phone size={13} />}
+          {status === 'connecting' ? <X size={13} aria-hidden="true" className="apx-voice-connecting-x" /> : <Phone size={13} />}
           {status === 'connecting' ? 'Connecting' : 'Join voice'}
         </button>
       </div>}

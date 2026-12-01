@@ -1,2 +1,5 @@
 [functions.livekit-token]
 verify_jwt = false
+
+[functions.apx-username-login]
+verify_jwt = false

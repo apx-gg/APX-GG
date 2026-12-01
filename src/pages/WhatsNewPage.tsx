@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, ArrowUpRight, Clock3, Sparkles, Wrench } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { releaseNotes, formatReleaseDate, releaseReadKey } from '../data/whatsNew.ts'
@@ -23,13 +23,21 @@ const sections: { id: Section; label: string }[] = [
 
 export function WhatsNewPage() {
   const [selectedHighlight, setSelectedHighlight] = useState<ReleaseHighlight | null>(null)
+  const tabListRef = useRef<HTMLDivElement>(null)
+  const tabButtonRefs = useRef(new Map<Section, HTMLButtonElement>())
+  const [tabIndicator, setTabIndicator] = useState({ left: 0, width: 0 })
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
   const userId = user?.id
   const [isAdmin, setIsAdmin] = useState(false)
   const [databaseReleases, setDatabaseReleases] = useState<ReleaseNotes[] | null>(null)
   const requestedSection = searchParams.get('view') as Section | null
-  const availableReleases = databaseReleases ?? releaseNotes
+  const availableReleases = databaseReleases
+    ? [
+        ...databaseReleases,
+        ...releaseNotes.filter((bundled) => !databaseReleases.some((release) => release.version === bundled.version)),
+      ]
+    : releaseNotes
   const latestPublishedRelease = [...availableReleases].reverse().find((release) => release.published) ?? null
   const visibleReleases = latestPublishedRelease
     ? availableReleases.filter((release) => release.published).reverse()
@@ -62,6 +70,23 @@ export function WhatsNewPage() {
 
   const tabs = sections.filter((item) => item.id !== 'developer' || isAdmin)
 
+  useLayoutEffect(() => {
+    const tabList = tabListRef.current
+    if (!tabList) return
+
+    function updateIndicator() {
+      const button = tabButtonRefs.current.get(section)
+      if (!button) return
+      setTabIndicator({ left: button.offsetLeft + 12, width: Math.max(0, button.offsetWidth - 24) })
+    }
+
+    updateIndicator()
+    const observer = new ResizeObserver(updateIndicator)
+    observer.observe(tabList)
+    tabButtonRefs.current.forEach((button) => observer.observe(button))
+    return () => observer.disconnect()
+  }, [section, isAdmin])
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
@@ -73,13 +98,29 @@ export function WhatsNewPage() {
         {showingDraft ? <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted">Next release · draft</span> : null}
       </header>
 
-      <div role="tablist" aria-label="What's New and Feedback Center" className="flex gap-1 overflow-x-auto border-b border-line">
-        {tabs.map((item) => <button key={item.id} type="button" role="tab" aria-selected={section === item.id} onClick={() => selectSection(item.id)} className={`relative shrink-0 px-3 py-2.5 text-xs transition-colors ${section === item.id ? 'font-medium text-accent-soft' : 'text-muted hover:text-ink'}`}>
-          {item.label}{section === item.id ? <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent" /> : null}
+      <div ref={tabListRef} role="tablist" aria-label="What's New and Feedback Center" className="relative flex gap-1 overflow-x-auto border-b border-line">
+        {tabs.map((item) => <button
+          key={item.id}
+          ref={(element) => {
+            if (element) tabButtonRefs.current.set(item.id, element)
+            else tabButtonRefs.current.delete(item.id)
+          }}
+          type="button"
+          role="tab"
+          aria-selected={section === item.id}
+          onClick={() => selectSection(item.id)}
+          className={`relative shrink-0 px-3 py-2.5 text-xs transition-colors ${section === item.id ? 'font-medium text-accent-soft' : 'text-muted hover:text-ink'}`}
+        >
+          {item.label}
         </button>)}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 rounded-full bg-accent transition-[transform,width] duration-300 ease-out motion-reduce:transition-none"
+          style={{ width: `${tabIndicator.width}px`, transform: `translateX(${tabIndicator.left}px)` }}
+        />
       </div>
 
-      {section === 'report' ? <div className="mx-auto max-w-2xl"><WhatsNewFeedbackCard openOnMount /></div> : <div>
+      {section === 'report' ? <div className="mx-auto max-w-2xl"><WhatsNewFeedbackCard /></div> : <div>
         <main className="min-w-0">
           {section === 'suggestions' ? <FeedbackCenterPanel mode="suggestions" /> : null}
           {section === 'submissions' ? <FeedbackCenterPanel mode="submissions" /> : null}

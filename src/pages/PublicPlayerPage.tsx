@@ -16,6 +16,7 @@ import { startDirectConversation } from '../services/directMessages.ts'
 import { DefaultProfileBanner } from '../components/DefaultProfileBanner.tsx'
 import { games } from '../data/library.ts'
 import { card, primaryButton, secondaryButton } from '../styles/ui.ts'
+import { loadPublicTeam, type PublicTeamProfile } from '../services/teams.ts'
 import {
   acceptFriendRequest,
   blockPlayer,
@@ -43,6 +44,7 @@ export function PublicPlayerPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [teamBadge, setTeamBadge] = useState<PublicTeamProfile | null>(null)
   const ownBlock = Boolean(player && overview.blocked.some((item) => item.id === player.id))
   const isOwnProfile = Boolean(user && player && user.id === player.id)
   const playerDisplayName = player ? getDisplayName(player.id, player.display_name) : ''
@@ -70,6 +72,14 @@ export function PublicPlayerPage() {
     }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [username, user])
+
+  useEffect(() => {
+    let active = true
+    setTeamBadge(null)
+    if (!player?.team_badge_team_id) return () => { active = false }
+    void loadPublicTeam(player.team_badge_team_id).then((team) => { if (active) setTeamBadge(team?.roster_visibility === 'public' ? team : null) }).catch(() => { if (active) setTeamBadge(null) })
+    return () => { active = false }
+  }, [player?.team_badge_team_id])
 
   useEffect(() => {
     if (socialLoading || !user || !player || isOwnProfile) return
@@ -153,6 +163,7 @@ export function PublicPlayerPage() {
                 <h1 className="mt-0.5 flex min-w-0 items-baseline gap-2">
                   <span className="truncate text-xl font-semibold text-ink sm:text-2xl">{playerDisplayName}</span>
                   {playerNickname && playerNickname.toLowerCase() !== player.display_name.toLowerCase() ? <span className="truncate text-xs font-normal text-muted">({player.display_name})</span> : null}
+                  {teamBadge ? <Link to={`/teams/${teamBadge.id}`} title={`${teamBadge.name} team badge`} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-background/80 px-1.5 py-1 align-middle text-[10px] font-semibold text-muted hover:border-accent/40 hover:text-ink">{teamBadge.avatar_url ? <img src={teamBadge.avatar_url} alt="" className="h-4 w-4 rounded object-cover"/> : <span style={{ color: teamBadge.accent_color }}>{teamBadge.tag}</span>}<span>{teamBadge.tag}</span></Link> : null}
                 </h1>
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import { ArrowLeft, BellOff, CalendarDays, Camera, Check, ChevronRight, Clipboard, Clock3, Ellipsis, Eye, FileText, Image, Link2, ListChecks, LoaderCircle, LogOut, MessageCircle, MicOff, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, Reply, Search, Send, Settings, Shield, Smile, SquarePen, Trash2, UserPlus, UserX, Users, Video, X } from 'lucide-react'
+import { ArrowLeft, BellOff, CalendarDays, Camera, Check, ChevronRight, Clipboard, Clock3, Ellipsis, Eye, FileText, Image, Link2, ListChecks, LoaderCircle, LogOut, MessageCircle, MicOff, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Pin, Reply, Search, Send, Settings, Shield, Smile, SquarePen, Trash2, UserPlus, UserX, Users, Video, X } from 'lucide-react'
 import { Avatar } from '../components/Avatar.tsx'
 import { DefaultProfileBanner } from '../components/DefaultProfileBanner.tsx'
 import { GameMark } from '../components/GameMark.tsx'
@@ -53,6 +53,7 @@ import { supabase } from '../lib/supabase.ts'
 import { card, field, focusRing, primaryButton, secondaryButton } from '../styles/ui.ts'
 
 const MESSAGE_REACTIONS = ['❤️', '😭', '👍', '🍆', '😂', '😮', '😢', '🎯']
+const COMPOSER_EMOJIS = ['😀', '😂', '🔥', '❤️', '👏', '🎮', '💯', '😮']
 const REFRESH_MS = 8_000
 const DirectVoiceControl = lazy(() => import('../components/DirectVoiceControl.tsx').then((module) => ({ default: module.DirectVoiceControl })))
 type GroupPeopleAction = 'add' | 'suggest'
@@ -87,7 +88,10 @@ export function MessagesPage() {
   const [voiceConnected, setVoiceConnected] = useState(false)
   const [voiceRosterMembers, setVoiceRosterMembers] = useState<VoiceRosterMember[]>([])
   const [conversationListCollapsed, setConversationListCollapsed] = useState(false)
-  const [unreadConversationIds, setUnreadConversationIds] = useState<string[]>([])
+  const [detailsVisible, setDetailsVisible] = useState(true)
+  const [detailsMobileOpen, setDetailsMobileOpen] = useState(false)
+  const [composerEmojiOpen, setComposerEmojiOpen] = useState(false)
+  const [, setUnreadConversationIds] = useState<string[]>([])
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedConversationIds, setSelectedConversationIds] = useState<string[]>([])
   const [draftModalOpen, setDraftModalOpen] = useState(false)
@@ -220,6 +224,12 @@ export function MessagesPage() {
     try { return localStorage.getItem(`apx-message-hint-dismissed:${user.id}`) !== 'true' }
     catch { return true }
   }, [dismissedHintUserId, user])
+
+  useEffect(() => {
+    if (!user || !active?.id || !showMessageHint) return
+    try { localStorage.setItem(`apx-message-hint-dismissed:${user.id}`, 'true') }
+    catch { /* Keep the hint limited to this page visit if browser storage is disabled. */ }
+  }, [active?.id, showMessageHint, user?.id])
 
   function dismissMessageHint() {
     if (user) {
@@ -869,11 +879,17 @@ export function MessagesPage() {
     }
   }
 
+  const messageGridColumns = conversationListCollapsed
+    ? `md:grid-cols-[64px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[64px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[64px_minmax(0,1fr)]'}`
+    : searchOpen
+      ? `md:grid-cols-[310px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[310px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[310px_minmax(0,1fr)]'}`
+      : `md:grid-cols-[230px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[220px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[220px_minmax(0,1fr)]'}`
+
   return (
     <div className="min-w-0">
       <PageHeader eyebrow="APX SOCIAL" title="Messages" description="Private conversations with your APX friends." />
       {error ? <div role="alert" className="mb-3 rounded-lg border border-rose-400/25 bg-rose-400/5 px-3 py-2 text-xs text-rose-200">{error}<button type="button" className="ml-2 underline" onClick={() => setError(null)}>Dismiss</button></div> : null}
-      <div className={`${card} apx-message-grid grid h-[min(70vh,680px)] min-h-[480px] w-full min-w-0 overflow-hidden ${conversationListCollapsed ? 'md:grid-cols-[64px_minmax(0,1fr)] xl:grid-cols-[64px_minmax(0,1fr)_220px]' : searchOpen ? 'md:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)_220px]' : 'md:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_220px]'}`}>
+      <div className={`${card} apx-message-grid relative grid h-[min(76dvh,780px)] min-h-[480px] w-full min-w-0 overflow-hidden ${messageGridColumns}`}>
         <aside aria-label="Conversations" className={`${mobileChatOpen ? 'hidden md:flex' : 'flex'} min-h-[480px] flex-col border-r border-line transition-[width] duration-300 ease-out ${conversationListCollapsed ? 'md:w-16' : ''}`}>
           <div ref={conversationToolbar} className={`apx-conversation-toolbar relative after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-line after:content-[''] ${conversationListCollapsed ? 'apx-conversation-toolbar--column flex flex-col items-center' : ''} p-3`}>
             <div className={`flex items-center gap-1 ${conversationListCollapsed ? 'flex-col' : 'pr-10'}`}>
@@ -900,17 +916,17 @@ export function MessagesPage() {
             </> : null}
           </div>
           <div className={`min-h-0 flex-1 overflow-y-auto ${conversationListCollapsed ? 'p-1.5' : 'p-2'}`}>
-            {loading ? <p className="flex items-center gap-2 p-3 text-xs text-muted"><LoaderCircle size={14} className="animate-spin" /> Loading conversations…</p> : null}
+            {loading ? <div className="space-y-2 p-1" aria-label="Loading conversations">{Array.from({ length: 5 }, (_, index) => <div key={index} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2.5"><span className="h-9 w-9 animate-pulse rounded-full bg-white/[0.06]" /><span className="min-w-0 flex-1 space-y-2"><span className="block h-2.5 w-2/3 animate-pulse rounded bg-white/[0.06]" /><span className="block h-2 w-full animate-pulse rounded bg-white/[0.04]" /></span></div>)}</div> : null}
             {filteredConversations.map((conversation) => (
-              <button key={conversation.id} type="button" title={conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}${unreadConversationIds.includes(conversation.id) ? ', unread message' : ''}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
-                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? conversation.avatar_url : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-accent" aria-hidden="true" /> : null}</span>
+              <button key={conversation.id} type="button" title={conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
+                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? conversation.avatar_url : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{!conversation.is_group ? <span className="absolute bottom-0 right-0 rounded-full border-2 border-card bg-card"><PresenceIndicator status={getPresence(conversation.player.id)} compact /></span> : null}</span>
                 {selectionMode ? <span className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[9px] ${selectedConversationIds.includes(conversation.id) ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span> : null}
                 {!conversationListCollapsed ? <span className="apx-conversation-details min-w-0 flex-1">
                   <span className="flex min-w-0 items-baseline gap-1.5 truncate">
                     <span className="truncate text-xs font-medium text-ink">{conversation.is_group ? conversation.title || conversation.participants.map((participant) => getDisplayName(participant.id, participant.display_name)).join(', ') : getDisplayName(conversation.player.id, conversation.nickname || conversation.player.display_name)}</span>
                     {!conversation.is_group && (getNickname(conversation.player.id) || conversation.nickname) && (getNickname(conversation.player.id) || conversation.nickname)!.toLowerCase() !== conversation.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({conversation.player.display_name})</span> : null}
                   </span>
-                  <span className="block truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : conversation.is_group ? `${conversation.participants.length + 1} members` : `@${conversation.player.username}`}</span>
+                  <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : conversation.is_group ? `${conversation.participants.length + 1} members` : `@${conversation.player.username}`}</span>{conversation.last_message ? <time className="shrink-0 text-[9px] text-subtle" dateTime={conversation.last_message.created_at}>{formatTimestamp(conversation.last_message.created_at)}</time> : null}</span>
                 </span> : null}
               </button>
             ))}
@@ -953,6 +969,12 @@ export function MessagesPage() {
                 </div>
               </div>
               {active.muted_until && Date.parse(active.muted_until) > Date.now() ? <BellOff size={14} className="text-muted" aria-label="Conversation muted" /> : null}
+              <button type="button" aria-label={detailsMobileOpen || detailsVisible ? 'Hide conversation details' : 'Show conversation details'} title="Conversation details" aria-pressed={detailsMobileOpen || detailsVisible} onClick={() => {
+                if (window.matchMedia('(min-width: 1280px)').matches) setDetailsVisible((visible) => !visible)
+                else setDetailsMobileOpen((open) => !open)
+              }} className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}>
+                {detailsMobileOpen || detailsVisible ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+              </button>
               <button type="button" aria-label="Conversation settings" title="Conversation settings" aria-pressed={conversationPanel === 'settings'} onClick={() => setConversationPanel((panel) => panel === 'settings' ? 'profile' : 'settings')} className={`ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line text-muted transition hover:bg-white/5 hover:text-ink ${conversationPanel === 'settings' ? 'apx-settings-spin text-accent-soft' : ''} ${focusRing}`}><Settings size={15} /></button>
             </header>
             <div className="flex-1 overflow-y-auto p-1.5 sm:p-2">
@@ -987,25 +1009,27 @@ export function MessagesPage() {
               </div> : null}
               <div ref={messagesEnd} />
             </div>
-            <form className="border-t border-line p-3 sm:p-4" onSubmit={(event) => void submit(event)}>
+            <form className="border-t border-line px-3 py-2 sm:px-4" onSubmit={(event) => void submit(event)}>
               {replyingTo ? <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.035] px-2.5 py-2 text-xs"><span className="truncate text-muted">Replying to {replyingTo.sender.display_name}: <span className="text-ink">{replyingTo.body || replyingTo.attachment_name || 'Attachment'}</span></span><button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)} className="ml-2 text-muted hover:text-ink"><X size={14} /></button></div> : null}
               {editing ? <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.035] px-2.5 py-2 text-xs text-muted">Editing your message<button type="button" onClick={() => { setEditing(null); setDraft('') }} className="text-muted hover:text-ink">Cancel</button></div> : null}
               {file ? <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted"><span className="truncate">Attachment: {file.name}</span><button type="button" aria-label="Remove attachment" onClick={() => { setFile(null); if (fileInput.current) fileInput.current.value = '' }}><X size={14} /></button></div> : null}
-              <div className="flex items-end gap-2">
+              <div className="relative flex items-center gap-2">
                 <button type="button" aria-label="Attach an image, clip, or file" title="Attach image, clip, or file" disabled={Boolean(editing) || busy} onClick={() => fileInput.current?.click()} className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink disabled:opacity-40 ${focusRing}`}><Paperclip size={16} /></button>
                 <input ref={fileInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf,text/plain,application/zip" onChange={(event) => setFile(event.target.files?.[0] ?? null)} aria-label="Choose attachment" />
               <input ref={groupAvatarInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const pickedFile = event.target.files?.[0]; if (pickedFile) void changeGroupAvatar(pickedFile) }} aria-label="Choose group picture" />
-                <textarea className={`${field} max-h-32 min-h-10 resize-y py-2`} value={draft} onChange={(event) => handleDraftChange(event.target.value)} placeholder={editing ? 'Edit your message' : 'Write a message'} aria-label="Message text" maxLength={10000} rows={1} onBlur={stopTyping} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
+                <button type="button" aria-label="Add emoji" title="Add emoji" aria-expanded={composerEmojiOpen} onClick={() => setComposerEmojiOpen((open) => !open)} className={`grid h-10 w-9 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink ${focusRing}`}><Smile size={16} /></button>
+                {composerEmojiOpen ? <div role="group" aria-label="Choose an emoji" className="absolute bottom-full left-11 z-20 mb-2 grid grid-cols-4 gap-1 rounded-lg border border-line bg-card p-2 shadow-xl">{COMPOSER_EMOJIS.map((emoji) => <button key={emoji} type="button" aria-label={`Insert ${emoji}`} onClick={() => { setDraft((value) => `${value}${emoji}`); setComposerEmojiOpen(false) }} className="grid h-8 w-8 place-items-center rounded-md text-lg transition hover:bg-white/10">{emoji}</button>)}</div> : null}
+                <textarea className={`${field} max-h-32 min-h-10 resize-y`} value={draft} onChange={(event) => handleDraftChange(event.target.value)} placeholder={editing ? 'Edit your message' : 'Write a message'} aria-label="Message text" maxLength={10000} rows={1} onBlur={stopTyping} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
                 <button type="submit" disabled={busy || (!draft.trim() && !file)} className={`${primaryButton} h-10 shrink-0 px-3`}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}<span className="sr-only">{editing ? 'Save edit' : 'Send message'}</span></button>
               </div>
-              <p className="mt-1.5 pl-12 text-[10px] text-muted">Enter to send · Shift+Enter for a new line</p>
             </form>
           </> : <div className="grid flex-1 place-items-center p-6 text-center"><div><MessageCircle className="mx-auto text-accent-soft" size={25} /><p className="mt-3 text-sm font-medium text-ink">Your messages</p><p className="mt-1 max-w-xs text-xs leading-5 text-muted">Choose a conversation or search for one of your APX friends.</p></div></div>}
         </section>
 
-        <aside aria-label={conversationPanel === 'profile' ? 'Player profile' : 'Conversation settings'} className={`${conversationPanel === 'settings' ? 'fixed inset-y-20 right-3 z-40 flex w-[min(88vw,300px)] shadow-2xl xl:static xl:w-auto xl:shadow-none' : 'hidden xl:flex'} min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-card xl:bg-transparent`}>
+        <aside aria-label={conversationPanel === 'profile' ? 'Player profile' : 'Conversation settings'} className={`${conversationPanel === 'settings' ? 'fixed inset-y-20 right-3 z-40 flex w-[min(88vw,300px)] shadow-2xl xl:static xl:w-auto xl:shadow-none' : detailsMobileOpen ? 'fixed inset-y-20 right-3 z-40 flex w-[min(88vw,300px)] shadow-2xl xl:static xl:w-auto xl:shadow-none' : detailsVisible ? 'hidden xl:flex' : 'hidden'} min-h-0 min-w-0 flex-col overflow-hidden border-l border-line bg-card xl:bg-transparent`}>
           {active && conversationPanel === 'profile' ? <div key="player-profile" className="apx-page-enter flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-line px-3 py-2 xl:hidden"><span className="text-xs font-medium text-ink">Conversation details</span><button type="button" aria-label="Close conversation details" onClick={() => setDetailsMobileOpen(false)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-white/5 hover:text-ink"><X size={14} /></button></div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
             {active.is_group ? <div className="p-3">
               <div className="flex items-center gap-2.5">
                 <span className="group relative shrink-0 rounded-full">
@@ -1016,7 +1040,6 @@ export function MessagesPage() {
                 {canManageGroup ? <button type="button" aria-label="Edit group name in chat header" title="Edit group name in chat header" onClick={() => { setGroupNameDraft(active.title ?? ''); setGroupNameError(null); setGroupNameEditing(true) }} className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted transition hover:bg-white/5 hover:text-ink ${focusRing}`}><Pencil size={13} /></button> : null}
               </div>
               {groupAvatarError ? <p role="alert" className="mt-2 text-[10px] leading-4 text-rose-300">{groupAvatarError}</p> : null}
-              {canManageGroup ? <p className="mt-1 text-[9px] text-muted">Hover the group picture to change it · JPG, PNG, or WebP up to 5 MiB.</p> : null}
               <div className="my-3 border-t border-line" />
               <p className="mb-1.5 flex items-center justify-between text-[9px] font-medium uppercase tracking-wider text-muted"><span>Members</span>{voiceConnected ? <span className="tabular-nums">{voiceRosterMembers.length}/{activeGroupMembers.length}</span> : null}</p>
               <div aria-hidden={voiceConnected} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${voiceConnected ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}><div className="min-h-0 overflow-hidden"><div className="space-y-1">{activeGroupMembers.map((participant) => <PlayerHoverCard key={participant.id} playerId={participant.id} username={participant.username} displayName={getDisplayName(participant.id, participant.display_name)} avatarUrl={participant.avatar_url}>
@@ -1034,6 +1057,8 @@ export function MessagesPage() {
                 </div>)}
               </div> : null}
             </div> : <>
+            <div aria-hidden={voiceConnected} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${voiceConnected ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
+            <div className="min-h-0 overflow-hidden">
             <div className="relative h-24 shrink-0">
               <div className="absolute inset-0 overflow-hidden">
                 {active.player.banner_url
@@ -1061,8 +1086,7 @@ export function MessagesPage() {
                 <div className="flex gap-1.5"><button type="button" disabled={settingsBusy} onClick={() => void saveNickname()} className={`${primaryButton} h-7 px-2 text-[10px]`}>{settingsBusy ? <LoaderCircle size={12} className="animate-spin" /> : <Check size={12} />} Save</button><button type="button" onClick={() => setNicknameEditing(false)} className={`${secondaryButton} h-7 px-2 text-[10px]`}>Cancel</button></div>
                 {settingsError ? <p role="alert" className="text-[10px] leading-4 text-rose-300">{settingsError}</p> : null}
               </div> : null}
-              <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-4 text-muted">{active.player.bio?.trim() || 'No bio added yet.'}</p>
-              <div className="my-3 border-t border-line" />
+              {active.player.bio?.trim() ? <><p className="mt-2 whitespace-pre-wrap break-words text-xs leading-4 text-muted">{active.player.bio.trim()}</p><div className="my-3 border-t border-line" /></> : null}
               <div className="space-y-2 text-[10px] text-muted">
                 <p className="flex items-center gap-2"><CalendarDays size={12} className="shrink-0 text-accent-soft" /> APX member · {formatMonthYear(active.player.created_at)}</p>
                 <p className="flex items-center gap-2"><Clock3 size={12} className="shrink-0 text-accent-soft" /> Friends · {active.friend_since ? formatDurationSince(active.friend_since) : 'date unavailable'}</p>
@@ -1076,18 +1100,23 @@ export function MessagesPage() {
                 </div> : null}
               </section>
               <div className="my-3 border-t border-line" />
-              <section aria-label="Sample mutual friends">
-                <div className="mb-1 flex items-center gap-1.5"><Users size={12} className="text-accent-soft" /><p className="text-[10px] font-medium text-ink">Mutuals · sample</p></div>
-                <div className="flex items-center gap-2" aria-label="Sample mutual players nova.line, riftwalker, and hex.ctrl">
-                  <div className="flex -space-x-1.5"><span className="rounded-full border-2 border-card"><Avatar initials="NL" size="sm" /></span><span className="rounded-full border-2 border-card"><Avatar initials="RW" size="sm" /></span><span className="rounded-full border-2 border-card"><Avatar initials="HC" size="sm" /></span></div>
-                </div>
-              </section>
-              <div className="my-3 border-t border-line" />
-              <section aria-label="Sample shared communities">
-                <p className="mb-1 text-[10px] font-medium text-ink">Shared communities · sample</p>
-                <div className="flex flex-wrap gap-1"><span className="rounded-full border border-line px-2 py-1 text-[9px] text-muted">Siege Scrims</span><span className="rounded-full border border-line px-2 py-1 text-[9px] text-muted">APX Night Squad</span></div>
-              </section>
             </div>
+            </div>
+            </div>
+            {voiceConnected ? <div className="p-3">
+              <div className="mb-3 flex items-center gap-2">
+                <Avatar initials={getInitials(active.player.display_name)} avatarUrl={active.player.avatar_url} size="sm" apxFallback />
+                <div className="min-w-0"><p className="truncate text-[11px] font-medium text-ink">{activeDisplayName}</p><p className="truncate text-[9px] text-muted">@{active.player.username}</p></div>
+              </div>
+              <p className="mb-1.5 flex items-center justify-between text-[9px] font-medium uppercase tracking-wider text-muted"><span>Voice</span><span className="tabular-nums">{voiceRosterMembers.length}/2</span></p>
+              <div aria-live="polite" className="space-y-1 overflow-hidden">
+                {voiceRosterMembers.map((member) => <div key={member.id} className="apx-voice-member-enter flex items-center gap-2 rounded-md px-1 py-1">
+                  <span className={`rounded-full ${member.speaking ? 'apx-voice-speaking' : ''}`}><Avatar initials={getInitials(member.display_name)} avatarUrl={member.avatar_url} size="xs" /></span>
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-ink">{member.display_name}{member.id === user?.id ? <span className="ml-1 text-[9px] text-muted">you</span> : null}</span>
+                  {member.deafened ? <span title="Deafened" aria-label="Deafened" className="text-muted"><VoiceDeafenIcon deafened size={13} /></span> : !member.microphoneEnabled ? <span title="Muted" aria-label="Muted" className="text-muted"><MicOff size={13} /></span> : null}
+                </div>)}
+              </div>
+            </div> : null}
             </>}
             </div>
           </div> : active ? <div key="conversation-settings" className="apx-page-enter flex min-h-0 flex-1 flex-col">

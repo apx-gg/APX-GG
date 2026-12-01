@@ -111,4 +111,4 @@ export type AnalysisPreset = {
   clipId?: string
 }
 
-export type NavSection = 'Main' | 'Library' | 'Community'
+export type NavSection = 'Main' | 'Social' | 'Performance' | 'Discover'
