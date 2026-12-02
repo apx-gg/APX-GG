@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { ArrowLeft, BellOff, CalendarDays, Camera, Check, ChevronRight, Clipboard, Clock3, Ellipsis, Eye, FileText, Image, Link2, ListChecks, LoaderCircle, LogOut, MessageCircle, MicOff, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Pin, Reply, Search, Send, Settings, Shield, Smile, SquarePen, Trash2, UserPlus, UserX, Users, Video, X } from 'lucide-react'
@@ -6,7 +6,6 @@ import { Avatar } from '../components/Avatar.tsx'
 import { DefaultProfileBanner } from '../components/DefaultProfileBanner.tsx'
 import { GameMark } from '../components/GameMark.tsx'
 import { PlayerHoverCard } from '../components/PlayerHoverCard.tsx'
-import { PageHeader } from '../components/PageHeader.tsx'
 import { PresenceIndicator } from '../components/PresenceIndicator.tsx'
 import type { VoiceMember, VoiceRosterMember } from '../components/DirectVoiceControl.tsx'
 import { VoiceDeafenIcon } from '../components/VoiceDeafenIcon.tsx'
@@ -30,6 +29,7 @@ import {
   hideDirectConversationsForUser,
   searchDirectMessages,
   loadPinnedDirectMessageIds,
+  directMessageFileLimits,
   loadGroupMemberSuggestions,
   leaveGroupConversation,
   renameGroupConversation,
@@ -54,6 +54,7 @@ import { card, field, focusRing, primaryButton, secondaryButton } from '../style
 
 const MESSAGE_REACTIONS = ['❤️', '😭', '👍', '🍆', '😂', '😮', '😢', '🎯']
 const COMPOSER_EMOJIS = ['😀', '😂', '🔥', '❤️', '👏', '🎮', '💯', '😮']
+const CONVERSATION_PINS_KEY = 'apx-message-pinned-conversations'
 const REFRESH_MS = 8_000
 const DirectVoiceControl = lazy(() => import('../components/DirectVoiceControl.tsx').then((module) => ({ default: module.DirectVoiceControl })))
 type GroupPeopleAction = 'add' | 'suggest'
@@ -65,6 +66,7 @@ export function MessagesPage() {
   const { getPresence, getPresenceActivity } = usePresence()
   const { getDisplayName, getNickname, setNickname } = useFriendNicknames()
   const [searchParams, setSearchParams] = useSearchParams()
+  const signedInUserId = user?.id
   const [conversations, setConversations] = useState<DirectConversation[]>([])
   const [messages, setMessages] = useState<DirectMessage[]>([])
   const [friends, setFriends] = useState<PlayerProfile[]>([])
@@ -79,6 +81,9 @@ export function MessagesPage() {
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [pinnedConversationIds, setPinnedConversationIds] = useState<string[]>([])
+  const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null)
+  const [draggingAttachment, setDraggingAttachment] = useState(false)
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null)
   const [editing, setEditing] = useState<DirectMessage | null>(null)
   const [typingUserIds, setTypingUserIds] = useState<string[]>([])
@@ -88,10 +93,11 @@ export function MessagesPage() {
   const [voiceConnected, setVoiceConnected] = useState(false)
   const [voiceRosterMembers, setVoiceRosterMembers] = useState<VoiceRosterMember[]>([])
   const [conversationListCollapsed, setConversationListCollapsed] = useState(false)
+  const [conversationFilter, setConversationFilter] = useState<'all' | 'unread' | 'groups'>('all')
   const [detailsVisible, setDetailsVisible] = useState(true)
   const [detailsMobileOpen, setDetailsMobileOpen] = useState(false)
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false)
-  const [, setUnreadConversationIds] = useState<string[]>([])
+  const [unreadConversationIds, setUnreadConversationIds] = useState<string[]>([])
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedConversationIds, setSelectedConversationIds] = useState<string[]>([])
   const [draftModalOpen, setDraftModalOpen] = useState(false)
@@ -124,14 +130,39 @@ export function MessagesPage() {
   const previousToolbarRects = useRef(new Map<string, DOMRect>())
   const messagesEnd = useRef<HTMLDivElement>(null)
   const activeConversationRef = useRef(activeId)
+  const activeDraftKeyRef = useRef('')
   const accountUserIdRef = useRef<string | undefined>(user?.id)
   const typingChannelRef = useRef<RealtimeChannel | null>(null)
   const typingTimerRef = useRef<number | null>(null)
   const typingTimersRef = useRef(new Map<string, number>())
   const lastTypingSentAtRef = useRef(0)
   const draftRef = useRef(draft)
+  const preEditDraftRef = useRef('')
   const editingRef = useRef(editing)
   useEffect(() => { draftRef.current = draft }, [draft])
+  useEffect(() => {
+    if (!signedInUserId) { setPinnedConversationIds([]); return }
+    try {
+      const stored = JSON.parse(localStorage.getItem(`${CONVERSATION_PINS_KEY}:${signedInUserId}`) ?? '[]')
+      setPinnedConversationIds(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [])
+    } catch { setPinnedConversationIds([]) }
+  }, [signedInUserId])
+  useEffect(() => {
+    if (!file || !file.type.startsWith('image/')) { setAttachmentPreviewUrl(null); return }
+    const url = URL.createObjectURL(file)
+    setAttachmentPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  useEffect(() => {
+    if (!signedInUserId || !activeId) return
+    const key = `apx-message-draft:${signedInUserId}:${activeId}`
+    activeDraftKeyRef.current = key
+    try {
+      const restoredDraft = localStorage.getItem(key) ?? ''
+      draftRef.current = restoredDraft
+      setDraft(restoredDraft)
+    } catch { draftRef.current = ''; setDraft('') }
+  }, [activeId, signedInUserId])
   useEffect(() => { editingRef.current = editing }, [editing])
   useLayoutEffect(() => {
     const toolbar = conversationToolbar.current
@@ -205,12 +236,22 @@ export function MessagesPage() {
     ['pinned', 'Pinned', Pin], ['links', 'Links', Link2], ['photos', 'Photos', Image], ['files', 'Files', FileText],
   ] as const
   const friendIds = useMemo(() => new Set(friends.map((friend) => friend.id)), [friends])
-  const filteredConversations = conversations.filter((conversation) => {
+  const matchingConversations = conversations.filter((conversation) => {
     const needle = query.trim().toLowerCase()
     if (!needle) return true
     return conversation.player.username.toLowerCase().includes(needle)
       || conversation.player.display_name.toLowerCase().includes(needle)
       || (conversation.last_message?.body ?? '').toLowerCase().includes(needle)
+  })
+  const filteredConversations = matchingConversations.filter((conversation) => {
+    if (conversationFilter === 'unread') return unreadConversationIds.includes(conversation.id)
+    if (conversationFilter === 'groups') return conversation.is_group
+    return true
+  })
+  const orderedConversations = [...filteredConversations].sort((left, right) => {
+    const leftPinned = pinnedConversationIds.includes(left.id)
+    const rightPinned = pinnedConversationIds.includes(right.id)
+    return Number(rightPinned) - Number(leftPinned)
   })
   const matchingPlayers = query.trim().length >= 2
     ? playerResults.filter((player) => !conversations.some((conversation) => conversation.player.id === player.id))
@@ -226,10 +267,10 @@ export function MessagesPage() {
   }, [dismissedHintUserId, user])
 
   useEffect(() => {
-    if (!user || !active?.id || !showMessageHint) return
-    try { localStorage.setItem(`apx-message-hint-dismissed:${user.id}`, 'true') }
+    if (!signedInUserId || !active?.id || !showMessageHint) return
+    try { localStorage.setItem(`apx-message-hint-dismissed:${signedInUserId}`, 'true') }
     catch { /* Keep the hint limited to this page visit if browser storage is disabled. */ }
-  }, [active?.id, showMessageHint, user?.id])
+  }, [active?.id, showMessageHint, signedInUserId])
 
   function dismissMessageHint() {
     if (user) {
@@ -262,7 +303,14 @@ export function MessagesPage() {
   }
 
   function handleDraftChange(value: string) {
+    draftRef.current = value
     setDraft(value)
+    if (!editing && activeDraftKeyRef.current) {
+      try {
+        if (value) localStorage.setItem(activeDraftKeyRef.current, value)
+        else localStorage.removeItem(activeDraftKeyRef.current)
+      } catch { /* Drafts remain available for this page visit when storage is disabled. */ }
+    }
     if (!value.trim() || editing) {
       stopTyping()
       return
@@ -371,10 +419,7 @@ export function MessagesPage() {
         const selected = requested && rows.some((row) => row.id === requested) ? requested : rows[0]?.id ?? ''
         activeConversationRef.current = selected
         setActiveId(selected)
-        if (requested && selected) {
-          setMobileChatOpen(true)
-          setConversationListCollapsed(true)
-        }
+        if (requested && selected) setMobileChatOpen(true)
         if (selected && selected !== requested) setSearchParams({ thread: selected }, { replace: true })
         if (!selected && requested) setSearchParams({}, { replace: true })
       })
@@ -422,7 +467,6 @@ export function MessagesPage() {
       activeConversationRef.current = requested
       setActiveId(requested)
       setMobileChatOpen(true)
-      setConversationListCollapsed(true)
     }
   }, [activeId, conversations, searchParams])
 
@@ -502,10 +546,24 @@ export function MessagesPage() {
       setSelectedConversationIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
       return
     }
+    if (editing) { setEditing(null); preEditDraftRef.current = '' }
+    if (activeDraftKeyRef.current) {
+      try {
+        const pendingDraft = editing ? preEditDraftRef.current : draftRef.current
+        if (pendingDraft) localStorage.setItem(activeDraftKeyRef.current, pendingDraft)
+        else localStorage.removeItem(activeDraftKeyRef.current)
+      } catch { /* Keep in-memory draft when browser storage is unavailable. */ }
+    }
     activeConversationRef.current = id
     setActiveId(id)
+    const nextDraftKey = `apx-message-draft:${user?.id}:${id}`
+    activeDraftKeyRef.current = nextDraftKey
+    try {
+      const nextDraft = localStorage.getItem(nextDraftKey) ?? ''
+      draftRef.current = nextDraft
+      setDraft(nextDraft)
+    } catch { draftRef.current = ''; setDraft('') }
     setMobileChatOpen(true)
-    setConversationListCollapsed(true)
     setSearchParams({ thread: id })
     setUnreadConversationIds((current) => current.filter((conversationId) => conversationId !== id))
   }
@@ -830,6 +888,7 @@ export function MessagesPage() {
     if (!user || !active || (!draft.trim() && !file) || busy) return
     setBusy(true)
     setError(null)
+    const wasEditing = Boolean(editing)
     try {
       if (editing) {
         await editDirectMessage(editing.id, draft)
@@ -840,7 +899,13 @@ export function MessagesPage() {
         setFile(null)
         if (fileInput.current) fileInput.current.value = ''
       }
-      setDraft('')
+      const nextDraft = wasEditing ? preEditDraftRef.current : ''
+      draftRef.current = nextDraft
+      setDraft(nextDraft)
+      if (wasEditing) preEditDraftRef.current = ''
+      if (!wasEditing && activeDraftKeyRef.current) {
+        try { localStorage.removeItem(activeDraftKeyRef.current) } catch { /* Sent message already cleared from the composer. */ }
+      }
       stopTyping()
       await Promise.all([refreshMessages(active.id), refreshConversations()])
     } catch (cause) {
@@ -850,9 +915,38 @@ export function MessagesPage() {
     }
   }
 
+  function toggleConversationPin(conversationId: string) {
+    setPinnedConversationIds((current) => {
+      const next = current.includes(conversationId) ? current.filter((id) => id !== conversationId) : [...current, conversationId]
+      if (user) {
+        try { localStorage.setItem(`${CONVERSATION_PINS_KEY}:${user.id}`, JSON.stringify(next)) } catch { /* Keep the ordering for this page visit. */ }
+      }
+      return next
+    })
+  }
+
+  function pickAttachment(candidate: File | undefined) {
+    if (!candidate) return
+    const extension = candidate.name.split('.').pop()?.toLowerCase() ?? ''
+    const allowedExtensions: Record<string, string[]> = {
+      'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'], 'image/webp': ['webp'],
+      'video/mp4': ['mp4'], 'video/webm': ['webm'],
+      'application/pdf': ['pdf'], 'text/plain': ['txt'], 'application/zip': ['zip'],
+    }
+    const limit = candidate.type.startsWith('image/') ? directMessageFileLimits.image : candidate.type.startsWith('video/') ? directMessageFileLimits.video : directMessageFileLimits.file
+    if (!allowedExtensions[candidate.type]?.includes(extension) || !candidate.size || candidate.size > limit) {
+      setError('Choose a supported JPG, PNG, WebP, MP4, WebM, PDF, TXT, or ZIP file within its size limit.')
+      return
+    }
+    setFile(candidate)
+    setError(null)
+  }
+
   function beginEdit(message: DirectMessage) {
+    preEditDraftRef.current = draftRef.current
     setEditing(message)
     setReplyingTo(null)
+    draftRef.current = message.body
     setDraft(message.body)
     setFile(null)
   }
@@ -879,17 +973,29 @@ export function MessagesPage() {
     }
   }
 
+  const onlineCount = friends.filter((friend) => isOnline(getPresence(friend.id))).length
   const messageGridColumns = conversationListCollapsed
-    ? `md:grid-cols-[64px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[64px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[64px_minmax(0,1fr)]'}`
+    ? `md:grid-cols-[64px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[64px_minmax(0,1fr)_260px]' : 'xl:grid-cols-[64px_minmax(0,1fr)]'}`
     : searchOpen
-      ? `md:grid-cols-[310px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[310px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[310px_minmax(0,1fr)]'}`
-      : `md:grid-cols-[230px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[220px_minmax(0,1fr)_220px]' : 'xl:grid-cols-[220px_minmax(0,1fr)]'}`
+      ? `md:grid-cols-[320px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[320px_minmax(0,1fr)_260px]' : 'xl:grid-cols-[320px_minmax(0,1fr)]'}`
+      : `md:grid-cols-[280px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[290px_minmax(0,1fr)_260px]' : 'xl:grid-cols-[290px_minmax(0,1fr)]'}`
 
   return (
-    <div className="min-w-0">
-      <PageHeader eyebrow="APX SOCIAL" title="Messages" description="Private conversations with your APX friends." />
+    <div className="mx-auto min-w-0 max-w-6xl">
+      <header className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">Messages</h1>
+          <p className="mt-1 text-sm text-muted">Private conversations with your APX friends.</p>
+        </div>
+        <button type="button" onClick={() => { setDraftSelectedIds([]); setDraftQuery(''); setDraftModalOpen(true) }} className={`${primaryButton} self-start sm:self-auto`}><SquarePen size={15} />New message</button>
+      </header>
+      <section aria-label="Messaging overview" className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <MessagesStat label="Conversations" value={conversations.length} icon={<MessageCircle size={16} />} />
+        <MessagesStat label="Unread" value={unreadConversationIds.length} icon={<Eye size={16} />} />
+        <MessagesStat label="Friends online" value={onlineCount} icon={<Users size={16} />} />
+      </section>
       {error ? <div role="alert" className="mb-3 rounded-lg border border-rose-400/25 bg-rose-400/5 px-3 py-2 text-xs text-rose-200">{error}<button type="button" className="ml-2 underline" onClick={() => setError(null)}>Dismiss</button></div> : null}
-      <div className={`${card} apx-message-grid relative grid h-[min(76dvh,780px)] min-h-[480px] w-full min-w-0 overflow-hidden ${messageGridColumns}`}>
+      <div className={`${card} apx-message-grid relative grid h-[min(68dvh,760px)] min-h-[520px] w-full min-w-0 overflow-hidden ${messageGridColumns}`}>
         <aside aria-label="Conversations" className={`${mobileChatOpen ? 'hidden md:flex' : 'flex'} min-h-[480px] flex-col border-r border-line transition-[width] duration-300 ease-out ${conversationListCollapsed ? 'md:w-16' : ''}`}>
           <div ref={conversationToolbar} className={`apx-conversation-toolbar relative after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-line after:content-[''] ${conversationListCollapsed ? 'apx-conversation-toolbar--column flex flex-col items-center' : ''} p-3`}>
             <div className={`flex items-center gap-1 ${conversationListCollapsed ? 'flex-col' : 'pr-10'}`}>
@@ -915,22 +1021,33 @@ export function MessagesPage() {
               </div> : null}
             </> : null}
           </div>
+          {!conversationListCollapsed ? <div role="tablist" aria-label="Filter conversations" className="flex gap-1 border-b border-line px-2 py-2">
+            {([
+              ['all', 'All', conversations.length],
+              ['unread', 'Unread', unreadConversationIds.length],
+              ['groups', 'Groups', conversations.filter((conversation) => conversation.is_group).length],
+            ] as const).map(([filter, label, count]) => <button key={filter} type="button" role="tab" aria-selected={conversationFilter === filter} onClick={() => setConversationFilter(filter)} className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] transition-colors duration-150 ${conversationFilter === filter ? 'bg-accent-muted font-medium text-accent-soft' : 'text-muted hover:bg-white/5 hover:text-ink'} ${focusRing}`}>
+              <span>{label}</span><span className={`tabular-nums ${conversationFilter === filter ? 'text-accent-soft' : 'text-subtle'}`}>{count}</span>
+            </button>)}
+          </div> : null}
           <div className={`min-h-0 flex-1 overflow-y-auto ${conversationListCollapsed ? 'p-1.5' : 'p-2'}`}>
             {loading ? <div className="space-y-2 p-1" aria-label="Loading conversations">{Array.from({ length: 5 }, (_, index) => <div key={index} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2.5"><span className="h-9 w-9 animate-pulse rounded-full bg-white/[0.06]" /><span className="min-w-0 flex-1 space-y-2"><span className="block h-2.5 w-2/3 animate-pulse rounded bg-white/[0.06]" /><span className="block h-2 w-full animate-pulse rounded bg-white/[0.04]" /></span></div>)}</div> : null}
-            {filteredConversations.map((conversation) => (
-              <button key={conversation.id} type="button" title={conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
-                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? conversation.avatar_url : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{!conversation.is_group ? <span className="absolute bottom-0 right-0 rounded-full border-2 border-card bg-card"><PresenceIndicator status={getPresence(conversation.player.id)} compact /></span> : null}</span>
+            {orderedConversations.map((conversation) => (
+              <button key={conversation.id} type="button" title={`${conversation.is_group ? conversation.title || 'Group chat' : conversation.nickname || conversation.player.display_name} · Right-click to ${pinnedConversationIds.includes(conversation.id) ? 'unpin' : 'pin'}`} aria-label={`${selectionMode ? 'Select' : 'Open chat with'} ${conversation.is_group ? conversation.title || 'group chat' : conversation.nickname || conversation.player.display_name}`} aria-pressed={selectionMode ? selectedConversationIds.includes(conversation.id) : activeId === conversation.id} onContextMenu={(event) => { if (!selectionMode) { event.preventDefault(); toggleConversationPin(conversation.id) } }} onClick={() => void selectConversation(conversation.id)} className={`relative flex w-full items-center rounded-lg transition hover:bg-white/5 ${conversationListCollapsed ? 'justify-center px-1.5 py-2' : 'gap-2.5 px-2.5 py-2.5 text-left'} ${activeId === conversation.id ? 'bg-accent-muted' : ''} ${focusRing}`}>
+                <span className="relative shrink-0"><Avatar initials={getInitials(conversation.is_group ? conversation.title || 'Group' : conversation.player.display_name)} avatarUrl={conversation.is_group ? conversation.avatar_url : conversation.player.avatar_url} size={conversationListCollapsed ? 'sm' : 'md'} />{!conversation.is_group ? <span className="absolute bottom-0 right-0 rounded-full border-2 border-card bg-card"><PresenceIndicator status={getPresence(conversation.player.id)} compact /></span> : null}{conversationListCollapsed && unreadConversationIds.includes(conversation.id) ? <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border border-card bg-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.16)]" aria-label="Unread messages" /> : null}{conversationListCollapsed && pinnedConversationIds.includes(conversation.id) ? <Pin size={9} className="absolute -left-1 -top-1 text-accent-soft" aria-label="Pinned conversation" /> : null}</span>
                 {selectionMode ? <span className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[9px] ${selectedConversationIds.includes(conversation.id) ? 'border-accent bg-accent text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span> : null}
                 {!conversationListCollapsed ? <span className="apx-conversation-details min-w-0 flex-1">
                   <span className="flex min-w-0 items-baseline gap-1.5 truncate">
                     <span className="truncate text-xs font-medium text-ink">{conversation.is_group ? conversation.title || conversation.participants.map((participant) => getDisplayName(participant.id, participant.display_name)).join(', ') : getDisplayName(conversation.player.id, conversation.nickname || conversation.player.display_name)}</span>
+                    {pinnedConversationIds.includes(conversation.id) ? <Pin size={10} className="shrink-0 text-accent-soft" aria-label="Pinned conversation" /> : null}
+                    {conversation.muted_until && Date.parse(conversation.muted_until) > Date.now() ? <BellOff size={10} className="shrink-0 text-muted" aria-label="Muted conversation" /> : null}
                     {!conversation.is_group && (getNickname(conversation.player.id) || conversation.nickname) && (getNickname(conversation.player.id) || conversation.nickname)!.toLowerCase() !== conversation.player.display_name.toLowerCase() ? <span className="truncate text-[10px] text-muted">({conversation.player.display_name})</span> : null}
                   </span>
-                  <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : conversation.is_group ? `${conversation.participants.length + 1} members` : `@${conversation.player.username}`}</span>{conversation.last_message ? <time className="shrink-0 text-[9px] text-subtle" dateTime={conversation.last_message.created_at}>{formatTimestamp(conversation.last_message.created_at)}</time> : null}</span>
+                  <span className="flex min-w-0 items-center gap-1.5"><span className="min-w-0 flex-1 truncate text-[10px] text-muted">{conversation.last_message ? conversation.last_message.deleted_at ? 'Message removed' : conversation.last_message.body || conversation.last_message.attachment_name || 'Attachment' : conversation.is_group ? `${conversation.participants.length + 1} members` : `@${conversation.player.username}`}</span>{unreadConversationIds.includes(conversation.id) ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.14)]" aria-label="Unread messages" /> : null}{conversation.last_message ? <time className="shrink-0 text-[9px] text-subtle" dateTime={conversation.last_message.created_at}>{formatTimestamp(conversation.last_message.created_at)}</time> : null}</span>
                 </span> : null}
               </button>
             ))}
-            {!conversationListCollapsed && !loading && filteredConversations.length === 0 && query.trim().length < 2 ? <p className="p-3 text-xs text-muted">No conversations yet. Search for an APX friend to start one.</p> : null}
+            {!conversationListCollapsed && !loading && filteredConversations.length === 0 && query.trim().length < 2 ? <p className="p-3 text-xs text-muted">{conversationFilter === 'unread' ? 'You are all caught up.' : conversationFilter === 'groups' ? 'No group conversations yet.' : 'No conversations yet. Search for an APX friend to start one.'}</p> : null}
             {!conversationListCollapsed && matchingPlayers.length > 0 ? <div className="mt-3 border-t border-line pt-2"><p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted">Players</p>
               {matchingPlayers.map((player) => <button key={player.id} type="button" disabled={busy} onClick={() => void openPlayer(player)} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-white/5 disabled:opacity-50 ${focusRing}`}><Avatar initials={getInitials(getDisplayName(player.id, player.display_name))} avatarUrl={player.avatar_url} size="sm" /><span className="min-w-0 flex-1"><span className="block truncate text-xs text-ink">{getDisplayName(player.id, player.display_name)}</span><span className="block text-[10px] text-muted">@{player.username}{friendIds.has(player.id) ? '' : ' · Add as friend first'}</span></span><MessageCircle size={14} className="text-accent-soft" /></button>)}
             </div> : null}
@@ -941,7 +1058,11 @@ export function MessagesPage() {
           </div>
         </aside>
 
-        <section className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} min-h-[480px] min-w-0 flex-col`} aria-label="Direct conversation">
+        <section className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} min-h-[480px] min-w-0 flex-col ${draggingAttachment ? 'ring-2 ring-inset ring-accent' : ''}`} aria-label="Direct conversation"
+          onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDraggingAttachment(true) } }}
+          onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingAttachment(false) }}
+          onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); setDraggingAttachment(false); pickAttachment(event.dataTransfer.files[0]) } }}>
+          {draggingAttachment ? <div className="pointer-events-none absolute inset-0 z-30 grid place-items-center bg-background/80 text-sm font-medium text-ink">Drop a file to attach it</div> : null}
           {active ? <>
             <header className="flex items-center gap-2.5 border-b border-line px-3 py-3 sm:px-4">
               <button type="button" className={`rounded-md px-1.5 py-1 text-xs text-muted md:hidden ${focusRing}`} onClick={() => setMobileChatOpen(false)}>Back</button>
@@ -1011,15 +1132,19 @@ export function MessagesPage() {
             </div>
             <form className="border-t border-line px-3 py-2 sm:px-4" onSubmit={(event) => void submit(event)}>
               {replyingTo ? <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.035] px-2.5 py-2 text-xs"><span className="truncate text-muted">Replying to {replyingTo.sender.display_name}: <span className="text-ink">{replyingTo.body || replyingTo.attachment_name || 'Attachment'}</span></span><button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)} className="ml-2 text-muted hover:text-ink"><X size={14} /></button></div> : null}
-              {editing ? <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.035] px-2.5 py-2 text-xs text-muted">Editing your message<button type="button" onClick={() => { setEditing(null); setDraft('') }} className="text-muted hover:text-ink">Cancel</button></div> : null}
-              {file ? <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted"><span className="truncate">Attachment: {file.name}</span><button type="button" aria-label="Remove attachment" onClick={() => { setFile(null); if (fileInput.current) fileInput.current.value = '' }}><X size={14} /></button></div> : null}
+              {editing ? <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.035] px-2.5 py-2 text-xs text-muted">Editing your message<button type="button" onClick={() => { setEditing(null); draftRef.current = preEditDraftRef.current; setDraft(preEditDraftRef.current); preEditDraftRef.current = '' }} className="text-muted hover:text-ink">Cancel</button></div> : null}
+              {file ? <div className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-background/70 p-2 text-xs text-muted">
+                {attachmentPreviewUrl ? <img src={attachmentPreviewUrl} alt={`Preview of ${file.name}`} className="h-12 w-12 rounded-md object-cover" /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-white/[0.04] text-accent-soft">{file.type.startsWith('video/') ? <Video size={16} /> : <FileText size={16} />}</span>}
+                <span className="min-w-0 flex-1"><span className="block truncate text-ink">{file.name}</span><span className="text-[10px]">{formatFileSize(file.size)} · Ready to send</span></span>
+                <button type="button" aria-label="Remove attachment" onClick={() => { setFile(null); if (fileInput.current) fileInput.current.value = '' }} className="rounded p-1 hover:text-ink"><X size={14} /></button>
+              </div> : null}
               <div className="relative flex items-center gap-2">
                 <button type="button" aria-label="Attach an image, clip, or file" title="Attach image, clip, or file" disabled={Boolean(editing) || busy} onClick={() => fileInput.current?.click()} className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink disabled:opacity-40 ${focusRing}`}><Paperclip size={16} /></button>
-                <input ref={fileInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf,text/plain,application/zip" onChange={(event) => setFile(event.target.files?.[0] ?? null)} aria-label="Choose attachment" />
+                <input ref={fileInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf,text/plain,application/zip" onChange={(event) => pickAttachment(event.target.files?.[0])} aria-label="Choose attachment" />
               <input ref={groupAvatarInput} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const pickedFile = event.target.files?.[0]; if (pickedFile) void changeGroupAvatar(pickedFile) }} aria-label="Choose group picture" />
                 <button type="button" aria-label="Add emoji" title="Add emoji" aria-expanded={composerEmojiOpen} onClick={() => setComposerEmojiOpen((open) => !open)} className={`grid h-10 w-9 shrink-0 place-items-center rounded-lg border border-line text-muted hover:text-ink ${focusRing}`}><Smile size={16} /></button>
-                {composerEmojiOpen ? <div role="group" aria-label="Choose an emoji" className="absolute bottom-full left-11 z-20 mb-2 grid grid-cols-4 gap-1 rounded-lg border border-line bg-card p-2 shadow-xl">{COMPOSER_EMOJIS.map((emoji) => <button key={emoji} type="button" aria-label={`Insert ${emoji}`} onClick={() => { setDraft((value) => `${value}${emoji}`); setComposerEmojiOpen(false) }} className="grid h-8 w-8 place-items-center rounded-md text-lg transition hover:bg-white/10">{emoji}</button>)}</div> : null}
-                <textarea className={`${field} max-h-32 min-h-10 resize-y`} value={draft} onChange={(event) => handleDraftChange(event.target.value)} placeholder={editing ? 'Edit your message' : 'Write a message'} aria-label="Message text" maxLength={10000} rows={1} onBlur={stopTyping} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
+                {composerEmojiOpen ? <div role="group" aria-label="Choose an emoji" className="absolute bottom-full left-11 z-20 mb-2 grid grid-cols-4 gap-1 rounded-lg border border-line bg-card p-2 shadow-xl">{COMPOSER_EMOJIS.map((emoji) => <button key={emoji} type="button" aria-label={`Insert ${emoji}`} onClick={() => { handleDraftChange(`${draftRef.current}${emoji}`); setComposerEmojiOpen(false) }} className="grid h-8 w-8 place-items-center rounded-md text-lg transition hover:bg-white/10">{emoji}</button>)}</div> : null}
+                <textarea className={`${field} max-h-32 min-h-10 resize-y`} value={draft} onChange={(event) => handleDraftChange(event.target.value)} placeholder={editing ? 'Edit your message' : 'Write a message'} aria-label="Message text" maxLength={10000} rows={1} onPaste={(event) => { const imageItem = [...event.clipboardData.items].find((item) => item.type.startsWith('image/')); if (imageItem) pickAttachment(imageItem.getAsFile() ?? undefined) }} onBlur={stopTyping} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }} />
                 <button type="submit" disabled={busy || (!draft.trim() && !file)} className={`${primaryButton} h-10 shrink-0 px-3`}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}<span className="sr-only">{editing ? 'Save edit' : 'Send message'}</span></button>
               </div>
             </form>
@@ -1327,7 +1452,7 @@ function MessageBubble({ message, mine, showGroupStart, selfAvatarUrl, selfDispl
           <p className={`min-w-0 truncate text-[10px] ${mine ? 'text-accent-soft' : 'text-muted'}`}>{showGroupStart ? `${mine ? 'You' : otherDisplayName} · ${formatTimestamp(message.created_at)}` : ''}{message.edited_at && !deleted ? ' · edited' : ''}</p>
         </div> : null}
         {message.reply_to_id ? <div className="mt-1 border-l-2 border-accent/60 pl-2 text-left text-[10px] text-muted">Reply: {message.reply_to_body ?? 'Message removed'}</div> : null}
-        {deleted ? <p className={`mt-1 text-xs italic text-muted ${mine ? 'text-right' : ''}`}>Message removed</p> : message.body ? <p className={`mt-1 whitespace-pre-wrap break-words text-left text-sm leading-5 text-ink ${mine ? 'sm:text-right' : ''}`}>{message.body}</p> : null}
+        {deleted ? <p className={`mt-1 text-xs italic text-muted ${mine ? 'text-right' : ''}`}>Message removed</p> : message.body ? <p className={`mt-1 whitespace-pre-wrap break-words text-left text-sm leading-5 text-ink ${mine ? 'sm:text-right' : ''}`}>{linkifyMessage(message.body)}</p> : null}
         {!deleted && message.attachment_path ? <div className={`mt-2 ${mine ? 'text-left sm:text-right' : ''}`}>
           {!attachmentUrl ? <button type="button" onClick={() => void openAttachment()} className={`inline-flex items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-xs text-ink hover:bg-white/5 ${focusRing}`}>
             {openingAttachment ? <LoaderCircle size={14} className="animate-spin" /> : message.attachment_mime?.startsWith('image/') ? <Image size={14} /> : message.attachment_mime?.startsWith('video/') ? <Video size={14} /> : <FileText size={14} />}{openingAttachment ? 'Opening…' : message.attachment_name} · {formatFileSize(message.attachment_size ?? 0)}
@@ -1365,6 +1490,25 @@ function MessageBubble({ message, mine, showGroupStart, selfAvatarUrl, selfDispl
   )
 }
 
+function linkifyMessage(body: string) {
+  return body.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, index) => {
+    if (index % 2 === 0) return part
+    let href = part
+    let trailing = ''
+    while (/[.,!?;:)]$/.test(href)) {
+      trailing = `${href.slice(-1)}${trailing}`
+      href = href.slice(0, -1)
+    }
+    try {
+      const url = new URL(href)
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        return <span key={`${index}:${href}`}><a href={url.href} target="_blank" rel="noopener noreferrer" className="break-all text-accent-soft underline decoration-accent/50 underline-offset-2 hover:text-ink">{href}</a>{trailing}</span>
+      }
+    } catch { /* Keep malformed URLs as ordinary message text. */ }
+    return part
+  })
+}
+
 function formatTimestamp(value: string) {
   const date = new Date(value)
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date)
@@ -1390,4 +1534,13 @@ function formatDurationSince(value: string) {
 
 function formatFileSize(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MiB` : `${Math.ceil(bytes / 1024)} KiB`
+}
+
+function isOnline(status: string) { return status !== 'offline' && status !== 'away' }
+
+function MessagesStat({ label, value, icon }: { label: string; value: number; icon: ReactNode }) {
+  return <div className={`${card} flex items-center gap-3 px-4 py-3`}>
+    <span className="grid h-8 w-8 place-items-center rounded-lg border border-accent/20 bg-accent/[0.08] text-accent-soft">{icon}</span>
+    <span><span className="block text-lg font-semibold leading-5 text-ink">{value}</span><span className="text-[11px] text-muted">{label}</span></span>
+  </div>
 }

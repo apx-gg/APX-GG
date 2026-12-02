@@ -5,6 +5,7 @@ export type GameId =
   | 'apex'
   | 'call_of_duty'
   | 'fortnite'
+  | 'roblox'
   | 'overwatch2'
   | 'rocket_league'
   | 'pubg'

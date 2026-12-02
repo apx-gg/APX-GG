@@ -84,6 +84,9 @@ function client() {
 }
 
 function handleError(error: { code?: string; message: string }, context: string): never {
+  if (context === 'Attachment upload failed' && (error.code === '42501' || /row-level security|permission denied/i.test(error.message))) {
+    throw new Error('We couldn’t upload this file. Please try again.')
+  }
   if ((error.code === 'PGRST202' || error.code === 'PGRST204' || error.code === 'PGRST205' || error.code === '42P01')
     && /group_avatar_path|set_apx_group_conversation_avatar|apx-group-pictures/i.test(error.message)) {
     throw new Error('Group pictures are not configured yet. Review and apply the APX group picture migration.')

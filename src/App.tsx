@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext.tsx'
 import { AppStateProvider } from './context/AppState.tsx'
 import { AppShell } from './layout/AppShell.tsx'
@@ -23,6 +23,11 @@ import { TeamsPage } from './pages/TeamsPage.tsx'
 import { PublicTeamProfilePage } from './pages/PublicTeamProfilePage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
+function OnboardingTourRedirect() {
+  const location = useLocation()
+  return <Navigate to="/" replace state={{ startTour:true, replayTour:new URLSearchParams(location.search).has('replay') }} />
+}
+
 function App() {
   return (
     <BrowserRouter basename="/app">
@@ -39,6 +44,7 @@ function App() {
             <Route path="/auth/update-password" element={<UpdatePasswordPage />} />
             <Route path="/mfa/challenge" element={<MfaChallengePage />} />
             <Route element={<RequireAuth />}>
+              <Route path="onboarding" element={<OnboardingTourRedirect />} />
               <Route element={<AppShell />}>
                 <Route index element={<HomePage />} />
                 <Route path="social" element={<SocialPage />} />

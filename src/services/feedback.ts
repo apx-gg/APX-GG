@@ -246,11 +246,15 @@ export async function mergeFeedbackSuggestions(sourceId: string, targetId: strin
   if (error) throw mapFeedbackError(error)
 }
 
-function mapFeedbackError(error: { code?: string; message: string }): Error {
-  if (error.code === '42P01' || error.code === 'PGRST205' || error.code === '42883') {
+function mapFeedbackError(error: { code?: string; message: string; details?: string | null; hint?: string | null }): Error {
+  if (import.meta.env.DEV) console.error('[APX feedback] Backend request failed', { code: error.code, message: error.message, details: error.details, hint: error.hint })
+  if (error.code === '42P01' || error.code === 'PGRST205' || error.code === '42883' || error.code === 'PGRST202' || error.code === 'PGRST203') {
     return new Error('APX Feedback Center is not configured yet. Review and apply the local APX feedback migrations.')
   }
   if (error.code === '42501') return new Error('APX could not authorize this action. Check your sign-in and account permissions.')
   if (error.code === 'P0001') return new Error(error.message)
+  if (error.code === '23514' || error.code === '23502' || error.code === '22P02') return new Error('Some feedback details are missing or invalid. Review the form and try again.')
+  if (/failed to fetch|networkerror|load failed|timeout/i.test(error.message)) return new Error('APX could not reach the feedback service. Check your connection and try again.')
+  if (error.code?.startsWith('PGRST')) return new Error('The feedback service schema is out of date. Refresh APX or apply the latest Supabase migrations.')
   return new Error('The feedback action could not be completed. Please try again.')
 }

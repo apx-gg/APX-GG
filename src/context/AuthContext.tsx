@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase.ts'
+import { uploadPendingSignupMedia } from '../lib/signupMedia.ts'
 import type { Profile } from '../types/auth.ts'
 
 type AuthContextValue = {
@@ -165,6 +166,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false
     }
   }, [userId])
+
+  useEffect(() => {
+    if (userId) void uploadPendingSignupMedia(userId).then(() => refreshProfile()).catch(() => undefined)
+  }, [refreshProfile, userId])
 
   const refreshAssurance = useCallback(async () => {
     if (!userId || !supabase) {

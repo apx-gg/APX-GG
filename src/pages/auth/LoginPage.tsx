@@ -33,7 +33,7 @@ export function LoginPage() {
     <AuthShell
       title="Welcome back"
       description="Sign in with your email address and password."
-      footer={<p className="text-center text-sm text-muted">New to APX.GG? <Link className="text-accent-soft hover:text-ink" to="/register">Create an account</Link></p>}
+      footer={<p className="text-center text-sm text-muted">New to APX? <Link className="text-accent-soft hover:text-ink" to="/register">Create an account</Link></p>}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         {error ? <AuthMessage>{error}</AuthMessage> : null}

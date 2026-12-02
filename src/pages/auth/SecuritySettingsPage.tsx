@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { AuthMessage } from '../../components/auth/AuthMessage.tsx'
+import { APXPreferencesSettings } from '../../components/APXPreferencesSettings.tsx'
 import { useAuth } from '../../context/AuthContext.tsx'
 import { supabase } from '../../lib/supabase.ts'
 import { card, field, primaryButton, secondaryButton } from '../../styles/ui.ts'
@@ -149,6 +151,11 @@ export function SecuritySettingsPage() {
         title="Authenticator security"
         description="Use a TOTP authenticator app such as Google Authenticator, Microsoft Authenticator, or 1Password. APX.GG does not support SMS verification."
       />
+      <APXPreferencesSettings />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-card px-4 py-3">
+        <p className="text-sm text-muted">Want to revisit the APX introduction?</p>
+        <Link to="/onboarding?replay=1" className={`${secondaryButton} py-1.5 text-xs`}>Replay APX introduction</Link>
+      </div>
       {error ? <div className="mb-4"><AuthMessage>{error}</AuthMessage></div> : null}
       {notice ? <div className="mb-4"><AuthMessage tone="success">{notice}</AuthMessage></div> : null}
 

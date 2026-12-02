@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { AnalysisModal } from '../components/AnalysisModal.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
-import { useAppState } from '../context/AppState.tsx'
 import { PresenceProvider } from '../context/PresenceContext.tsx'
 import { FriendNicknameProvider } from '../context/FriendNicknameContext.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -10,11 +9,30 @@ import { TopBar } from './TopBar.tsx'
 import { DailyReleaseDialog } from '../components/DailyReleaseDialog.tsx'
 import { useAuth } from '../context/AuthContext.tsx'
 import { latestPublishedRelease } from '../data/whatsNew.ts'
+import { AppTour } from '../components/AppTour.tsx'
+import { supabase } from '../lib/supabase.ts'
+import { useAppState } from '../context/AppState.tsx'
+import { applyAPXPreferences } from '../lib/preferences.ts'
 
 export function AppShell() {
   const { pathname } = useLocation()
   const { setSidebarOpen, analysisOpen, reportId, notice } = useAppState()
   const { user } = useAuth()
+  const userId = user?.id
+  const { setNotificationSoundEnabled } = useAppState()
+
+  useEffect(() => {
+    let active = true
+    if (!userId || !supabase) { document.documentElement.dataset.apxReducedMotion = 'false'; return }
+    void supabase.from('apx_onboarding_state').select('answers').eq('user_id', userId).maybeSingle().then(({ data }) => {
+      if (!active) return
+      const answers = (data?.answers as Record<string, unknown> | null) ?? {}
+      const prefs = (answers.preferences as Record<string, unknown> | undefined) ?? {}
+      applyAPXPreferences(prefs as import('../lib/preferences.ts').APXPreferences, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? Boolean(answers.reduced_motion))
+      if (typeof prefs.notificationSound === 'boolean') setNotificationSoundEnabled(prefs.notificationSound)
+    })
+    return () => { active = false }
+  }, [setNotificationSoundEnabled, userId])
 
   useEffect(() => {
     setSidebarOpen(false)
@@ -23,7 +41,8 @@ export function AppShell() {
   return (
     <PresenceProvider>
       <FriendNicknameProvider>
-      <div className="flex h-dvh overflow-hidden bg-background text-ink">
+      <div className="flex h-dvh overflow-hidden bg-transparent text-ink">
+        <div className="apx-app-ambient" aria-hidden="true" />
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar />
@@ -36,6 +55,7 @@ export function AppShell() {
         {analysisOpen ? <AnalysisModal /> : null}
         {reportId ? <ReportModal /> : null}
         {user ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} /> : null}
+        <AppTour />
         {notice ? (
           <div
             role="status"

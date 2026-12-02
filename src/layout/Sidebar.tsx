@@ -15,6 +15,7 @@ import { useLocation } from 'react-router-dom'
 import { isFeedbackAdmin } from '../services/feedback.ts'
 import { loadPublicReleases } from '../services/developer.ts'
 import { toReleaseNotes } from '../lib/releases.ts'
+import { supabase } from '../lib/supabase.ts'
 
 export function Sidebar() {
   const { sidebarOpen, setSidebarOpen } = useAppState()
@@ -23,6 +24,7 @@ export function Sidebar() {
   const { pathname } = useLocation()
   const [canOpenDeveloperCenter, setCanOpenDeveloperCenter] = useState(false)
   const [latestRelease, setLatestRelease] = useState<ReleaseNotes | null>(latestPublishedRelease)
+  const [tourAllowsReleasePing, setTourAllowsReleasePing] = useState(!supabase)
 
   useEffect(() => {
     let live = true
@@ -40,7 +42,31 @@ export function Sidebar() {
     })
     return () => { live = false }
   }, [userId])
+  useEffect(() => {
+    if (!userId || !supabase) { setTourAllowsReleasePing(true); return }
+    let live = true
+    const updateTourGate = (status: string | null | undefined) => {
+      if (live) setTourAllowsReleasePing(status !== 'tour_in_progress')
+    }
+    void supabase.from('apx_onboarding_state').select('status').eq('user_id', userId).maybeSingle().then(({ data, error }) => {
+      if (!error) updateTourGate(data?.status)
+    })
+    const channel = supabase
+      .channel(`sidebar-release-ping:${userId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'apx_onboarding_state', filter: `user_id=eq.${userId}` }, (payload) => {
+        updateTourGate((payload.new as { status?: string }).status)
+      })
+      .subscribe()
+    const onTourCompleted = () => updateTourGate('tour_complete')
+    window.addEventListener('apx-tour-completed', onTourCompleted)
+    return () => {
+      live = false
+      window.removeEventListener('apx-tour-completed', onTourCompleted)
+      void supabase?.removeChannel(channel)
+    }
+  }, [userId])
   const hasUnseenRelease = Boolean(profile && latestRelease && releaseUpdateCount(latestRelease) > 1
+    && tourAllowsReleasePing
     && pathname !== '/whats-new'
     && !hasReadLatestRelease(profile.id, latestRelease.id))
   const displayName = profile?.display_name ?? demoUser.name
@@ -58,7 +84,7 @@ export function Sidebar() {
       ) : null}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-56 flex-col bg-background transition-transform duration-200 lg:static lg:translate-x-0',
+          'apx-tour-sidebar apx-app-glass fixed inset-y-0 left-0 z-40 flex w-56 flex-col transition-transform duration-200 lg:static lg:translate-x-0',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >

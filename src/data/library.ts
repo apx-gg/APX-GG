@@ -86,6 +86,14 @@ export const games: Game[] = [
     blurb: 'Builds, edits, rotations, and endgame decisions.',
   },
   {
+    id: 'roblox',
+    name: 'Roblox',
+    shortName: 'Roblox',
+    genre: 'Sandbox',
+    accent: '#F2F2F2',
+    blurb: 'Play, create, and explore experiences.',
+  },
+  {
     id: 'overwatch2',
     name: 'Overwatch 2',
     shortName: 'Overwatch',

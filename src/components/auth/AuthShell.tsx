@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react'
 import { Logo } from '../Logo.tsx'
-import { card } from '../../styles/ui.ts'
 
 export function AuthShell({
-  eyebrow = 'BUILT BY PLAYERS. FOR PLAYERS.',
+  eyebrow = 'BUILT BY GAMERS. FOR GAMERS.',
   title,
   description,
   children,
@@ -17,18 +16,17 @@ export function AuthShell({
 }) {
   return (
     <main className="flex min-h-dvh items-center justify-center overflow-y-auto bg-background px-4 py-8">
-      <div className="w-full max-w-[440px]">
+      <div className="w-full max-w-xl">
         <div className="mb-6 flex justify-center">
           <Logo className="w-40 max-w-full" />
         </div>
-        <section className={`${card} p-5 shadow-2xl sm:p-7`}>
-          <p className="text-[10px] font-medium tracking-[0.17em] text-accent-soft">{eyebrow}</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">{title}</h1>
+        <section className="rounded-2xl border border-white/10 bg-[#171719]/95 p-5 shadow-2xl backdrop-blur-xl sm:p-8">
+          <p className="text-xs font-semibold tracking-[0.2em] text-accent-soft">{eyebrow}</p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">{title}</h1>
           {description ? <p className="mt-2 text-sm leading-6 text-muted">{description}</p> : null}
           <div className="mt-6">{children}</div>
           {footer ? <div className="mt-5 border-t border-line pt-4">{footer}</div> : null}
         </section>
-        <p className="mt-5 text-center text-[11px] tracking-wide text-muted">STOP GUESSING. START IMPROVING.</p>
       </div>
     </main>
   )

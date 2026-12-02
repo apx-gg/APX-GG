@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.tsx'
+import { supabase } from '../../lib/supabase.ts'
 import { AuthShell } from './AuthShell.tsx'
 import { AuthMessage } from './AuthMessage.tsx'
 import { primaryButton, secondaryButton } from '../../styles/ui.ts'
@@ -66,5 +67,30 @@ export function RequireAuth() {
       </AuthShell>
     )
   }
-  return <Outlet />
+  return <OnboardingGate><Outlet /></OnboardingGate>
+}
+
+function OnboardingGate({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth()
+  const location = useLocation()
+  const [status, setStatus] = useState<'loading' | 'ready' | 'onboarding' | 'touring'>('loading')
+  const db = supabase
+  const skipGate = !user || location.pathname === '/onboarding' || !db
+
+  useEffect(() => {
+    let active = true
+    if (!user || location.pathname === '/onboarding' || !db) return
+    void db.from('apx_onboarding_state').select('completed_at,status,tour_completed_at').eq('user_id', user.id).maybeSingle().then(({ data, error }) => {
+      if (!active) return
+      // A missing migration must never lock an authenticated player out.
+      setStatus(error || !data || data.status === 'tour_complete' || data.tour_completed_at ? 'ready' : data.status === 'tour_in_progress' ? 'touring' : 'onboarding')
+    })
+    return () => { active = false }
+  }, [db, location.pathname, user])
+
+  const effectiveStatus = skipGate ? 'ready' : status
+  if (effectiveStatus === 'loading') return <LoadingState />
+  if (effectiveStatus === 'onboarding') return <Navigate to="/" replace state={{ startTour:true }} />
+  if (effectiveStatus === 'touring' && location.pathname !== '/') return <Navigate to="/" replace />
+  return <>{children}</>
 }

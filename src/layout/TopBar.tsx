@@ -49,7 +49,7 @@ export function TopBar() {
   return (
     <header
       ref={headerRef}
-      className="apx-shell-header flex shrink-0 items-center gap-2 border-b border-line bg-background px-3 sm:gap-3 sm:px-5"
+      className={`apx-tour-topbar apx-app-glass apx-shell-header flex shrink-0 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-5 ${menu ? 'z-50' : ''}`}
     >
       <button
         type="button"

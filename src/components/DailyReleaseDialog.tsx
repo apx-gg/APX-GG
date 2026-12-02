@@ -1,16 +1,51 @@
 import { ArrowRight, Clock3, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { firstLoginAnnouncement, formatReleaseDate } from '../data/whatsNew.ts'
 import { Modal } from './Modal.tsx'
 import { primaryButton } from '../styles/ui.ts'
+import { supabase } from '../lib/supabase.ts'
 
 export function DailyReleaseDialog({ userId }: { userId: string }) {
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
+  const [tourGateResolved, setTourGateResolved] = useState(!supabase)
+  const [tourRequired, setTourRequired] = useState(false)
   const launchKey = `apx-launch-announcement:${userId}:${firstLoginAnnouncement.id}`
+
+  useEffect(() => {
+    if (!supabase) return
+    let active = true
+
+    const updateTourGate = (status: string | null | undefined) => {
+      if (!active) return
+      setTourRequired(status === 'tour_in_progress')
+      setTourGateResolved(true)
+    }
+
+    void supabase.from('apx_onboarding_state').select('status').eq('user_id', userId).maybeSingle().then(({ data, error }) => {
+      if (!error) updateTourGate(data?.status)
+    })
+
+    const channel = supabase
+      .channel(`release-after-tour:${userId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'apx_onboarding_state', filter: `user_id=eq.${userId}` }, (payload) => {
+        updateTourGate((payload.new as { status?: string }).status)
+      })
+      .subscribe()
+
+    const onTourCompleted = () => updateTourGate('tour_complete')
+    window.addEventListener('apx-tour-completed', onTourCompleted)
+
+    return () => {
+      active = false
+      window.removeEventListener('apx-tour-completed', onTourCompleted)
+      void supabase?.removeChannel(channel)
+    }
+  }, [userId])
+
   let alreadySeen = false
   try { alreadySeen = window.localStorage.getItem(launchKey) === 'seen' }
   catch { /* Keep the launch announcement available if browser storage is disabled. */ }
-  if (alreadySeen || dismissedKey === launchKey) return null
+  if (!tourGateResolved || tourRequired || alreadySeen || dismissedKey === launchKey) return null
   const highlight = firstLoginAnnouncement.highlights[0]
   if (!highlight) return null
 
