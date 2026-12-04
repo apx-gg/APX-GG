@@ -6,6 +6,13 @@ export type NotificationKind =
   | 'friend_request_accepted'
   | 'message'
   | 'community'
+  | 'community_invitation'
+  | 'community_join_request'
+  | 'community_join_approved'
+  | 'community_join_declined'
+  | 'community_lfg_request'
+  | 'community_lfg_approved'
+  | 'community_lfg_declined'
   | 'team_invitation'
   | 'feedback_received'
   | 'feedback_status_changed'
@@ -17,6 +24,13 @@ export type NotificationKind =
   | 'developer_critical_bug'
   | 'developer_suggestion'
   | 'developer_feedback_reply'
+  | 'economy_reward'
+  | 'economy_level'
+  | 'economy_achievement'
+  | 'economy_purchase'
+  | 'economy_event'
+  | 'roadmap_update'
+  | 'roadmap_release'
 
 export type SocialNotification = {
   id: string

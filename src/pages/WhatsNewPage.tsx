@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, ArrowUpRight, Clock3, Sparkles, Wrench } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { releaseNotes, formatReleaseDate, releaseReadKey } from '../data/whatsNew.ts'
 import type { ReleaseHighlight, ReleaseNotes } from '../data/whatsNew.ts'
 import { Modal } from '../components/Modal.tsx'
@@ -95,7 +95,7 @@ export function WhatsNewPage() {
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">What’s New</h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-muted">Product updates, player ideas, and a direct line to the APX team.</p>
         </div>
-        {showingDraft ? <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted">Next release · draft</span> : null}
+        <div className="flex items-center gap-2">{showingDraft ? <span className="rounded-full border border-line px-3 py-1.5 text-[11px] text-muted">Next release · draft</span> : null}<Link to="/roadmap" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-xs text-muted transition hover:border-accent/40 hover:text-ink">APX Roadmap <ArrowRight size={13} /></Link></div>
       </header>
 
       <div ref={tabListRef} role="tablist" aria-label="What's New and Feedback Center" className="relative flex gap-1 overflow-x-auto border-b border-line">
@@ -147,9 +147,12 @@ export function WhatsNewPage() {
                       {highlight.details.length ? <ul className="mt-4 space-y-2 border-t border-line/80 pt-4 text-sm leading-6 text-muted">
                         {highlight.details.map((detail) => <li key={detail} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />{detail}</li>)}
                       </ul> : null}
-                      <button type="button" aria-label={`Read more about ${highlight.title}`} onClick={() => setSelectedHighlight(highlight)} className={`${quietButton} mt-4 px-0 text-accent-soft hover:text-ink`}>
-                        Read more <ArrowRight size={14} />
-                      </button>
+                      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <button type="button" aria-label={`Read more about ${highlight.title}`} onClick={() => setSelectedHighlight(highlight)} className={`${quietButton} px-0 text-accent-soft hover:text-ink`}>
+                          Read more <ArrowRight size={14} />
+                        </button>
+                        {highlight.actionHref && highlight.actionLabel ? <Link to={highlight.actionHref} className="inline-flex min-h-9 items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none">{highlight.actionLabel}<ArrowRight size={13} /></Link> : null}
+                      </div>
                     </div>
                     <div className="release-hero-mark" aria-hidden="true">APX</div>
                   </section>)}
@@ -172,6 +175,7 @@ export function WhatsNewPage() {
           <p className="text-sm leading-6 text-muted">{selectedHighlight.summary}</p>
           <section><h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-accent-soft">How to use it</h3><ol className="mt-3 space-y-2 text-sm leading-6 text-muted">{selectedHighlight.howToUse.map((step, index) => <li key={step} className="flex gap-3"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-muted text-[10px] font-semibold text-accent-soft">{index + 1}</span><span>{step}</span></li>)}</ol></section>
           <section className="border-t border-line pt-4"><h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-accent-soft">What we added</h3><ul className="mt-3 space-y-2 text-sm leading-6 text-muted">{selectedHighlight.details.map((feature) => <li key={feature} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />{feature}</li>)}</ul></section>
+          {selectedHighlight.actionHref && selectedHighlight.actionLabel ? <Link to={selectedHighlight.actionHref} onClick={() => setSelectedHighlight(null)} className="inline-flex min-h-10 items-center gap-2 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent motion-reduce:transition-none">{selectedHighlight.actionLabel}<ArrowRight size={14} /></Link> : null}
         </div>
       </Modal> : null}
     </div>

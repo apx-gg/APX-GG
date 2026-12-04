@@ -1304,7 +1304,7 @@ export function MessagesPage() {
               {settingsError ? <p role="alert" className="mt-2 text-[10px] leading-4 text-rose-300">{settingsError}</p> : null}
             </div>
           </div> : <div className="grid flex-1 place-items-center px-4 text-center"><p className="text-xs leading-5 text-muted">Choose a conversation to view their profile.</p></div>}
-          {active ? <Suspense fallback={<div className="border-t border-line p-3 text-[10px] text-muted">Loading voice controls…</div>}><DirectVoiceControl key={active.id} conversationId={active.id} currentUser={{ id: user?.id ?? '', username: profile?.username ?? '', display_name: profile?.display_name ?? 'You', avatar_url: profile?.avatar_url }} members={activeVoiceMembers} onConnectedChange={reportVoiceConnection} onRosterChange={reportVoiceRoster} /></Suspense> : null}
+          {active ? <Suspense fallback={<div className="border-t border-line p-3 text-[10px] text-muted">Loading voice controls…</div>}><DirectVoiceControl key={active.id} conversationId={active.id} channelName={activeDisplayName} currentUser={{ id: user?.id ?? '', username: profile?.username ?? '', display_name: profile?.display_name ?? 'You', avatar_url: profile?.avatar_url }} members={activeVoiceMembers} onConnectedChange={reportVoiceConnection} onRosterChange={reportVoiceRoster} /></Suspense> : null}
         </aside>
       </div>
       {draftModalOpen ? <div className="fixed inset-0 z-[80] grid place-items-center bg-black/65 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) setDraftModalOpen(false) }}>

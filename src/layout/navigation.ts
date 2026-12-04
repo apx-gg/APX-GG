@@ -6,8 +6,12 @@ import {
   Home,
   MessageSquare,
   Newspaper,
+  ShoppingBag,
+  Trophy,
+  TrendingUp,
   ScanSearch,
   Sparkles,
+  Map,
   UserRound,
   UsersRound,
   type LucideIcon,
@@ -25,6 +29,7 @@ export type NavEntry = {
 export const navigation: NavEntry[] = [
   { label: 'Home', to: '/', icon: Home, section: 'Main', end: true },
   { label: "What's New", to: '/whats-new', icon: Sparkles, section: 'Main' },
+  { label: 'Roadmap', to: '/roadmap', icon: Map, section: 'Main' },
   { label: 'Friends', to: '/friends', icon: UserRound, section: 'Social' },
   { label: 'Messages', to: '/messages', icon: MessageSquare, section: 'Social' },
   { label: 'Communities', to: '/communities', icon: Compass, section: 'Social' },
@@ -33,6 +38,9 @@ export const navigation: NavEntry[] = [
   { label: 'My Clips', to: '/clips', icon: Clapperboard, section: 'Performance' },
   { label: 'Analysis History', to: '/history', icon: History, section: 'Performance' },
   { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Discover' },
+  { label: 'Store', to: '/store', icon: ShoppingBag, section: 'Discover' },
+  { label: 'Progression', to: '/progression', icon: TrendingUp, section: 'Discover' },
+  { label: 'Awards', to: '/awards', icon: Trophy, section: 'Discover' },
   { label: 'Saved Content', to: '/saved', icon: Bookmark, section: 'Discover' },
 ]
 

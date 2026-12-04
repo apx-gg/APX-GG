@@ -5,16 +5,20 @@ import {
   ArrowRight,
   ArrowUpRight,
   Bell,
+  ChevronDown,
+  Compass,
   Gamepad2,
   Globe,
-  Headphones,
   Menu,
-  MessageCircle,
   MessageSquare,
   Monitor,
+  Pause,
+  Play,
+  ScanSearch,
   ShieldCheck,
-  UserRound,
+  Smartphone,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
@@ -26,30 +30,103 @@ import { APX_DESKTOP_DOWNLOADS } from './downloads.ts'
 import './public-site.css'
 
 type WebsitePage = 'landing' | 'download'
-
-type Feature = {
-  icon: LucideIcon
-  number: string
-  title: string
-  description: string
-}
+type Platform = 'Windows' | 'macOS'
 
 type PublicAccount = { username: string; displayName: string; avatarUrl: string | null }
+type HeroFeature = { label: string; href?: string; icon: LucideIcon; comingSoon?: boolean }
+const COPYRIGHT_YEAR = new Date().getFullYear()
 
-const liveFeatures: Feature[] = [
-  { icon: Users, number: '01', title: 'APX Social', description: 'Find your people, share what you play, and build your gaming circle.' },
-  { icon: UserRound, number: '02', title: 'Player profiles', description: 'Make your APX identity yours with a profile built around how you play.' },
-  { icon: Users, number: '03', title: 'Friends', description: 'Send requests, see who is around, and keep your squad close.' },
-  { icon: MessageSquare, number: '04', title: 'Direct messages', description: 'One-to-one and group conversations with replies, reactions, and more.' },
-  { icon: Headphones, number: '05', title: 'Voice communication', description: 'Jump into LiveKit voice calls and stay connected with your team.' },
-  { icon: Bell, number: '06', title: 'Notifications', description: 'Keep up with friend requests, messages, and APX updates.' },
-  { icon: MessageCircle, number: '07', title: 'Feedback Center', description: 'Send ideas and bug reports directly to the APX team.' },
-  { icon: ShieldCheck, number: '08', title: 'Developer Center', description: 'A private workspace for the APX development team.' },
+function detectPreferredPlatform(): Platform | null {
+  if (typeof navigator === 'undefined') return null
+  const userAgent = navigator.userAgent.toLowerCase()
+  if (userAgent.includes('windows')) return 'Windows'
+  if (userAgent.includes('macintosh') || userAgent.includes('mac os')) return 'macOS'
+  return null
+}
+
+function detectPreferredDownloadPlatform(): Platform | 'Mobile' | null {
+  if (typeof navigator === 'undefined') return null
+  const userAgent = navigator.userAgent.toLowerCase()
+  if (/iphone|ipad|ipod|android|mobile/.test(userAgent) || (navigator.maxTouchPoints > 1 && userAgent.includes('macintosh'))) return 'Mobile'
+  if (userAgent.includes('windows')) return 'Windows'
+  if (userAgent.includes('macintosh') || userAgent.includes('mac os')) return 'macOS'
+  return null
+}
+
+type ProductPillar = {
+  name: string
+  headline: string
+  description: string
+  icon: LucideIcon
+  status: 'Available' | 'Coming soon' | 'Roadmap'
+  href?: string
+  action?: string
+}
+
+const heroFeatures: HeroFeature[] = [
+  { label: 'Friends', href: '/app/friends', icon: Users },
+  { label: 'Messages', href: '/app/messages', icon: MessageSquare },
+  { label: 'Communities', icon: Compass, comingSoon: true },
+  { label: 'Performance', icon: ScanSearch, comingSoon: true },
 ]
 
-const plannedFeatures = ['Gameplay analysis', 'APX Intel', 'Communities', 'Teams & recruitment']
-const montageSource = import.meta.env.VITE_APX_MONTAGE_SRC?.trim()
-const montagePoster = '/media/apx-montage-poster.svg'
+const heroSlides = [
+  { chapter: '01 / THE INTRODUCTION', firstLine: 'GAMING.', secondLine: 'RECONNECTED.', description: 'Your friends, your teams, your communities. Finally under one roof.' },
+  { chapter: '02 / THE SOCIAL EXPERIENCE', firstLine: 'THE GAME ENDS.', secondLine: 'THE CONNECTION DOESN’T.', description: 'Stay connected long after the final round.' },
+  { chapter: '03 / THE COMPETITIVE EXPERIENCE', firstLine: 'PLAY WITH PURPOSE.', secondLine: 'COMPETE WITH CONFIDENCE.', description: 'Find your team. Refine your game. Raise your standard.' },
+  { chapter: '04 / THE PERSONAL EXPERIENCE', firstLine: 'NO TWO GAMERS', secondLine: 'ARE THE SAME.', description: 'Your platform shouldn’t be either.' },
+  { chapter: '05 / THE COMMUNITY', firstLine: 'WE BUILD IT.', secondLine: 'YOU DEFINE IT.', description: 'A platform shaped by the people who actually play.' },
+  { chapter: '06 / THE SIGNATURE', firstLine: 'WELCOME. TO.', secondLine: 'APX.', description: 'Built by gamers. For gamers.' },
+]
+
+const productPillars: ProductPillar[] = [
+  {
+    name: 'APX Social',
+    headline: 'Keep your gaming circle close.',
+    description: 'Connect through player profiles, friends, direct messages, group conversations, and voice calls.',
+    icon: Users,
+    status: 'Available',
+    href: '/app/social',
+    action: 'Open APX Social',
+  },
+  {
+    name: 'APX Communities',
+    headline: 'A home for the games you share.',
+    description: 'Community spaces are part of the APX roadmap and are not available yet.',
+    icon: Compass,
+    status: 'Coming soon',
+  },
+  {
+    name: 'APX Teams',
+    headline: 'Bring your roster together.',
+    description: 'Create a team workspace, manage your roster, plan scrims, and keep team conversations in one place.',
+    icon: UsersRound,
+    status: 'Available',
+    href: '/app/teams',
+    action: 'Explore APX Teams',
+  },
+  {
+    name: 'APX Performance',
+    headline: 'Make every session count.',
+    description: 'Gameplay analysis, clips, and match history are planned for a future APX release.',
+    icon: Gamepad2,
+    status: 'Coming soon',
+  },
+  {
+    name: 'APX Intel',
+    headline: 'Stay close to what is changing.',
+    description: 'A dedicated home for game updates and player-focused information is on the roadmap.',
+    icon: Bell,
+    status: 'Coming soon',
+  },
+  {
+    name: 'APX Studio',
+    headline: 'A future part of the APX ecosystem.',
+    description: 'APX Studio is on the roadmap. More details will be shared when the product is ready.',
+    icon: ShieldCheck,
+    status: 'Roadmap',
+  },
+]
 
 function BrandMark({ className = '' }: { className?: string }) {
   return (
@@ -57,38 +134,11 @@ function BrandMark({ className = '' }: { className?: string }) {
       <span className="public-brand-mark">
         <img src={apxMark} alt="APX" />
         <svg aria-hidden="true" viewBox="0 0 671 177" preserveAspectRatio="none">
-          <path fill="var(--public-crimson)" d="M438 11H492L664 166H606Z" />
-          <path fill="var(--public-crimson)" d="M432 166H488L659 11H605Z" />
+          <path fill="var(--apx-crimson)" d="M438 11H492L664 166H606Z" />
+          <path fill="var(--apx-crimson)" d="M432 166H488L659 11H605Z" />
         </svg>
       </span>
     </a>
-  )
-}
-
-function CinematicBackdrop() {
-  const [reducedMotion, setReducedMotion] = useState(
-    () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
-  )
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const update = () => setReducedMotion(media.matches)
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-
-  return (
-    <div className="public-cinema" aria-hidden="true">
-      {montageSource && !reducedMotion ? (
-        <video autoPlay muted loop playsInline preload="none" poster={montagePoster}>
-          <source src={montageSource} type="video/mp4" />
-        </video>
-      ) : (
-        <img src={montagePoster} alt="" fetchPriority="high" />
-      )}
-      <span className="public-cinema-shade" />
-      <span className="public-cinema-grain" />
-    </div>
   )
 }
 
@@ -125,11 +175,7 @@ function SiteHeader({ page }: { page: WebsitePage }) {
         .eq('id', user.id)
         .maybeSingle()
       if (!active || version !== requestVersion || error || !data) return
-      setAccount({
-        username: data.username,
-        displayName: data.display_name,
-        avatarUrl: data.avatar_url,
-      })
+      setAccount({ username: data.username, displayName: data.display_name, avatarUrl: data.avatar_url })
     }
 
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
@@ -151,24 +197,19 @@ function SiteHeader({ page }: { page: WebsitePage }) {
     <header className="public-header">
       <div className="public-header-inner">
         <BrandMark />
-        <nav className={`public-nav${menuOpen ? ' is-open' : ''}`} aria-label="Main navigation">
-          <a href={featureHref} onClick={closeMenu}>Features</a>
-          <a href="/download" onClick={closeMenu}>Download</a>
-          <a className="public-nav-web" href="/app" onClick={closeMenu}>Open APX Web <ArrowUpRight size={14} /></a>
+        <nav className="public-nav" aria-label="Main navigation">
+          <a href={featureHref}>Features</a>
+          <a href="/download" aria-current={page === 'download' ? 'page' : undefined}>Download</a>
+          <a href="/app">APX Web</a>
         </nav>
-        <div className={`public-account-actions${account ? ' is-signed-in' : ''}`}>
+        <div className="public-header-actions">
           {account ? (
             <a className="public-account-avatar-link" href="/app/profile" aria-label={`Open APX profile for ${account.username}`} title={account.displayName}>
               <Avatar initials={account.username.slice(0, 1).toUpperCase()} size="sm" avatarUrl={account.avatarUrl} />
             </a>
-          ) : (
-            <>
-              <a className="public-account-link" href="/app/login">Log in</a>
-              <a className="public-account-signup" href="/app/register">Sign up</a>
-            </>
-          )}
+          ) : <a className="public-login-link" href="/app/login">Log in</a>}
+          <a className="public-header-cta" href="/download">Get APX <ArrowRight size={15} aria-hidden="true" /></a>
         </div>
-        <a className="public-header-cta" href="/download">Get APX <ArrowRight size={15} /></a>
         <button
           className="public-menu-toggle"
           type="button"
@@ -180,27 +221,27 @@ function SiteHeader({ page }: { page: WebsitePage }) {
           {menuOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
       </div>
-      <div id="public-mobile-navigation" className={`public-mobile-nav${menuOpen ? ' is-open' : ''}`}>
+      <nav id="public-mobile-navigation" className={`public-mobile-nav${menuOpen ? ' is-open' : ''}`} aria-label="Mobile navigation" aria-hidden={!menuOpen}>
         <a href={featureHref} onClick={closeMenu}>Features</a>
         <a href="/download" onClick={closeMenu}>Download APX</a>
-        <a href="/app" onClick={closeMenu}>Open APX Web <ArrowUpRight size={14} /></a>
-        {account ? <a href="/app/profile" onClick={closeMenu}>My APX profile</a> : <>
-          <a href="/app/login" onClick={closeMenu}>Log in</a>
-          <a href="/app/register" onClick={closeMenu}>Sign up</a>
-        </>}
-      </div>
+        <a href="/app" onClick={closeMenu}>Open APX Web</a>
+        {account
+          ? <a href="/app/profile" onClick={closeMenu}>My APX profile</a>
+          : <a href="/app/login" onClick={closeMenu}>Log in</a>}
+        <a className="public-mobile-signup" href="/app/register" onClick={closeMenu}>Create your account</a>
+      </nav>
     </header>
   )
 }
 
 function PageShell({ page, children }: { page: WebsitePage; children: ReactNode }) {
   useEffect(() => {
-    document.title = page === 'download' ? 'Download APX Desktop' : 'APX — Built by Gamers. For Gamers.'
+    document.title = page === 'download' ? 'Download APX Desktop' : 'APX — Your next session has a home.'
     const description = document.querySelector<HTMLMetaElement>('meta[name="description"]')
     if (description) {
       description.content = page === 'download'
-        ? 'Get APX for Windows and macOS when desktop downloads are ready, or open APX Web now.'
-        : 'Meet APX: your game, your people, your APX. Connect through profiles, friends, messages, and voice.'
+        ? 'Download the APX Desktop beta for Windows, check macOS availability, or open APX Web.'
+        : 'Meet APX: connect with friends, keep conversations going, and bring your gaming circle into one place.'
     }
   }, [page])
 
@@ -208,87 +249,246 @@ function PageShell({ page, children }: { page: WebsitePage; children: ReactNode 
     <div className="public-site">
       <SiteHeader page={page} />
       {children}
-      <footer className="public-footer">
-        <BrandMark />
-        <p>BUILT BY GAMERS. FOR GAMERS.</p>
-        <a href="/app">Open APX Web <ArrowUpRight size={14} /></a>
-        <span>© {new Date().getFullYear()} APX</span>
-      </footer>
+      <Footer />
     </div>
   )
 }
 
-function FeatureCard({ feature }: { feature: Feature }) {
-  const Icon = feature.icon
+function Footer() {
   return (
-    <article className="public-feature-card">
-      <div className="public-feature-top"><span>{feature.number}</span><Icon size={19} strokeWidth={1.7} /></div>
-      <h3>{feature.title}</h3>
-      <p>{feature.description}</p>
-    </article>
+    <footer className="public-footer">
+      <div className="public-footer-brand">
+        <BrandMark />
+        <p>Built by gamers. For gamers.</p>
+      </div>
+      <nav className="public-footer-links" aria-label="Footer navigation">
+        <a href="/#features">Features</a>
+        <a href="/download">Downloads</a>
+        <a href="/app/whats-new">What’s New</a>
+        <a href="/app/whats-new?view=report">Feedback</a>
+        <a href="/app">APX Web</a>
+      </nav>
+      <span>© {COPYRIGHT_YEAR} APX</span>
+    </footer>
+  )
+}
+
+function Hero() {
+  const [currentSlide, setCurrentSlide] = useState(0)
+  const [isExiting, setIsExiting] = useState(false)
+  const [isEntering, setIsEntering] = useState(false)
+  const [rotationPaused, setRotationPaused] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
+  const slide = heroSlides[currentSlide]
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReducedMotion(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  useEffect(() => {
+    if (rotationPaused || reducedMotion) return
+
+    let cycleTimer: number | undefined
+    let transitionTimer: number | undefined
+    let entranceTimer: number | undefined
+    const scheduleNext = () => {
+      cycleTimer = window.setTimeout(() => {
+        cycleTimer = undefined
+        if (document.hidden) {
+          scheduleNext()
+          return
+        }
+
+        setIsExiting(true)
+        transitionTimer = window.setTimeout(() => {
+          transitionTimer = undefined
+          setCurrentSlide((active) => (active + 1) % heroSlides.length)
+          setIsExiting(false)
+          setIsEntering(true)
+          entranceTimer = window.setTimeout(() => {
+            entranceTimer = undefined
+            setIsEntering(false)
+          }, 2100)
+          scheduleNext()
+        }, 420)
+      }, 6200)
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (cycleTimer !== undefined) window.clearTimeout(cycleTimer)
+        cycleTimer = undefined
+      } else if (cycleTimer === undefined && transitionTimer === undefined) {
+        scheduleNext()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    scheduleNext()
+    return () => {
+      if (cycleTimer !== undefined) window.clearTimeout(cycleTimer)
+      if (transitionTimer !== undefined) window.clearTimeout(transitionTimer)
+      if (entranceTimer !== undefined) window.clearTimeout(entranceTimer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [reducedMotion, rotationPaused])
+
+  return (
+    <section className="public-hero" aria-labelledby="public-hero-heading">
+      <div className="public-hero-atmosphere" aria-hidden="true"><div className="public-eclipse" /></div>
+      <div className="public-hero-content">
+        <p className={`public-eyebrow public-hero-eyebrow${isExiting ? ' is-exiting' : ''}${isEntering ? ' is-entering' : ''}`}><span className="public-hero-chapter">{slide.chapter}</span></p>
+        <div className={`public-hero-message${isExiting ? ' is-exiting' : ''}${isEntering ? ' is-entering' : ''}`} aria-live="off">
+          <h1 id="public-hero-heading"><span className="public-hero-line-primary">{slide.firstLine}</span><br /><span className="public-hero-line-accent">{slide.secondLine}</span></h1>
+          <p className="public-hero-description">{slide.description}</p>
+        </div>
+        <div className="public-hero-actions">
+          <a className="public-button public-button-primary" href="/app/register">Create Your Account <ArrowRight size={17} aria-hidden="true" /></a>
+          <a className="public-button public-button-secondary" href="#features">Explore APX <ArrowUpRight size={16} aria-hidden="true" /></a>
+        </div>
+        <nav className="public-feature-strip" aria-label="Explore APX features">
+          {heroFeatures.map(({ label, href, icon: Icon, comingSoon }) => {
+            const content = <><Icon size={16} strokeWidth={1.7} aria-hidden="true" /><span>{label}{comingSoon ? <small>Coming soon</small> : null}</span></>
+            return href
+              ? <a className="public-feature-item" key={label} href={href}>{content}</a>
+              : <span className="public-feature-item is-upcoming" key={label}>{content}</span>
+          })}
+        </nav>
+      </div>
+      <div className="public-hero-bottom">
+        <button
+          className="public-hero-pause"
+          type="button"
+          disabled={reducedMotion}
+          aria-label={reducedMotion ? 'Text rotation disabled by reduced motion setting' : rotationPaused ? 'Resume headline rotation' : 'Pause headline rotation'}
+          aria-pressed={rotationPaused}
+          title={reducedMotion ? 'Text rotation is disabled by your reduced motion setting' : undefined}
+          onClick={() => setRotationPaused((paused) => !paused)}
+        >
+          {rotationPaused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+          <span>{reducedMotion ? 'Motion off' : rotationPaused ? 'Play' : 'Pause'}</span>
+        </button>
+        <a className="public-scroll-cue" href="#features" aria-label="Explore APX features">EXPLORE <ChevronDown size={16} aria-hidden="true" /></a>
+        <span className="public-hero-sequence-count" aria-hidden="true">{String(currentSlide + 1).padStart(2, '0')} / 06</span>
+      </div>
+    </section>
+  )
+}
+
+function ProductShowcase() {
+  return (
+    <section id="features" className="public-pillars public-section" aria-labelledby="pillars-heading">
+      <header className="public-section-heading">
+        <div>
+          <p className="public-eyebrow">The APX ecosystem</p>
+          <h2 id="pillars-heading">More than a place to play.</h2>
+        </div>
+        <p>Everything that makes gaming better, brought together.</p>
+      </header>
+      <div className="public-pillar-list">
+        {productPillars.map(({ name, headline, description, icon: Icon, status, href, action }, index) => (
+          <article className={`public-pillar${index % 2 ? ' is-reversed' : ''}`} key={name}>
+            <div className="public-pillar-visual" aria-hidden="true">
+              <span className="public-pillar-kicker">{name}</span>
+              <Icon className="public-pillar-icon" size={64} strokeWidth={1.15} />
+              <span className={`public-pillar-status is-${status.toLowerCase().replaceAll(' ', '-')}`}>
+                <i />{status}
+              </span>
+            </div>
+            <div className="public-pillar-copy">
+              <p className="public-eyebrow">{status === 'Available' ? 'Available in APX' : 'On the APX roadmap'}</p>
+              <h3>{headline}</h3>
+              <p>{description}</p>
+              {href && action ? <a className="public-text-link" href={href}>{action}<ArrowRight size={15} aria-hidden="true" /></a> : <span className="public-status-note">{status}</span>}
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function PlatformLinks() {
+  const [preferredPlatform] = useState<Platform | null>(detectPreferredPlatform)
+
+  const options: { name: string; detail: string; href: string; icon: LucideIcon; priority: Platform | 'Web'; available: boolean }[] = [
+    { name: 'Windows', detail: 'Desktop beta · x64', href: APX_DESKTOP_DOWNLOADS.windows, icon: Monitor, priority: 'Windows', available: true },
+    { name: 'macOS', detail: 'Desktop installers in progress', href: '/download', icon: Apple, priority: 'macOS', available: false },
+    { name: 'APX Web', detail: 'Available in your browser', href: '/app', icon: Globe, priority: 'Web', available: true },
+  ]
+  const orderedOptions = [...options].sort((a, b) => Number(b.priority === preferredPlatform) - Number(a.priority === preferredPlatform))
+
+  return (
+    <section id="download" className="public-download-section" aria-labelledby="download-heading">
+      <div className="public-download-section-inner">
+        <header className="public-section-heading">
+          <div>
+            <p className="public-eyebrow">Find your way into APX</p>
+            <h2 id="download-heading">Your game. Your people.<br /><em>Your APX.</em></h2>
+          </div>
+          <p>Choose the way you want to connect. Desktop availability is clearly marked, and APX Web is ready now.</p>
+        </header>
+        <div className="public-platform-options">
+          {orderedOptions.map(({ name, detail, href, icon: Icon, priority, available }) => {
+            const isPreferred = priority === preferredPlatform
+            return (
+              <a className={`public-platform-option${isPreferred ? ' is-prioritized' : ''}`} href={href} key={name}>
+                <Icon size={20} strokeWidth={1.65} aria-hidden="true" />
+                <span><strong>{name}</strong><small>{detail}</small></span>
+                {isPreferred ? <small className="public-recommended">For your device</small> : null}
+                {available ? <ArrowUpRight size={16} aria-hidden="true" /> : <span className="public-coming-label">In progress</span>}
+              </a>
+            )
+          })}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function CommunitySection() {
+  return (
+    <section className="public-community public-section" aria-labelledby="community-heading">
+      <div>
+        <p className="public-eyebrow">Built around the community</p>
+        <h2 id="community-heading">APX is shaped by the people who use it.</h2>
+      </div>
+      <div className="public-community-copy">
+        <p>Every conversation, every idea, and every piece of feedback helps define what comes next.</p>
+        <a className="public-button public-button-secondary" href="/app/whats-new?view=suggestions">Share an idea <ArrowUpRight size={15} aria-hidden="true" /></a>
+        <a className="public-community-secondary-link" href="/app/whats-new?view=report">Report a problem</a>
+      </div>
+    </section>
+  )
+}
+
+function FinalCallToAction() {
+  return (
+    <section className="public-final-cta" aria-labelledby="final-cta-heading">
+      <BrandMark className="public-final-brand" />
+      <h2 id="final-cta-heading">Make yourself at home.</h2>
+      <div className="public-final-actions">
+        <a className="public-button public-button-primary" href="/download">Get APX <ArrowRight size={16} aria-hidden="true" /></a>
+        <a className="public-text-link" href="/app">Open APX Web <ArrowUpRight size={15} aria-hidden="true" /></a>
+      </div>
+    </section>
   )
 }
 
 function LandingPage() {
   return (
-    <>
-      <main>
-        <section className="public-hero">
-          <CinematicBackdrop />
-          <div className="public-hero-inner">
-            <div className="public-hero-copy">
-              <p className="public-eyebrow"><span /> BUILT BY GAMERS. FOR GAMERS.</p>
-              <h1>YOUR GAME.<br />YOUR PEOPLE.<br /><span>YOUR APX.</span></h1>
-              <p className="public-hero-description">The place to find your people, stay connected, and make every session feel like your own.</p>
-              <div className="public-hero-actions">
-                <a className="public-button public-button-primary" href="/download">Download APX <ArrowDownToLine size={17} /></a>
-                <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} /></a>
-              </div>
-              <div className="public-hero-footnote"><span>OVERCOME.</span><span>PLAY TOGETHER. GO FURTHER.</span></div>
-            </div>
-            <div className="public-hero-index" aria-hidden="true"><span>APX / 001</span><i /></div>
-          </div>
-          <a className="public-scroll-cue" href="#features"><span /> EXPLORE APX</a>
-        </section>
-
-        <section id="features" className="public-features public-section">
-          <div className="public-section-heading">
-            <div>
-              <p className="public-eyebrow"><span /> THE APX ECOSYSTEM</p>
-              <h2>Built for the moments<br /><em>between matches.</em></h2>
-            </div>
-            <p className="public-section-intro">Your squad, your conversations, your corner of gaming. APX brings the social side of play together in one place.</p>
-          </div>
-          <div className="public-feature-grid">
-            {liveFeatures.map((feature) => <FeatureCard key={feature.number} feature={feature} />)}
-          </div>
-          <div className="public-feature-note"><span className="public-live-dot" /> AVAILABLE NOW <span className="public-feature-note-divider">/</span> APX SOCIAL IS LIVE</div>
-        </section>
-
-        <section className="public-planned public-section" aria-labelledby="planned-heading">
-          <div className="public-planned-heading">
-            <p className="public-eyebrow"><span /> THE ROAD AHEAD</p>
-            <h2 id="planned-heading">More to overcome.</h2>
-            <p>We’re building the wider APX ecosystem with gamers at every step.</p>
-          </div>
-          <div className="public-planned-list">
-            {plannedFeatures.map((feature, index) => (
-              <div className="public-planned-item" key={feature}><span>0{index + 1}</span><strong>{feature}</strong><small>PLANNED</small></div>
-            ))}
-          </div>
-        </section>
-
-        <section className="public-final-cta">
-          <div className="public-final-cta-mark" aria-hidden="true">APX</div>
-          <p className="public-eyebrow"><span /> YOUR NEXT SESSION STARTS HERE</p>
-          <h2>YOUR GAME.<br />YOUR PEOPLE.<br /><span>YOUR APX.</span></h2>
-          <div className="public-hero-actions">
-            <a className="public-button public-button-primary" href="/download">Download APX <ArrowDownToLine size={17} /></a>
-            <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} /></a>
-          </div>
-        </section>
-      </main>
-    </>
+    <main>
+      <Hero />
+      <ProductShowcase />
+      <PlatformLinks />
+      <CommunitySection />
+      <FinalCallToAction />
+    </main>
   )
 }
 
@@ -297,46 +497,78 @@ function DownloadCard({
   edition,
   format,
   url,
+  preferred = false,
   children,
 }: {
-  platform: 'Windows' | 'macOS'
+  platform: Platform
   edition: string
   format: '.exe' | '.dmg'
   url: string | null
+  preferred?: boolean
   children: ReactNode
 }) {
   const Icon = platform === 'Windows' ? Monitor : Apple
   return (
-    <article className="public-download-card">
-      <div className="public-download-icon"><Icon size={25} strokeWidth={1.6} /></div>
+    <article className={`public-download-card${preferred ? ' is-prioritized' : ''}`}>
+      <div className="public-download-card-top">
+        <span className="public-download-icon"><Icon size={23} strokeWidth={1.6} aria-hidden="true" /></span>
+        {preferred ? <span className="public-recommended">For your device</span> : null}
+      </div>
       <div className="public-download-card-heading"><div><h2>{platform}</h2><p>APX Desktop for {platform} · {edition}</p></div><span>{format}</span></div>
       <p className="public-download-detail">{children}</p>
       {url
-        ? <a className="public-button public-button-primary public-download-action" href={url}>Download for {platform} <ArrowDownToLine size={16} /></a>
-        : <div className="public-coming-soon">TEMPORARILY UNAVAILABLE <span>macOS installers are being signed and notarized before release.</span></div>}
+        ? <a className="public-button public-button-primary public-download-action" href={url}>Download for {platform} <ArrowDownToLine size={16} aria-hidden="true" /></a>
+        : <div className="public-coming-soon"><span className="public-coming-dot" /> Installer not available yet <small>macOS builds are being signed and notarized before release.</small></div>}
+    </article>
+  )
+}
+
+function MobileAccessCard({ preferred = false }: { preferred?: boolean }) {
+  return (
+    <article className={`public-download-card public-mobile-download-card${preferred ? ' is-prioritized' : ''}`}>
+      <div className="public-download-card-top">
+        <span className="public-download-icon"><Smartphone size={23} strokeWidth={1.6} aria-hidden="true" /></span>
+        {preferred ? <span className="public-recommended">For your device</span> : null}
+      </div>
+      <div className="public-download-card-heading"><div><h2>Mobile</h2><p>APX Web · mobile browser</p></div><span>WEB</span></div>
+      <p className="public-download-detail">Open APX in your phone’s browser. Native iOS and Android installers aren’t available yet.</p>
+      <a className="public-button public-button-primary public-mobile-download-action" href="/app">Open APX Web <ArrowUpRight size={15} aria-hidden="true" /></a>
     </article>
   )
 }
 
 function DownloadPage() {
+  const [preferredPlatform] = useState<Platform | 'Mobile' | null>(detectPreferredDownloadPlatform)
+  const cards = [
+    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: APX_DESKTOP_DOWNLOADS.windows, detail: 'APX Desktop beta installer for 64-bit Windows.' },
+    { key: 'mac-arm', platform: 'macOS' as const, edition: 'Apple silicon', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosArm64, detail: 'APX Desktop beta for Apple silicon Macs.' },
+    { key: 'mac-intel', platform: 'macOS' as const, edition: 'Intel', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosX64, detail: 'APX Desktop beta for Intel Macs.' },
+  ]
+  const orderedCards = [...cards].sort((a, b) => Number(b.platform === preferredPlatform) - Number(a.platform === preferredPlatform))
+
   return (
     <main className="public-download-page">
       <section className="public-download-intro">
-        <p className="public-eyebrow"><span /> APX DESKTOP BETA · v0.2.0</p>
-        <h1>Your squad.<br /><em>One launch away.</em></h1>
-        <p>Get the APX Desktop beta for Windows. Signed and notarized macOS installers are in progress. APX Web is available now, too.</p>
+        <p className="public-eyebrow">APX Desktop beta · v0.2.0</p>
+        <h1>Your game.<br /><em>Your people. Your APX.</em></h1>
+        <p>Get the APX Desktop beta for Windows. macOS builds are in progress. APX Web is available now.</p>
       </section>
-      <section className="public-download-grid" aria-label="Desktop downloads">
-        <DownloadCard platform="Windows" edition="x64 · Windows 10 and 11" format=".exe" url={APX_DESKTOP_DOWNLOADS.windows}>APX Desktop beta installer for 64-bit Windows.</DownloadCard>
-        <DownloadCard platform="macOS" edition="Apple silicon" format=".dmg" url={APX_DESKTOP_DOWNLOADS.macosArm64}>APX Desktop beta for Apple silicon Macs.</DownloadCard>
-        <DownloadCard platform="macOS" edition="Intel" format=".dmg" url={APX_DESKTOP_DOWNLOADS.macosX64}>APX Desktop beta for Intel Macs.</DownloadCard>
+      <section className={`public-download-grid${preferredPlatform === 'Mobile' ? ' is-mobile-first' : ''}`} aria-label="APX downloads">
+        {orderedCards.map((card) => <DownloadCard
+          key={card.key}
+          platform={card.platform}
+          edition={card.edition}
+          format={card.format}
+          url={card.url}
+          preferred={preferredPlatform === card.platform}
+        >{card.detail}</DownloadCard>)}
+        <MobileAccessCard preferred={preferredPlatform === 'Mobile'} />
       </section>
       <section className="public-web-option">
-        <div className="public-web-option-icon"><Globe size={21} /></div>
-        <div><p className="public-eyebrow">READY TO PLAY NOW</p><h2>Open APX Web</h2><p>Use the APX experience already available in your browser.</p></div>
-        <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} /></a>
+        <span className="public-web-option-icon"><Globe size={20} aria-hidden="true" /></span>
+        <div><p className="public-eyebrow">Ready to play now</p><h2>Open APX Web</h2><p>Use APX in your browser today.</p></div>
+        <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} aria-hidden="true" /></a>
       </section>
-      <section className="public-download-footnote"><Gamepad2 size={17} /><p>BUILT BY GAMERS. FOR GAMERS.<br /><span>Choose the installer that matches your computer.</span></p></section>
     </main>
   )
 }

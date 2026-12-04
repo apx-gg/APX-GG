@@ -5,6 +5,7 @@ import { AnalysisList } from '../components/AnalysisList.tsx'
 import { CommunityPost } from '../components/CommunityPost.tsx'
 import { FeaturedAnalysis } from '../components/FeaturedAnalysis.tsx'
 import { FriendsPanel } from '../components/FriendsPanel.tsx'
+import { RoadmapHomeWidget } from '../components/RoadmapHomeWidget.tsx'
 import { GameCard } from '../components/GameCard.tsx'
 import { SectionHeading } from '../components/SectionHeading.tsx'
 import { useAppState } from '../context/AppState.tsx'
@@ -64,6 +65,8 @@ export function HomePage() {
           </div>
         </aside>
       </section>
+
+      <RoadmapHomeWidget />
 
       <section className="grid gap-3 md:grid-cols-3" aria-label="APX core actions">
         <ActionCard icon={ScanSearch} title="Gameplay Analysis" description="Understand what happened, why it happened, and how to improve." label="Analyze Gameplay" onClick={() => openAnalysis()} />

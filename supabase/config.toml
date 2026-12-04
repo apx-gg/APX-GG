@@ -3,3 +3,12 @@ verify_jwt = false
 
 [functions.apx-username-login]
 verify_jwt = false
+
+[functions.apx-username-change]
+verify_jwt = true
+
+[functions.apx-username-change-webhook]
+verify_jwt = false
+
+[functions.apx-clip-validate]
+verify_jwt = true

@@ -114,6 +114,95 @@
   }
 }
 
+.apx-profile-preview {
+  --profile-accent: var(--apx-accent);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 19px;
+  background: var(--profile-background, linear-gradient(145deg, #17181d, #0a0a0c));
+  color: var(--apx-ink);
+  box-shadow: 0 22px 60px rgb(0 0 0 / 24%);
+  transition: background 300ms ease, border-color 200ms ease;
+}
+
+.apx-profile-preview-banner {
+  position: relative;
+  height: clamp(112px, 18vw, 188px);
+  overflow: hidden;
+  background: linear-gradient(135deg, #222027, #101012);
+}
+
+.apx-profile-preview-banner > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.apx-profile-banner-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgb(0 0 0 / 5%), rgb(0 0 0 / 70%));
+}
+
+.apx-profile-preview-content { position: relative; padding: 0 20px 20px; }
+.apx-profile-avatar-wrap {
+  position: relative;
+  display: grid;
+  width: fit-content;
+  margin-top: -34px;
+  padding: 3px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: #111114;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 34%);
+}
+
+.apx-profile-avatar-wrap > *:first-child { border: 2px solid #111114; }
+.apx-profile-identity-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.apx-profile-display-name { min-width: 0; margin: 0; overflow: hidden; color: var(--apx-ink); font-size: clamp(16px, 2vw, 21px); font-weight: 650; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
+.apx-profile-username { margin: 3px 0 0; color: var(--apx-muted); font-size: 11px; }
+.apx-profile-game-tag { display: inline-flex; margin-top: 11px; padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--profile-accent) 30%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--profile-accent) 9%, transparent); color: var(--profile-accent); font-size: 9px; }
+.apx-profile-bio { position: relative; margin-top: 14px; padding: 13px 14px; border: 1px solid rgb(255 255 255 / 8%); border-radius: 12px; background: rgb(0 0 0 / 17%); }
+.apx-profile-bio p { margin: 0; color: rgb(245 245 245 / 78%); font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.apx-profile-bio .apx-profile-empty-bio { color: rgb(245 245 245 / 42%); }
+.apx-profile-bio-hint { display: block; margin-top: 8px; color: var(--profile-accent); font-size: 9px; }
+.apx-profile-bio-edit { position: absolute; z-index: 1; inset: 0; width: 100%; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.apx-profile-bio.is-editable:hover { border-color: color-mix(in srgb, var(--profile-accent) 42%, transparent); }
+.apx-profile-modules { display: grid; gap: 12px; }
+.apx-profile-module { min-width: 0; padding: 15px; border: 1px solid rgb(255 255 255 / 8%); border-radius: 14px; background: color-mix(in srgb, var(--profile-accent) 2%, rgb(0 0 0 / 18%)); }
+.apx-profile-module-label { margin: 0; color: color-mix(in srgb, var(--profile-accent) 74%, white); font-size: 9px; font-weight: 600; letter-spacing: .15em; }
+.apx-profile-module .text-accent-soft { color: color-mix(in srgb, var(--profile-accent) 78%, white); }
+.apx-profile-layout-competitive .apx-profile-module { border-color: color-mix(in srgb, var(--profile-accent) 17%, transparent); }
+.apx-profile-modules.apx-profile-layout-showcase { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.apx-profile-modules.apx-profile-layout-showcase .apx-profile-module:first-child { grid-column: 1 / -1; }
+.apx-profile-layout-creator .apx-profile-module { background: linear-gradient(145deg, color-mix(in srgb, var(--profile-accent) 6%, #101012), rgb(0 0 0 / 20%)); }
+.apx-profile-edit-control { position: absolute; z-index: 2; top: 12px; right: 12px; display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid rgb(255 255 255 / 17%); border-radius: 9px; background: rgb(0 0 0 / 44%); color: white; opacity: 0; backdrop-filter: blur(8px); transition: opacity 170ms ease, background 170ms ease; }
+.apx-profile-preview-banner:hover .apx-profile-edit-control,
+.apx-profile-avatar-wrap:hover .apx-profile-edit-control { opacity: 1; }
+.apx-profile-avatar-wrap .apx-profile-edit-control { top: auto; right: -9px; bottom: -4px; }
+.apx-profile-layout-minimal .apx-profile-preview-banner { height: clamp(84px, 13vw, 136px); }
+.apx-profile-layout-competitive .apx-profile-preview-banner { height: clamp(104px, 16vw, 166px); }
+.apx-profile-layout-competitive .apx-profile-display-name { font-size: clamp(18px, 2.2vw, 24px); }
+.apx-profile-layout-creator .apx-profile-preview { border-radius: 24px; }
+.apx-profile-layout-showcase .apx-profile-preview-banner { height: clamp(132px, 20vw, 210px); }
+
+@media (hover: none) {
+  .apx-profile-edit-control { opacity: 1; }
+}
+
+@media (max-width: 640px) {
+  .apx-profile-modules.apx-profile-layout-showcase { grid-template-columns: minmax(0, 1fr); }
+  .apx-profile-modules.apx-profile-layout-showcase .apx-profile-module:first-child { grid-column: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apx-profile-preview,
+  .apx-profile-edit-control { transition-duration: .01ms; }
+}
+
 /* A restrained crimson cue gives the home welcome panel its own visual anchor. */
 .hero-panel {
   background-color: var(--apx-card);
@@ -618,5 +707,110 @@ html[data-apx-density='comfortable'] .apx-page-enter .p-4 { padding: 1.2rem; }
 @keyframes apx-conversation-details-enter {
   from { max-width: 0; opacity: 0; transform: translateX(-8px); }
   to { max-width: 18rem; opacity: 1; transform: translateX(0); }
+}
+
+/* The Roadmap uses one restrained motion language: a warm reveal, a traveling
+   active marker, and small staggered arrivals. Everything is disabled below
+   when the player asks for reduced motion. */
+@keyframes apx-roadmap-arrive {
+  0% { opacity: 0; transform: translateY(14px) scale(.99); filter: blur(4px); }
+  72% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+@keyframes apx-roadmap-light-pass {
+  0% { transform: translateX(-110%) scaleX(.2); opacity: 0; }
+  22% { opacity: .8; }
+  100% { transform: translateX(110%) scaleX(1); opacity: 0; }
+}
+
+@keyframes apx-roadmap-ambient-drift {
+  0%, 100% { transform: translate3d(-2%, 0, 0) scale(.96); opacity: .28; }
+  50% { transform: translate3d(3%, 2%, 0) scale(1.06); opacity: .55; }
+}
+
+@keyframes apx-roadmap-step-arrive {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes apx-roadmap-checklist-arrive {
+  0% { opacity: 0; clip-path: inset(0 0 100% 0); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+
+.apx-roadmap-page { animation: apx-roadmap-arrive 720ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-hero {
+  isolation: isolate;
+  background-image: radial-gradient(90% 140% at 100% 0%, color-mix(in srgb, var(--apx-accent) 11%, transparent), transparent 60%), linear-gradient(125deg, color-mix(in srgb, var(--apx-surface) 88%, #09090a), var(--apx-card));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 22px 70px -52px color-mix(in srgb, var(--apx-accent) 40%, transparent);
+}
+.apx-roadmap-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -40% -25% auto auto;
+  width: 60%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--apx-accent) 17%, transparent), transparent 68%);
+  filter: blur(12px);
+  animation: apx-roadmap-ambient-drift 14s ease-in-out infinite;
+}
+.apx-roadmap-hero::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--apx-accent-hover), rgba(255,255,255,.4), transparent);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--apx-accent) 58%, transparent));
+  animation: apx-roadmap-light-pass 1200ms 180ms cubic-bezier(.2,.8,.2,1) both;
+}
+.apx-roadmap-hero-copy { animation: apx-roadmap-arrive 760ms 80ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-stats > * { animation: apx-roadmap-step-arrive 520ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-stats > *:nth-child(1) { animation-delay: 310ms; }
+.apx-roadmap-stats > *:nth-child(2) { animation-delay: 390ms; }
+.apx-roadmap-stats > *:nth-child(3) { animation-delay: 470ms; }
+.apx-roadmap-stat { border: 1px solid color-mix(in srgb, var(--apx-border) 75%, transparent); transition: background-color 220ms ease, border-color 220ms ease; }
+.apx-roadmap-stat:hover { border-color: color-mix(in srgb, var(--apx-accent) 28%, var(--apx-border)); background-color: color-mix(in srgb, var(--apx-accent) 5%, var(--apx-background)); }
+.apx-roadmap-tabs { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--apx-accent) 35%, transparent) transparent; }
+.apx-roadmap-tabs > button { transition: color 220ms ease, background-color 220ms ease; }
+.apx-roadmap-tab-indicator { box-shadow: 0 0 12px color-mix(in srgb, var(--apx-accent) 45%, transparent); transition: transform 520ms cubic-bezier(.18,.9,.22,1), width 420ms cubic-bezier(.18,.9,.22,1); }
+.apx-roadmap-panel, .apx-roadmap-ideas { animation: apx-roadmap-arrive 520ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-grid > * { animation: apx-roadmap-step-arrive 540ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-grid > *:nth-child(2) { animation-delay: 70ms; }
+.apx-roadmap-grid > *:nth-child(3) { animation-delay: 140ms; }
+.apx-roadmap-grid > *:nth-child(4) { animation-delay: 210ms; }
+.apx-roadmap-feature-card { box-shadow: 0 0 0 1px rgba(255,255,255,.012); }
+.apx-roadmap-feature-card:hover { box-shadow: 0 18px 48px -38px color-mix(in srgb, var(--apx-accent) 55%, transparent); }
+.apx-roadmap-feature-icon svg { transition: transform 420ms cubic-bezier(.18,.9,.22,1), filter 320ms ease; }
+.apx-roadmap-feature-card:hover .apx-roadmap-feature-icon svg { transform: rotate(-7deg) scale(1.08); filter: drop-shadow(0 0 7px color-mix(in srgb, var(--apx-accent) 42%, transparent)); }
+.apx-roadmap-checklist { animation: apx-roadmap-checklist-arrive 360ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-empty { background-image: radial-gradient(60% 130% at 50% 0%, color-mix(in srgb, var(--apx-accent) 7%, transparent), transparent 75%); animation: apx-roadmap-arrive 620ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-primary { box-shadow: 0 7px 24px -15px color-mix(in srgb, var(--apx-accent) 68%, transparent); transition: transform 220ms cubic-bezier(.18,.9,.22,1), box-shadow 260ms ease, filter 180ms ease; }
+.apx-roadmap-primary:hover { transform: translateY(-1px); box-shadow: 0 11px 30px -15px color-mix(in srgb, var(--apx-accent) 78%, transparent); }
+.apx-roadmap-intro-modal { max-width: 42rem; border-color: color-mix(in srgb, var(--apx-accent) 25%, var(--apx-border)); }
+.apx-roadmap-intro-card { isolation: isolate; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); }
+.apx-roadmap-intro-glow { position: absolute; z-index: -1; inset: -35% -15% auto auto; width: 65%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--apx-accent) 17%, transparent), transparent 68%); filter: blur(12px); animation: apx-roadmap-ambient-drift 13s ease-in-out infinite; }
+.apx-roadmap-intro-eyebrow { animation: apx-roadmap-arrive 560ms 100ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-title { animation: apx-roadmap-arrive 700ms 180ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-summary { animation: apx-roadmap-arrive 700ms 270ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-step { transition: transform 240ms cubic-bezier(.18,.9,.22,1), border-color 240ms ease, background-color 240ms ease; }
+.apx-roadmap-intro-step:nth-child(1) { animation: apx-roadmap-step-arrive 560ms 360ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-step:nth-child(2) { animation: apx-roadmap-step-arrive 560ms 460ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-step:nth-child(3) { animation: apx-roadmap-step-arrive 560ms 560ms cubic-bezier(.18,.82,.22,1) both; }
+.apx-roadmap-intro-step:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--apx-accent) 35%, var(--apx-border)); background-color: color-mix(in srgb, var(--apx-accent) 7%, var(--apx-background)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .apx-roadmap-page *, .apx-roadmap-page *::before, .apx-roadmap-page *::after,
+  .apx-roadmap-intro-modal *, .apx-roadmap-intro-modal *::before, .apx-roadmap-intro-modal *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+  .apx-roadmap-primary:hover, .apx-roadmap-intro-step:hover, .apx-roadmap-feature-card:hover { transform: none !important; }
 }
 

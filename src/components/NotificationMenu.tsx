@@ -105,6 +105,12 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                 const developerEvent = item.kind.startsWith('developer_') || item.kind === 'release_published'
                 const feedbackEvent = item.kind.startsWith('feedback_') || item.kind.startsWith('suggestion_')
                 const teamEvent = item.kind === 'team_invitation'
+                const roadmapEvent = item.kind === 'roadmap_update' || item.kind === 'roadmap_release'
+                const communityInvite = item.kind === 'community_invitation'
+                const communityJoinRequest = item.kind === 'community_join_request'
+                const communityJoinDecision = item.kind === 'community_join_approved' || item.kind === 'community_join_declined'
+                const communityLfgRequest = item.kind === 'community_lfg_request'
+                const communityLfgDecision = item.kind === 'community_lfg_approved' || item.kind === 'community_lfg_declined'
                 const title = item.kind === 'developer_critical_bug'
                   ? 'Critical bug report needs attention'
                   : item.kind === 'developer_bug_report'
@@ -115,6 +121,10 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                         ? 'Player added report information'
                         : item.kind === 'release_published'
                           ? 'APX release published'
+                          : item.kind === 'roadmap_release'
+                            ? 'An APX roadmap project was released'
+                            : item.kind === 'roadmap_update'
+                              ? 'An APX roadmap project was updated'
                           : item.kind === 'feedback_received'
                   ? 'Your feedback was received'
                   : item.kind === 'feedback_status_changed'
@@ -125,6 +135,16 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                         ? 'A player suggestion shipped'
                         : item.kind === 'suggestion_status_changed'
                           ? 'A player suggestion was updated'
+                : communityInvite
+                  ? `${actorName} invited you to a community`
+                : communityJoinRequest
+                  ? `${actorName} requested to join your community`
+                : communityJoinDecision
+                  ? item.kind === 'community_join_approved' ? 'Your community request was approved' : 'Your community request was declined'
+                : communityLfgRequest
+                  ? `${actorName} requested to join your party`
+                : communityLfgDecision
+                  ? item.kind === 'community_lfg_approved' ? 'Your party request was approved' : 'Your party request was declined'
                 : teamEvent
                   ? `${actorName} invited you to a team`
                 : accepted
@@ -136,8 +156,20 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                       : `${actorName === 'A player' ? 'APX' : actorName} community update`
                 const body = developerEvent
                   ? 'Open Developer Center to review the update.'
+                  : roadmapEvent
+                  ? 'Open the APX Roadmap to see what changed.'
                   : feedbackEvent
                   ? item.kind === 'feedback_received' ? 'Your ticket is in the APX Feedback Center.' : 'Open What’s New to view the update.'
+                  : communityInvite
+                  ? 'Open the invitation to preview and join the community.'
+                  : communityJoinRequest
+                  ? 'Open the community to review the membership request.'
+                  : communityJoinDecision
+                  ? item.kind === 'community_join_approved' ? 'Your new community is ready.' : 'Open the community to view its public details.'
+                  : communityLfgRequest
+                  ? 'Open Communities to review the party request.'
+                  : communityLfgDecision
+                  ? item.kind === 'community_lfg_approved' ? 'You can join the party now.' : 'Open Communities to find another group.'
                   : teamEvent
                   ? 'Open APX Teams to review and accept your invitation.'
                   : accepted
@@ -147,7 +179,15 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
                     : item.kind === 'message'
                       ? 'Open your messages to continue the conversation.'
                       : 'Open APX Social to view the community update.'
-                const href = teamEvent
+                const href = communityInvite
+                  ? `/communities?invite=${encodeURIComponent(item.event_id)}`
+                  : communityJoinRequest || communityJoinDecision
+                  ? `/communities?request=${encodeURIComponent(item.event_id)}`
+                  : communityLfgRequest || communityLfgDecision
+                  ? '/communities'
+                  : roadmapEvent
+                  ? '/roadmap'
+                  : teamEvent
                   ? '/teams'
                   : developerEvent
                   ? '/developer'

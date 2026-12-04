@@ -108,6 +108,9 @@ export function useNotificationCenter() {
               : 'A player'
             pushNotificationNotice(`${senderName} sent you a message.`, preview, href)
           }
+        } else if (fresh.some((row) => row.kind === 'roadmap_update' || row.kind === 'roadmap_release')) {
+          const roadmapNotification = fresh.find((row) => row.kind === 'roadmap_update' || row.kind === 'roadmap_release')!
+          pushNotificationNotice(roadmapNotification.kind === 'roadmap_release' ? 'An APX roadmap project was released.' : 'An APX roadmap project was updated.', undefined, '/roadmap')
         } else if (fresh.some((row) => row.kind.startsWith('developer_') || row.kind === 'release_published')) {
           const developerNotification = fresh.find((row) => row.kind.startsWith('developer_') || row.kind === 'release_published')!
           const message = developerNotification.kind === 'developer_critical_bug'

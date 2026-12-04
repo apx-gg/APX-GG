@@ -1,10 +1,13 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { OverlayManager } from './OverlayManager.js'
+import { ScreenCaptureManager } from './capture/ScreenCaptureManager.js'
 import { registerAppProtocol } from './protocol.js'
 import { configurePermissions, isTrustedAppUrl } from './permissions.js'
 import { installExternalLinkHandling } from './external-links.js'
 import { createSplashHtml } from './splash.js'
+import type { OverlayAction, OverlaySettingsPatch } from '../src/overlay/types.js'
 
 const here = __dirname
 const developmentUrl = process.env.APX_ELECTRON_DEV_SERVER_URL
@@ -13,6 +16,93 @@ if (!developmentUrl) registerAppProtocol()
 
 let mainWindow: BrowserWindow | null = null
 let splashWindow: BrowserWindow | null = null
+const overlayManager = new OverlayManager(here, developmentUrl)
+const screenCaptureManager = new ScreenCaptureManager(() => mainWindow, (url) => isTrustedAppUrl(url, developmentUrl))
+
+function isMainRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  return event.sender === mainWindow?.webContents
+    && event.senderFrame === event.sender.mainFrame
+    && isTrustedAppUrl(event.senderFrame.url, developmentUrl)
+}
+
+function isOverlayRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  const overlay = BrowserWindow.getAllWindows().find((window) => window.webContents === event.sender)
+  if (!overlay || overlay === mainWindow) return false
+  try {
+    const url = new URL(event.senderFrame?.url ?? '')
+    const expectedPath = developmentUrl ? '/overlay.html' : '/overlay.html'
+    return event.senderFrame === event.sender.mainFrame
+      && (url.protocol === 'apx:' && url.hostname === 'app' || Boolean(developmentUrl && url.origin === new URL(developmentUrl).origin))
+      && url.pathname === expectedPath
+  } catch {
+    return false
+  }
+}
+
+function registerOverlayIpc() {
+  const requireMain = (event: Electron.IpcMainInvokeEvent) => {
+    if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
+  }
+
+  ipcMain.handle('overlay:get-settings', (event) => {
+    requireMain(event)
+    return overlayManager.getSettings()
+  })
+  ipcMain.handle('overlay:get-displays', (event) => {
+    requireMain(event)
+    return overlayManager.getDisplays()
+  })
+  ipcMain.handle('overlay:get-shortcut-status', (event) => {
+    requireMain(event)
+    return overlayManager.getShortcutStatuses()
+  })
+  ipcMain.handle('overlay:update-settings', async (event, value: unknown) => {
+    requireMain(event)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid overlay settings')
+    return overlayManager.updateSettings(value as OverlaySettingsPatch)
+  })
+  ipcMain.handle('overlay:set-visible', (event, visible: unknown) => {
+    requireMain(event)
+    if (typeof visible !== 'boolean') throw new TypeError('Invalid overlay visibility')
+    overlayManager.setVisible(visible)
+  })
+  ipcMain.handle('overlay:set-interactive', (event, interactive: unknown) => {
+    requireMain(event)
+    if (typeof interactive !== 'boolean') throw new TypeError('Invalid overlay interaction state')
+    overlayManager.setInteractive(interactive)
+  })
+  ipcMain.handle('overlay:get-snapshot', (event) => {
+    if (!isOverlayRenderer(event)) throw new Error('Untrusted overlay IPC sender')
+    return overlayManager.getSnapshot()
+  })
+  ipcMain.on('overlay:publish-voice', (event, value: unknown) => {
+    if (!isMainRenderer(event)) return
+    overlayManager.updateVoiceSnapshot(value)
+  })
+  ipcMain.on('overlay:request-action', (event, value: { action?: OverlayAction } | null) => {
+    if (!isOverlayRenderer(event)) return
+    if (value?.action === 'toggle-microphone' || value?.action === 'toggle-deafen' || value?.action === 'leave-voice') overlayManager.requestVoiceAction(value.action)
+  })
+  ipcMain.on('overlay:hide', (event) => {
+    if (isOverlayRenderer(event)) overlayManager.hideFromOverlay()
+  })
+  ipcMain.on('overlay:exit-interactive', (event) => {
+    if (isOverlayRenderer(event)) overlayManager.exitInteractive()
+  })
+}
+
+function registerScreenCaptureIpc() {
+  ipcMain.handle('capture:resolve-source-picker', async (event, value: unknown) => {
+    if (!isMainRenderer(event)) throw new Error('Untrusted screen capture sender')
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid screen source response')
+    const response = value as { requestId?: unknown; sourceId?: unknown }
+    if (typeof response.requestId !== 'string' || response.requestId.length > 64
+      || !(response.sourceId === null || typeof response.sourceId === 'string' && response.sourceId.length <= 300)) {
+      throw new TypeError('Invalid screen source response')
+    }
+    await screenCaptureManager.resolveRequest(response.requestId, response.sourceId)
+  })
+}
 
 async function createSplash() {
   const logo = await readFile(path.join(here, 'apx-mark.png'))
@@ -79,6 +169,7 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (isMainFrame && code !== -3) console.error(`[APX Desktop] Renderer failed to load (${code}): ${description} [${url}]`)
   })
+  mainWindow.webContents.on('render-process-gone', () => screenCaptureManager.cancelPending())
 
   if (developmentUrl) {
     const applicationUrl = `${developmentUrl.replace(/\/+$/, '')}/app`
@@ -89,18 +180,23 @@ function createWindow() {
     void mainWindow.loadURL('apx://app/app')
   }
 
-  mainWindow.on('closed', () => { mainWindow = null })
+  void overlayManager.initialize(mainWindow)
+  mainWindow.on('closed', () => {
+    screenCaptureManager.cancelPending()
+    mainWindow = null
+    overlayManager.shutdown()
+  })
 }
 
 app.whenReady().then(async () => {
-  await configurePermissions(developmentUrl)
+  await configurePermissions(developmentUrl, () => mainWindow)
+  screenCaptureManager.initialize()
   ipcMain.handle('desktop:get-info', (event) => {
-    const frameUrl = event.senderFrame?.url ?? ''
-    if (!isTrustedAppUrl(frameUrl, developmentUrl) || event.sender !== mainWindow?.webContents) {
-      throw new Error('Untrusted desktop IPC sender')
-    }
+    if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
     return { version: app.getVersion(), platform: process.platform }
   })
+  registerOverlayIpc()
+  registerScreenCaptureIpc()
 
   await createSplash()
   createWindow()
@@ -114,6 +210,8 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy()
   splashWindow = null
+  overlayManager.shutdown()
+  screenCaptureManager.shutdown()
 })
 
 app.on('window-all-closed', () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Mic, MicOff, Phone, PhoneOff, Settings2, X } from 'lucide-react'
-import { Room, RoomEvent, Track } from 'livekit-client'
+import { Eye, Mic, MicOff, Monitor, MonitorOff, Phone, PhoneOff, Settings2, X } from 'lucide-react'
+import { Room, RoomEvent, Track, type RemoteTrackPublication, type RemoteVideoTrack } from 'livekit-client'
 import { supabase } from '../lib/supabase.ts'
 import { getInitials } from '../lib/username.ts'
 import { useAppState } from '../context/AppState.tsx'
@@ -8,6 +8,10 @@ import { playVoiceCallLeaveSound, playVoiceDeafenSound, playVoiceJoinPing, playV
 import { Avatar } from './Avatar.tsx'
 import { VoiceDeafenIcon } from './VoiceDeafenIcon.tsx'
 import { focusRing, primaryButton } from '../styles/ui.ts'
+import { desktopBridge } from '../platform/desktop.ts'
+import { ScreenShareDialog } from '../live/components/ScreenShareDialog.tsx'
+import { StreamViewer } from '../live/components/StreamViewer.tsx'
+import { SCREEN_SHARE_QUALITY_PRESETS, type RemoteScreenShare, type ScreenShareQualityId, type ScreenShareStatus, type ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
 
 type VoiceAccess = { token: string; url: string }
 type VoiceStatus = 'idle' | 'connecting' | 'connected'
@@ -25,20 +29,19 @@ type MicrophoneGainProcessor = {
 }
 
 type LiveMemberState = { speaking: boolean; microphoneEnabled: boolean; deafened: boolean; inVoice: boolean }
-
-export function DirectVoiceControl({
-  conversationId,
-  currentUser,
-  members,
-  onConnectedChange,
-  onRosterChange,
-}: {
-  conversationId: string
+type DirectVoiceControlCommonProps = {
   currentUser: VoiceMember
   members: VoiceMember[]
+  channelName?: string
   onConnectedChange?: (connected: boolean) => void
   onRosterChange?: (members: VoiceRosterMember[]) => void
-}) {
+}
+type DirectVoiceControlProps = DirectVoiceControlCommonProps & (
+  | { conversationId: string; communityChannelId?: never }
+  | { conversationId?: never; communityChannelId: string }
+)
+
+export function DirectVoiceControl({ conversationId, communityChannelId, currentUser, members, channelName, onConnectedChange, onRosterChange, screenShareAllowed = true }: DirectVoiceControlProps & { screenShareAllowed?: boolean }) {
   const { notificationSoundEnabled } = useAppState()
   const roomRef = useRef<Room | null>(null)
   const voiceSoundEnabledRef = useRef(notificationSoundEnabled)
@@ -58,6 +61,7 @@ export function DirectVoiceControl({
   const joinedCountRef = useRef(0)
   const leaveInProgressRef = useRef(false)
   const controlAnimationTimerRef = useRef<number | null>(null)
+  const sourcePickerRef = useRef<ScreenSourcePickerRequest | null>(null)
   const [status, setStatus] = useState<VoiceStatus>('idle')
   const [microphoneEnabled, setMicrophoneEnabled] = useState(false)
   const [deafened, setDeafened] = useState(false)
@@ -72,6 +76,21 @@ export function DirectVoiceControl({
   const [outputVolume, setOutputVolume] = useState(100)
   const [error, setError] = useState<string | null>(null)
   const [controlAnimation, setControlAnimation] = useState<'mute' | 'deafen' | 'leave' | null>(null)
+  const [screenShareStatus, setScreenShareStatus] = useState<ScreenShareStatus>('idle')
+  const [screenShareDialogOpen, setScreenShareDialogOpen] = useState(false)
+  const [screenShareQuality, setScreenShareQuality] = useState<ScreenShareQualityId>('standard')
+  const [screenShareLabel, setScreenShareLabel] = useState('your screen')
+  const [sourcePickerRequest, setSourcePickerRequest] = useState<ScreenSourcePickerRequest | null>(null)
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null)
+  const [remoteScreenShares, setRemoteScreenShares] = useState<RemoteScreenShare[]>([])
+  const [watchingScreenShareSid, setWatchingScreenShareSid] = useState<string | null>(null)
+  const watchingScreenShareSidRef = useRef<string | null>(null)
+  const remoteScreenSharesRef = useRef(remoteScreenShares)
+
+  useEffect(() => {
+    remoteScreenSharesRef.current = remoteScreenShares
+    watchingScreenShareSidRef.current = watchingScreenShareSid
+  }, [remoteScreenShares, watchingScreenShareSid])
 
   function animateControl(action: 'mute' | 'deafen' | 'leave') {
     setControlAnimation(action)
@@ -173,13 +192,23 @@ export function DirectVoiceControl({
     applyOutputVolume(outputVolume)
   }, [applyOutputVolume, outputVolume])
 
+  useEffect(() => desktopBridge.capture.onSourcePickerRequest((request) => {
+    sourcePickerRef.current = request
+    setSourcePickerRequest(request)
+    setSelectedSourceId(null)
+    setScreenShareStatus('selecting_source')
+  }), [])
+
   useEffect(() => () => {
     const room = roomRef.current
     roomRef.current = null
     gainNodeRef.current?.disconnect()
     gainNodeRef.current = null
+    const pendingSourcePicker = sourcePickerRef.current
+    sourcePickerRef.current = null
+    if (pendingSourcePicker) void desktopBridge.capture.resolveSourcePicker(pendingSourcePicker.requestId, null).catch(() => undefined)
     if (room) void room.disconnect()
-  }, [conversationId])
+  }, [communityChannelId, conversationId])
 
   async function leaveVoice() {
     if (leaveInProgressRef.current) return
@@ -189,6 +218,16 @@ export function DirectVoiceControl({
     animateControl('leave')
     if (voiceSoundEnabledRef.current) playVoiceCallLeaveSound()
     await new Promise((resolve) => window.setTimeout(resolve, 160))
+    const pendingSourcePicker = sourcePickerRef.current
+    if (pendingSourcePicker) {
+      sourcePickerRef.current = null
+      setSourcePickerRequest(null)
+      await desktopBridge.capture.resolveSourcePicker(pendingSourcePicker.requestId, null).catch(() => undefined)
+    }
+    if (room.localParticipant.isScreenShareEnabled) {
+      setScreenShareStatus('stopping')
+      await room.localParticipant.setScreenShareEnabled(false).catch(() => undefined)
+    }
     roomRef.current = null
     gainNodeRef.current?.disconnect()
     gainNodeRef.current = null
@@ -201,8 +240,148 @@ export function DirectVoiceControl({
     deafenedRef.current = false
     setSpeakingIds([])
     setVoiceMemberStates({})
+    setRemoteScreenShares([])
+    setWatchingScreenShareSid(null)
+    setScreenShareStatus('idle')
+    setScreenShareDialogOpen(false)
     onRosterChangeRef.current?.([])
     leaveInProgressRef.current = false
+  }
+
+  function openScreenShareDialog() {
+    if (!screenShareAllowed) return
+    if (status !== 'connected' || leaveInProgressRef.current) return
+    if (roomRef.current?.localParticipant.isScreenShareEnabled) {
+      setScreenShareStatus('sharing')
+      return
+    }
+    if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') {
+      setScreenShareStatus('unavailable')
+      setError('Screen sharing is not supported in this browser. Try APX Desktop or a current desktop browser.')
+      return
+    }
+    setSettingsOpen(false)
+    setError(null)
+    setScreenShareStatus('idle')
+    setScreenShareDialogOpen(true)
+  }
+
+  function startScreenShare() {
+    const room = roomRef.current
+    if (!room || status !== 'connected' || screenShareStatus === 'starting' || screenShareStatus === 'requesting_permission' || screenShareStatus === 'selecting_source') return
+    if (room.localParticipant.isScreenShareEnabled) {
+      setScreenShareStatus('sharing')
+      setScreenShareDialogOpen(false)
+      return
+    }
+    const preset = SCREEN_SHARE_QUALITY_PRESETS.find((item) => item.id === screenShareQuality) ?? SCREEN_SHARE_QUALITY_PRESETS[1]
+    setScreenShareStatus('requesting_permission')
+    setError(null)
+
+    // Call the SDK immediately from this click so browser user activation is
+    // still present when getDisplayMedia opens its own permission picker.
+    void room.localParticipant.setScreenShareEnabled(true, {
+      audio: false,
+      video: true,
+      resolution: { width: preset.width, height: preset.height, frameRate: preset.frameRate },
+      systemAudio: 'exclude',
+      selfBrowserSurface: 'exclude',
+      contentHint: screenShareQuality === 'gaming' ? 'motion' : 'detail',
+    }, {
+      source: Track.Source.ScreenShare,
+      screenShareEncoding: { maxBitrate: preset.maxBitrate, maxFramerate: preset.frameRate },
+      simulcast: false,
+      degradationPreference: screenShareQuality === 'gaming' ? 'maintain-framerate' : 'maintain-resolution',
+    }).then((publication) => {
+      if (roomRef.current !== room) {
+        if (room.localParticipant.isScreenShareEnabled) void room.localParticipant.setScreenShareEnabled(false).catch(() => undefined)
+        return
+      }
+      if (!publication || publication.source !== Track.Source.ScreenShare || !room.localParticipant.isScreenShareEnabled) {
+        throw new Error('APX did not confirm a published screen track. The voice call remains active.')
+      }
+      setScreenShareStatus('sharing')
+      setScreenShareDialogOpen(false)
+      setSourcePickerRequest(null)
+      sourcePickerRef.current = null
+    }).catch((cause: unknown) => {
+      if (roomRef.current !== room) return
+      const name = cause && typeof cause === 'object' && 'name' in cause ? String(cause.name) : ''
+      const cancelled = name === 'NotAllowedError' || name === 'AbortError'
+      setScreenShareStatus('idle')
+      setScreenShareDialogOpen(false)
+      const request = sourcePickerRef.current
+      sourcePickerRef.current = null
+      setSourcePickerRequest(null)
+      if (request) void desktopBridge.capture.resolveSourcePicker(request.requestId, null).catch(() => undefined)
+      setError(cancelled
+        ? 'Screen sharing was cancelled or permission was denied. Choose a source and allow screen capture to try again.'
+        : 'APX could not publish the screen. Your voice call is still connected; try again or choose a lower quality target.')
+    })
+  }
+
+  async function confirmDesktopSource() {
+    const request = sourcePickerRef.current
+    if (!request || !selectedSourceId) return
+    const selected = request.sources.find((source) => source.id === selectedSourceId)
+    if (!selected) return
+    setScreenShareLabel(selected.title)
+    setScreenShareStatus('starting')
+    setSelectedSourceId(null)
+    try {
+      await desktopBridge.capture.resolveSourcePicker(request.requestId, selected.id)
+      sourcePickerRef.current = null
+      setSourcePickerRequest(null)
+    } catch {
+      await desktopBridge.capture.resolveSourcePicker(request.requestId, null).catch(() => undefined)
+      sourcePickerRef.current = null
+      setSourcePickerRequest(null)
+      setScreenShareStatus('idle')
+      setScreenShareDialogOpen(false)
+      setError('APX could not authorize the selected screen source. Your voice call is still connected.')
+    }
+  }
+
+  async function cancelScreenShareDialog() {
+    const request = sourcePickerRef.current
+    if (request) {
+      sourcePickerRef.current = null
+      setSourcePickerRequest(null)
+      setSelectedSourceId(null)
+      setScreenShareStatus('requesting_permission')
+      await desktopBridge.capture.resolveSourcePicker(request.requestId, null).catch(() => undefined)
+    }
+    // Browser/OS pickers cannot be cancelled from page script; their own Cancel
+    // action rejects getDisplayMedia and the failure handler closes this dialog.
+    if (screenShareStatus === 'requesting_permission' || screenShareStatus === 'starting') return
+    setScreenShareDialogOpen(false)
+  }
+
+  async function stopScreenShare() {
+    const room = roomRef.current
+    if (!room || !room.localParticipant.isScreenShareEnabled) return
+    setScreenShareStatus('stopping')
+    try {
+      await room.localParticipant.setScreenShareEnabled(false)
+      setScreenShareStatus('idle')
+      setScreenShareLabel('your screen')
+      setError(null)
+    } catch {
+      setScreenShareStatus(room.localParticipant.isScreenShareEnabled ? 'sharing' : 'idle')
+      setError('Screen sharing could not be stopped. Leave the voice call to end its media tracks safely.')
+    }
+  }
+
+  function toggleWatchingStream(share: RemoteScreenShare) {
+    if (watchingScreenShareSidRef.current === share.trackSid) {
+      share.publication.setSubscribed(false)
+      setWatchingScreenShareSid(null)
+      return
+    }
+    const previous = remoteScreenSharesRef.current.find((item) => item.trackSid === watchingScreenShareSidRef.current)
+    previous?.publication.setSubscribed(false)
+    setWatchingScreenShareSid(share.trackSid)
+    share.publication.setSubscribed(true)
   }
 
   async function joinVoice() {
@@ -217,19 +396,72 @@ export function DirectVoiceControl({
     const room = new Room({ adaptiveStream: true, dynacast: true })
     roomRef.current = room
 
-    room.on(RoomEvent.TrackSubscribed, (track) => {
-      if (track.kind !== Track.Kind.Audio || !audioContainer.current) return
-      const audio = track.attach()
-      audio.autoplay = true
-      audio.volume = deafenedRef.current ? 0 : outputVolumeRef.current / 100
-      audioContainer.current.appendChild(audio)
+    const addRemotePublication = (publication: RemoteTrackPublication, participantId: string) => {
+      if (publication.source === Track.Source.Microphone) {
+        publication.setSubscribed(true)
+      } else if (publication.source === Track.Source.ScreenShare) {
+        setRemoteScreenShares((current) => current.some((share) => share.trackSid === publication.trackSid)
+          ? current
+          : [...current, { participantId, trackSid: publication.trackSid, publication }])
+      }
+    }
+
+    room.on(RoomEvent.TrackPublished, (publication, participant) => addRemotePublication(publication, participant.identity))
+    room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      if (track.kind === Track.Kind.Audio && audioContainer.current) {
+        const audio = track.attach()
+        audio.autoplay = true
+        audio.volume = deafenedRef.current ? 0 : outputVolumeRef.current / 100
+        audioContainer.current.appendChild(audio)
+      }
+      if (publication.source === Track.Source.ScreenShare && track.kind === Track.Kind.Video) {
+        setRemoteScreenShares((current) => current.map((share) => share.trackSid === publication.trackSid
+          ? { ...share, participantId: participant.identity, track: track as RemoteVideoTrack }
+          : share))
+      }
     })
-    room.on(RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((element) => element.remove()))
-    room.on(RoomEvent.ParticipantConnected, () => {
+    room.on(RoomEvent.TrackUnsubscribed, (track, publication) => {
+      if (track.kind === Track.Kind.Audio) track.detach().forEach((element) => element.remove())
+      else track.detach()
+      if (publication.source === Track.Source.ScreenShare) {
+        setRemoteScreenShares((current) => current.map((share) => share.trackSid === publication.trackSid ? { ...share, track: undefined } : share))
+      }
+    })
+    room.on(RoomEvent.TrackUnpublished, (publication) => {
+      if (publication.source !== Track.Source.ScreenShare) return
+      setRemoteScreenShares((current) => current.filter((share) => share.trackSid !== publication.trackSid))
+      setWatchingScreenShareSid((current) => current === publication.trackSid ? null : current)
+    })
+    room.on(RoomEvent.LocalTrackPublished, (publication) => {
+      if (publication.source === Track.Source.ScreenShare && roomRef.current === room) {
+        setScreenShareStatus('sharing')
+        setScreenShareDialogOpen(false)
+      }
+    })
+    room.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+      if (publication.source === Track.Source.ScreenShare && roomRef.current === room) {
+        setScreenShareStatus('idle')
+        setScreenShareLabel('your screen')
+      }
+    })
+    room.on(RoomEvent.Reconnecting, () => {
+      if (roomRef.current === room && room.localParticipant.isScreenShareEnabled) setScreenShareStatus('reconnecting')
+    })
+    room.on(RoomEvent.Reconnected, () => {
+      if (roomRef.current !== room) return
+      const publication = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
+      if (publication?.track && room.localParticipant.isScreenShareEnabled) setScreenShareStatus('sharing')
+      else setScreenShareStatus('idle')
+    })
+    room.on(RoomEvent.ParticipantConnected, (participant) => {
+      for (const publication of participant.trackPublications.values()) addRemotePublication(publication, participant.identity)
       updateMemberStates(room)
       if (voiceSoundEnabledRef.current) playVoiceJoinPing()
     })
-    room.on(RoomEvent.ParticipantDisconnected, () => {
+    room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      const watchedSids = new Set(remoteScreenSharesRef.current.filter((share) => share.participantId === participant.identity).map((share) => share.trackSid))
+      if (watchingScreenShareSidRef.current && watchedSids.has(watchingScreenShareSidRef.current)) setWatchingScreenShareSid(null)
+      setRemoteScreenShares((current) => current.filter((share) => share.participantId !== participant.identity))
       updateMemberStates(room)
       if (voiceSoundEnabledRef.current) playVoiceLeavePing()
     })
@@ -250,17 +482,25 @@ export function DirectVoiceControl({
         deafenedRef.current = false
         setSpeakingIds([])
         setVoiceMemberStates({})
+        setRemoteScreenShares([])
+        setWatchingScreenShareSid(null)
+        setScreenShareStatus('idle')
+        setScreenShareDialogOpen(false)
         onRosterChangeRef.current?.([])
         inputProcessorRef.current = null
       }
     })
 
     try {
-      const { data, error: invokeError } = await supabase.functions.invoke<VoiceAccess>('livekit-token', { body: { conversationId } })
+      const accessTarget = communityChannelId ? { communityChannelId } : { conversationId }
+      const { data, error: invokeError } = await supabase.functions.invoke<VoiceAccess>('livekit-token', { body: accessTarget })
       if (roomRef.current !== room) return
       if (invokeError || !data?.token || !data.url) throw new Error('Voice access could not be verified. Confirm the APX voice function is deployed and try again.')
 
-      await room.connect(data.url, data.token)
+      await room.connect(data.url, data.token, { autoSubscribe: false })
+      for (const participant of room.remoteParticipants.values()) {
+        for (const publication of participant.trackPublications.values()) addRemotePublication(publication, participant.identity)
+      }
       await room.localParticipant.setMicrophoneEnabled(true)
       setMicrophoneEnabled(true)
       await setMicrophoneGain(room, inputVolume).catch(() => setError('Voice connected, but microphone level control is unavailable in this browser.'))
@@ -361,7 +601,34 @@ export function DirectVoiceControl({
   }
 
   const joinedVoiceCount = Object.values(voiceMemberStates).filter((member) => member.inVoice).length
+  const watchedScreenShare = remoteScreenShares.find((share) => share.trackSid === watchingScreenShareSid)
   joinedCountRef.current = joinedVoiceCount
+
+  useEffect(() => desktopBridge.overlay.onAction((action) => {
+    if (action === 'toggle-microphone') void toggleMicrophone()
+    else if (action === 'toggle-deafen') void toggleDeafen()
+    else if (action === 'leave-voice') void leaveVoice()
+  }), [status, microphoneEnabled, deafened])
+
+  useEffect(() => {
+    desktopBridge.overlay.publishVoiceSnapshot({
+      status,
+      channelName: channelName ?? '',
+      currentUserId: currentUser.id,
+      participants: members.flatMap((member) => {
+        const state = voiceMemberStates[member.id]
+        if (!state?.inVoice) return []
+        return [{
+          id: member.id,
+          displayName: member.display_name,
+          avatarUrl: member.avatar_url ?? undefined,
+          speaking: state.speaking,
+          muted: !state.microphoneEnabled,
+          deafened: state.deafened,
+        }]
+      }),
+    })
+  }, [channelName, currentUser.id, members, status, voiceMemberStates])
 
   useEffect(() => {
     if (soloWarningTimerRef.current !== null) window.clearTimeout(soloWarningTimerRef.current)
@@ -369,7 +636,7 @@ export function DirectVoiceControl({
     soloWarningTimerRef.current = null
     soloEndTimerRef.current = null
 
-    if (status !== 'connected' || joinedVoiceCount !== 1) {
+    if (communityChannelId || status !== 'connected' || joinedVoiceCount !== 1) {
       setSoloWarning(false)
       return
     }
@@ -392,14 +659,32 @@ export function DirectVoiceControl({
       soloWarningTimerRef.current = null
       soloEndTimerRef.current = null
     }
-  }, [joinedVoiceCount, status])
+  }, [communityChannelId, joinedVoiceCount, status])
 
   return (
     <section aria-label="Voice call controls" className="shrink-0 border-t border-line bg-card/90 p-3">
       {status === 'connected' ? <>
         {soloWarning ? <p role="status" className="mt-2 rounded-md border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-2 text-[10px] leading-4 text-amber-100">You’re the only person in this call. Voice will end in 2 minutes if no one else joins.</p> : null}
+        {screenShareStatus === 'sharing' ? <p role="status" className="mt-2 flex items-center gap-1.5 rounded-md border border-accent/25 bg-accent/[0.06] px-2.5 py-2 text-[10px] leading-4 text-ink"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"/>Sharing {screenShareLabel} with this call · video only</p> : null}
+        {screenShareStatus === 'reconnecting' ? <p role="status" className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-400/25 bg-amber-400/[0.06] px-2.5 py-2 text-[10px] leading-4 text-amber-100"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-300"/>Screen sharing is reconnecting. Voice remains in the same call.</p> : null}
+        {remoteScreenShares.length ? <div className="mt-2 space-y-2 border-t border-line/70 pt-2">
+          <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-muted">Live screens · {remoteScreenShares.length}</p>
+          {watchedScreenShare?.track ? <StreamViewer track={watchedScreenShare.track} label={members.find((member) => member.id === watchedScreenShare.participantId)?.display_name ?? 'APX player'} onStopWatching={() => toggleWatchingStream(watchedScreenShare)} /> : null}
+          {watchedScreenShare && !watchedScreenShare.track ? <p role="status" className="rounded-md border border-line bg-background px-2.5 py-2 text-[10px] text-muted">Connecting to the selected screen…</p> : null}
+          <div className="space-y-1">{remoteScreenShares.map((share) => {
+            const displayName = members.find((member) => member.id === share.participantId)?.display_name ?? 'APX player'
+            const isWatching = watchingScreenShareSid === share.trackSid
+            return <div key={share.trackSid} className="flex items-center gap-2 rounded-md border border-line bg-background px-2 py-1.5">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"/><span className="min-w-0 flex-1 truncate text-[10px] text-ink">{displayName} is sharing</span>
+              <button type="button" onClick={() => toggleWatchingStream(share)} className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[9px] ${isWatching ? 'text-accent-soft' : 'text-muted hover:text-ink'} ${focusRing}`}><Eye size={11}/>{isWatching ? 'Watching' : 'Watch'}</button>
+            </div>
+          })}</div>
+        </div> : null}
         <div className="mt-2 flex items-center gap-1.5 border-t border-line/70 pt-2">
           <span className={`mr-auto rounded-full ${speakingIds.includes(currentUser.id) ? 'apx-voice-speaking' : ''}`} title={speakingIds.includes(currentUser.id) ? 'You are speaking' : 'Your profile picture'}><Avatar initials={getInitials(currentUser.display_name)} avatarUrl={currentUser.avatar_url} size="sm" /></span>
+          {screenShareAllowed ? <button type="button" disabled={leaveInProgressRef.current || ['requesting_permission', 'selecting_source', 'starting', 'stopping'].includes(screenShareStatus)} aria-label={screenShareStatus === 'sharing' || screenShareStatus === 'reconnecting' ? 'Stop screen sharing' : 'Share screen'} title={screenShareStatus === 'sharing' || screenShareStatus === 'reconnecting' ? 'Stop sharing screen' : 'Share screen'} onClick={() => screenShareStatus === 'sharing' || screenShareStatus === 'reconnecting' ? void stopScreenShare() : openScreenShareDialog()} className={`apx-voice-control ${screenShareStatus === 'sharing' || screenShareStatus === 'reconnecting' ? 'apx-voice-control--active' : ''} ${focusRing}`}>
+            {screenShareStatus === 'sharing' || screenShareStatus === 'reconnecting' || screenShareStatus === 'stopping' ? <MonitorOff size={15}/> : <Monitor size={15}/>}
+          </button> : null}
           <button type="button" disabled={leaveInProgressRef.current} aria-label={microphoneEnabled ? 'Mute microphone' : 'Unmute microphone'} title={microphoneEnabled ? 'Mute' : 'Unmute'} onClick={() => void toggleMicrophone()} className={`apx-voice-control ${!microphoneEnabled ? 'apx-voice-control--active' : ''} ${controlAnimation === 'mute' ? 'apx-voice-control--mute-animate' : ''} ${focusRing}`}>
             {microphoneEnabled ? <Mic size={15} /> : <MicOff size={15} />}
           </button>
@@ -418,6 +703,22 @@ export function DirectVoiceControl({
       </div>}
       {error ? <p role="alert" className="mt-2 rounded-md border border-rose-400/20 bg-rose-400/[0.06] p-2 text-[10px] leading-4 text-rose-200">{error}</p> : null}
       <div ref={audioContainer} className="sr-only" aria-hidden="true" />
+
+      {screenShareDialogOpen ? <ScreenShareDialog
+        open
+        desktop={desktopBridge.isAvailable}
+        status={screenShareStatus}
+        quality={screenShareQuality}
+        audienceName={channelName?.trim() || 'this voice call'}
+        audienceCount={(roomRef.current?.remoteParticipants.size ?? 0) + 1}
+        sourceRequest={sourcePickerRequest}
+        selectedSourceId={selectedSourceId}
+        onQualityChange={setScreenShareQuality}
+        onSelectSource={setSelectedSourceId}
+        onConfirmSource={() => void confirmDesktopSource()}
+        onStart={startScreenShare}
+        onCancel={() => void cancelScreenShareDialog()}
+      /> : null}
 
       {settingsOpen ? <div className="fixed inset-0 z-[90] grid place-items-center bg-black/65 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false) }}>
         <section role="dialog" aria-modal="true" aria-labelledby="voice-settings-title" className="apx-modal-enter w-full max-w-md rounded-xl border border-line bg-card shadow-2xl">

@@ -1,7 +1,7 @@
 begin;
 
 -- Keep the profile's selected-game IDs aligned with the APX competitive game
--- catalog. This is local SQL for review; it has not been applied remotely.
+-- catalog, including Roblox, which is already available in the live signup flow.
 alter table public.profile_games
   drop constraint profile_games_supported_game,
   add constraint profile_games_supported_game check (
@@ -12,6 +12,7 @@ alter table public.profile_games
       'apex',
       'call_of_duty',
       'fortnite',
+      'roblox',
       'overwatch2',
       'rocket_league',
       'pubg',

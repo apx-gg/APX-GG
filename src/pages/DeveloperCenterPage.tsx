@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Activity, ArrowUpRight, Bug, Check, CircleAlert, Clock3, FileText, Flag, Plus, Rocket, Search, ShieldCheck, Users, X } from 'lucide-react'
+import { Activity, ArrowUpRight, Bug, Check, CircleAlert, Clock3, Coins, Compass, FileText, Flag, Plus, Rocket, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.tsx'
 import { Avatar } from '../components/Avatar.tsx'
@@ -22,16 +22,20 @@ import {
   type DeveloperReleaseItem,
 } from '../services/developer.ts'
 import { supabase } from '../lib/supabase.ts'
+import { EconomyAdminPanel } from './EconomyAdminPanel.tsx'
+import { RoadmapManagementPanel } from '../components/RoadmapManagementPanel.tsx'
 import { card, field, focusRing, primaryButton, secondaryButton } from '../styles/ui.ts'
 
-type View = 'overview' | 'bugs' | 'suggestions' | 'releases' | 'beta' | 'activity' | 'profile'
+type View = 'overview' | 'bugs' | 'suggestions' | 'releases' | 'beta' | 'activity' | 'economy' | 'profile' | 'roadmap'
 const views: { id: View; label: string; icon: typeof Activity }[] = [
   { id: 'overview', label: 'Overview', icon: Activity },
+  { id: 'roadmap', label: 'Roadmap', icon: Compass },
   { id: 'bugs', label: 'Bug reports', icon: Bug },
   { id: 'suggestions', label: 'Suggestions', icon: Flag },
   { id: 'releases', label: 'Releases', icon: Rocket },
   { id: 'beta', label: 'Beta testers', icon: Users },
   { id: 'activity', label: 'Activity', icon: Clock3 },
+  { id: 'economy', label: 'Economy', icon: Coins },
   { id: 'profile', label: 'Developer profile', icon: ShieldCheck },
 ]
 
@@ -69,7 +73,9 @@ export function DeveloperCenterPage() {
     {view === 'releases' ? <ReleaseManager onError={setError} /> : null}
     {view === 'beta' ? <BetaManager onError={setError} /> : null}
     {view === 'activity' ? <ActivityFeed onError={setError} /> : null}
+    {view === 'economy' ? <EconomyAdminPanel /> : null}
     {view === 'profile' ? <DeveloperProfile user={user} profile={profile} assuranceLoading={assuranceLoading} currentLevel={currentLevel} onError={setError} /> : null}
+    {view === 'roadmap' ? <RoadmapManagementPanel /> : null}
   </div>
 }
 

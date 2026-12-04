@@ -27,6 +27,7 @@ try {
   for (const [entryPoint, outfile] of [
     ['electron/main.ts', 'electron-dist/main.cjs'],
     ['electron/preload.ts', 'electron-dist/preload.cjs'],
+    ['electron/overlay-preload.ts', 'electron-dist/overlay-preload.cjs'],
   ]) {
     await build({ entryPoints: [entryPoint], outfile, bundle: true, platform: 'node', format: 'cjs', external: ['electron'], sourcemap: true })
   }

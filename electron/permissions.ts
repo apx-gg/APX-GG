@@ -10,23 +10,28 @@ export function isTrustedAppUrl(value: string, developmentUrl?: string) {
   }
 }
 
-export async function configurePermissions(developmentUrl?: string) {
+export async function configurePermissions(developmentUrl?: string, getMainWindow: () => BrowserWindow | null = () => null) {
   await app.whenReady()
   const defaultSession = session.defaultSession
 
   defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const isMainWindow = webContents === BrowserWindow.getAllWindows()[0]?.webContents
+    const isMainWindow = webContents === getMainWindow()?.webContents
     const trusted = isMainWindow && isTrustedAppUrl(details.requestingUrl, developmentUrl)
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes ?? [] : []
     const microphoneOnly = permission === 'media'
       && mediaTypes.includes('audio')
       && !mediaTypes.includes('video')
-    callback(Boolean(trusted && microphoneOnly))
+    const screenVideoOnly = permission === 'display-capture'
+      && mediaTypes.includes('video')
+      && !mediaTypes.includes('audio')
+    callback(Boolean(trusted && (microphoneOnly || screenVideoOnly)))
   })
 
   defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-    const isMainWindow = !webContents || webContents === BrowserWindow.getAllWindows()[0]?.webContents
+    const isMainWindow = webContents !== null && webContents === getMainWindow()?.webContents
     const trusted = isMainWindow && isTrustedAppUrl(requestingOrigin, developmentUrl)
-    return Boolean(trusted && permission === 'media' && details.mediaType === 'audio')
+    const microphone = permission === 'media' && details.mediaType === 'audio'
+    const screenCapture = permission === 'display-capture' && details.mediaType === 'video'
+    return Boolean(trusted && (microphone || screenCapture))
   })
 }

@@ -9,6 +9,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test:clips": "node --experimental-strip-types --test tests/clip-upload.test.ts",
+    "test:overlay": "node --experimental-strip-types --test tests/overlay-settings.test.ts",
+    "test:roadmap": "node --experimental-strip-types --test tests/roadmap.test.ts",
     "preview": "vite preview",
     "desktop:dev": "node scripts/desktop-dev.mjs",
     "desktop:check": "tsc -p tsconfig.electron.json",
@@ -25,7 +28,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "tus-js-client": "^4.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

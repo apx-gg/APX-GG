@@ -4,13 +4,17 @@ begin;
 -- and the editable details shown on a public player profile.
 alter table public.profile_games
   drop constraint profile_games_supported_game,
-  add column is_main boolean not null default false,
-  add column platform text,
-  add column in_game_username text,
-  add column last_played_at timestamptz,
-  add column updated_at timestamptz not null default pg_catalog.now(),
+  add column if not exists is_main boolean not null default false,
+  add column if not exists platform text,
+  add column if not exists in_game_username text,
+  add column if not exists last_played_at timestamptz,
+  add column if not exists updated_at timestamptz not null default pg_catalog.now(),
   add constraint profile_games_supported_game check (
-    game_id in ('siege', 'valorant', 'cs2', 'apex', 'call_of_duty', 'the_finals', 'fragpunk')
+    game_id in (
+      'siege', 'valorant', 'cs2', 'apex', 'call_of_duty', 'fortnite', 'roblox',
+      'overwatch2', 'rocket_league', 'pubg', 'the_finals', 'fragpunk',
+      'league_of_legends', 'dota2'
+    )
   ),
   add constraint profile_games_platform_length check (
     platform is null or char_length(pg_catalog.btrim(platform)) between 1 and 32
@@ -19,7 +23,7 @@ alter table public.profile_games
     in_game_username is null or char_length(pg_catalog.btrim(in_game_username)) between 1 and 64
   );
 
-create unique index profile_games_one_main_per_user
+create unique index if not exists profile_games_one_main_per_user
   on public.profile_games (user_id)
   where is_main;
 
@@ -28,6 +32,7 @@ grant update (platform, in_game_username, last_played_at)
 grant select (is_main, platform, in_game_username, last_played_at, updated_at)
   on table public.profile_games to authenticated;
 
+drop policy if exists "Users can update their own game details" on public.profile_games;
 create policy "Users can update their own game details"
   on public.profile_games
   for update
@@ -53,6 +58,7 @@ $function$;
 
 revoke all on function public.normalize_profile_game_details() from public, anon, authenticated;
 
+drop trigger if exists profile_games_normalize_before_write on public.profile_games;
 create trigger profile_games_normalize_before_write
   before insert or update on public.profile_games
   for each row execute function public.normalize_profile_game_details();

@@ -1,9 +1,12 @@
-import { ArrowRight, Clock3, Sparkles } from 'lucide-react'
+import { ArrowRight, Lightbulb, Sparkles, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { firstLoginAnnouncement, formatReleaseDate } from '../data/whatsNew.ts'
+import { Link } from 'react-router-dom'
+import { firstLoginAnnouncement } from '../data/whatsNew.ts'
 import { Modal } from './Modal.tsx'
-import { primaryButton } from '../styles/ui.ts'
+import { primaryButton, secondaryButton } from '../styles/ui.ts'
 import { supabase } from '../lib/supabase.ts'
+
+const stepIcons = [Lightbulb, Users, Sparkles]
 
 export function DailyReleaseDialog({ userId }: { userId: string }) {
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
@@ -44,37 +47,39 @@ export function DailyReleaseDialog({ userId }: { userId: string }) {
 
   let alreadySeen = false
   try { alreadySeen = window.localStorage.getItem(launchKey) === 'seen' }
-  catch { /* Keep the launch announcement available if browser storage is disabled. */ }
+  catch { /* Keep the Roadmap introduction available if browser storage is disabled. */ }
   if (!tourGateResolved || tourRequired || alreadySeen || dismissedKey === launchKey) return null
-  const highlight = firstLoginAnnouncement.highlights[0]
-  if (!highlight) return null
 
   function dismiss() {
-    try {
-      window.localStorage.setItem(launchKey, 'seen')
-    } catch {
-      // Dismiss for this page session if local storage is disabled.
-    }
+    try { window.localStorage.setItem(launchKey, 'seen') }
+    catch { /* Dismiss for this page session if local storage is disabled. */ }
     setDismissedKey(launchKey)
   }
 
-  return <Modal title="What’s new at APX" onClose={dismiss} panelClassName="apx-release-dialog-enter">
-    <div className="space-y-4">
-      <section className="release-hero relative overflow-hidden rounded-lg border border-accent/25 bg-surface p-5">
+  return <Modal title="What’s new at APX" onClose={dismiss} panelClassName="apx-roadmap-intro-modal">
+    <div className="space-y-5">
+      <section className="apx-roadmap-intro-card release-hero relative overflow-hidden rounded-xl border border-accent/25 bg-surface p-5 sm:p-6">
+        <div className="apx-roadmap-intro-glow" aria-hidden="true" />
         <div className="relative z-10">
-          <p className="inline-flex items-center gap-2 text-[10px] font-semibold tracking-[0.16em] text-accent-soft"><Sparkles size={13} /> APX UPDATE</p>
-          <h2 className="mt-3 text-xl font-semibold leading-tight text-ink">{highlight.title}</h2>
-          <p className="mt-2 text-sm leading-6 text-muted">{highlight.summary}</p>
-          <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
-            <span>{firstLoginAnnouncement.version}</span>
-            {firstLoginAnnouncement.releasedAt ? <span className="inline-flex items-center gap-1"><Clock3 size={11} />{formatReleaseDate(firstLoginAnnouncement.releasedAt)}</span> : null}
-          </div>
+          <p className="apx-roadmap-intro-eyebrow inline-flex items-center gap-2 text-[10px] font-semibold tracking-[0.16em] text-accent-soft"><Sparkles size={13} />{firstLoginAnnouncement.eyebrow}</p>
+          <h2 className="apx-roadmap-intro-title mt-3 text-2xl font-semibold leading-tight tracking-tight text-ink sm:text-[1.75rem]">{firstLoginAnnouncement.title}</h2>
+          <p className="apx-roadmap-intro-summary mt-2 max-w-lg text-sm leading-6 text-muted">{firstLoginAnnouncement.summary}</p>
+          <ol aria-label="How players shape APX" className="apx-roadmap-intro-steps mt-6 grid gap-2 sm:grid-cols-3">
+            {firstLoginAnnouncement.steps.map((step, index) => {
+              const Icon = stepIcons[index] ?? Sparkles
+              return <li key={step.title} className="apx-roadmap-intro-step relative min-w-0 rounded-lg border border-white/[0.07] bg-black/25 p-3">
+                <span className="grid h-8 w-8 place-items-center rounded-lg border border-accent/20 bg-accent/10 text-accent-soft"><Icon size={15} /></span>
+                <span className="mt-3 block text-xs font-semibold text-ink">{step.title}</span>
+                <span className="mt-1 block text-[11px] leading-5 text-muted">{step.detail}</span>
+              </li>
+            })}
+          </ol>
         </div>
         <div className="release-hero-mark" aria-hidden="true">APX</div>
       </section>
       <footer className="flex flex-wrap justify-end gap-2">
-        <a className={primaryButton} href="https://apx-gg.vercel.app/download" target="_blank" rel="noopener noreferrer" onClick={dismiss}>Visit APX download hub <ArrowRight size={14} /></a>
-        <button type="button" className={primaryButton} onClick={dismiss}>Continue</button>
+        <button type="button" className={secondaryButton} onClick={dismiss}>Continue</button>
+        <Link className={primaryButton} to={firstLoginAnnouncement.actionHref} onClick={dismiss}>{firstLoginAnnouncement.actionLabel}<ArrowRight size={14} /></Link>
       </footer>
     </div>
   </Modal>

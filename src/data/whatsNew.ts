@@ -3,6 +3,8 @@ export type ReleaseHighlight = {
   summary: string
   howToUse: string[]
   details: string[]
+  actionLabel?: string
+  actionHref?: string
 }
 
 export type ReleaseNotes = {
@@ -14,28 +16,20 @@ export type ReleaseNotes = {
   improvements: string[]
 }
 
-// One-time launch announcement shown to each signed-in player after this update.
-export const firstLoginAnnouncement: ReleaseNotes = {
-  id: 'apx-desktop-beta-launch-v0-2-0',
-  version: 'v0.2.0',
-  releasedAt: null,
-  published: true,
-  highlights: [
-    {
-      title: 'The APX Desktop beta is here for Windows',
-      summary: 'The new APX website is live, and the APX Desktop beta is ready for Windows. Signed macOS installers are in progress.',
-      howToUse: [
-        'Visit the APX download hub to get the Windows desktop beta.',
-        'Explore the new APX website and open APX Web whenever you want to play in your browser.',
-      ],
-      details: [
-        'The new public APX website introduces the platform and brings downloads together in one place.',
-        'The Windows x64 beta is available now; macOS builds will return after signing and notarization.',
-        'Your existing APX account and social experience are ready in the desktop app.',
-      ],
-    },
+// One-time first-login introduction. Its revision is part of the per-user
+// dismissal key so this new Roadmap card replaces the previous launch card.
+export const firstLoginAnnouncement = {
+  id: 'apx-roadmap-first-login-v1',
+  eyebrow: 'A ROADMAP BUILT WITH PLAYERS',
+  title: 'APX is yours to shape.',
+  summary: 'See what we’ve released, follow what’s underway, and help decide what APX builds next.',
+  steps: [
+    { title: 'Share an idea', detail: 'Bring your experience into the conversation.' },
+    { title: 'Vote together', detail: 'Help the team see what matters to players.' },
+    { title: 'Follow progress', detail: 'Watch real work move from plan to release.' },
   ],
-  improvements: [],
+  actionLabel: 'Explore the Roadmap',
+  actionHref: '/roadmap',
 }
 
 // Add each release here with its most important player-facing feature first.
@@ -167,6 +161,71 @@ export const releaseNotes: ReleaseNotes[] = [
     ],
     improvements: [],
   },
+  {
+    id: 'apx-community-voice-v0-2-3',
+    version: 'v0.2.3',
+    releasedAt: '2026-12-04',
+    published: true,
+    highlights: [
+      {
+        title: 'Community voice channels are here',
+        summary: 'Community owners and admins can open live voice channels, so members can talk strategy and stay together without leaving APX.',
+        howToUse: [
+          'Open a community you manage, choose Add channel, and select Voice chat.',
+          'Open the new channel and choose Join voice. Your microphone turns on when you join and can be muted from the voice controls.',
+        ],
+        details: [
+          'Voice uses APX’s existing LiveKit connection and requires active community membership.',
+          'The familiar voice controls support microphone, deafen, device settings, and leaving the channel.',
+          'Community voice is audio-only; screen sharing is not available in these channels yet.',
+          'Voice channels do not accept text messages.',
+        ],
+      },
+    ],
+    improvements: [
+      'Community channel access is checked on the server before a voice token is issued.',
+    ],
+  },
+  {
+    id: 'apx-roadmap-launch-v0-2-2',
+    version: 'v0.2.2',
+    releasedAt: '2026-12-03',
+    published: true,
+    highlights: [
+      {
+        title: 'The APX Roadmap is built together',
+        summary: 'See what APX has released, what is in progress, and what is coming next. Player ideas and votes help shape the work ahead.',
+        howToUse: [
+          'Open Roadmap under Main to browse published work and its public development checklist.',
+          'Switch to Community Ideas to submit suggestions and vote on ideas from APX players.',
+          'Follow a roadmap project to get the updates you choose in your APX notifications.',
+        ],
+        details: [
+          'The Roadmap brings released features, active projects, and upcoming work into one shared view.',
+          'Public checklists show verified development progress, with private staff notes kept out of player view.',
+          'Players can follow projects and control status, developer update, and release notifications.',
+          'Community Ideas connects the roadmap with the existing APX Feedback Center and voting system.',
+        ],
+        actionLabel: 'Explore the Roadmap',
+        actionHref: '/roadmap',
+      },
+      {
+        title: 'A clearer way to explore APX',
+        summary: 'The sidebar now groups APX around the ways players use it every day.',
+        howToUse: ['Use Main for Home, What’s New, and Roadmap; Social for people and communities; Performance for gameplay tools; and Discover for APX Intel and saved content.'],
+        details: [
+          'Friends, Messages, Communities, and Teams live together under Social.',
+          'Gameplay Analysis, My Clips, and Analysis History share the Performance section.',
+          'Developer Center remains visible only to authorized staff accounts.',
+        ],
+      },
+    ],
+    improvements: [
+      'The Home page now includes a live Roadmap preview that follows published APX project updates.',
+      'The first-login announcement now introduces the Roadmap and gives players a direct path to share ideas.',
+      'Roadmap tabs support keyboard navigation and adapt to reduced-motion preferences.',
+    ],
+  },
 ]
 
 export const latestPublishedRelease = [...releaseNotes].reverse().find((release) => release.published) ?? null
@@ -180,6 +239,11 @@ export function releaseUpdateCount(release: ReleaseNotes): number {
 }
 
 export function formatReleaseDate(value: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number)
+    return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' })
+      .format(new Date(Date.UTC(year!, month! - 1, day!, 17)))
+  }
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'Release time unavailable'
 

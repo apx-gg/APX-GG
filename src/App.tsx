@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
 import { AuthProvider } from './context/AuthContext.tsx'
 import { AppStateProvider } from './context/AppState.tsx'
 import { AppShell } from './layout/AppShell.tsx'
@@ -11,6 +12,9 @@ import { PublicPlayerPage } from './pages/PublicPlayerPage.tsx'
 import { MessagesPage } from './pages/MessagesPage.tsx'
 import { ProfilePage } from './pages/ProfilePage.tsx'
 import { SectionPlaceholder } from './pages/SectionPlaceholder.tsx'
+import { StorePage } from './pages/StorePage.tsx'
+import { ProgressionPage } from './pages/ProgressionPage.tsx'
+import { AwardsPage } from './pages/AwardsPage.tsx'
 import { AuthCallbackPage } from './pages/auth/AuthCallbackPage.tsx'
 import { LoginPage } from './pages/auth/LoginPage.tsx'
 import { MfaChallengePage } from './pages/auth/MfaChallengePage.tsx'
@@ -21,7 +25,11 @@ import { UpdatePasswordPage } from './pages/auth/UpdatePasswordPage.tsx'
 import { DeveloperCenterPage } from './pages/DeveloperCenterPage.tsx'
 import { TeamsPage } from './pages/TeamsPage.tsx'
 import { PublicTeamProfilePage } from './pages/PublicTeamProfilePage.tsx'
+import { RoadmapPage } from './pages/RoadmapPage.tsx'
+import { CommunitiesPage } from './pages/CommunitiesPage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
+
+const ClipsPage = lazy(() => import('./pages/ClipsPage.tsx').then((module) => ({ default: module.ClipsPage })))
 
 function OnboardingTourRedirect() {
   const location = useLocation()
@@ -48,6 +56,8 @@ function App() {
               <Route element={<AppShell />}>
                 <Route index element={<HomePage />} />
                 <Route path="social" element={<SocialPage />} />
+                <Route path="communities/:slug/channels/:channelId" element={<CommunitiesPage />} />
+                <Route path="communities/:slug" element={<CommunitiesPage />} />
                 {navigation
                   .filter((item) => item.to !== '/')
                   .map((item) => (
@@ -56,12 +66,24 @@ function App() {
                       path={item.to.slice(1)}
                       element={item.to === '/friends'
                         ? <FriendsPage />
+                        : item.to === '/store'
+                          ? <StorePage />
+                        : item.to === '/progression'
+                          ? <ProgressionPage />
+                        : item.to === '/awards'
+                          ? <AwardsPage />
                         : item.to === '/whats-new'
                           ? <WhatsNewPage />
+                          : item.to === '/roadmap'
+                            ? <RoadmapPage />
+                          : item.to === '/communities'
+                            ? <CommunitiesPage />
                           : item.to === '/social'
                             ? <SocialPage />
                             : item.to === '/messages'
                               ? <MessagesPage />
+                            : item.to === '/clips'
+                              ? <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading Clips…</p>}><ClipsPage /></Suspense>
                               : item.to === '/teams'
                                 ? <TeamsPage />
                                 : <SectionPlaceholder title={item.label} />}
