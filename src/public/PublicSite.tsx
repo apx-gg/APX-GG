@@ -498,6 +498,7 @@ function DownloadCard({
   edition,
   format,
   url,
+  developmentUrl,
   release,
   loading = false,
   preferred = false,
@@ -507,6 +508,7 @@ function DownloadCard({
   edition: string
   format: '.exe' | '.dmg'
   url: string | null
+  developmentUrl?: string | null
   release?: VerifiedWindowsRelease | null
   loading?: boolean
   preferred?: boolean
@@ -531,7 +533,12 @@ function DownloadCard({
             <div><a href={release.checksumsUrl} rel="noreferrer">Checksums</a><a href={release.releaseUrl} rel="noreferrer">Release notes</a></div>
           </div> : null}
         </>
-        : <div className="public-coming-soon"><span className="public-coming-dot" />{loading ? 'Checking for a verified Windows release…' : platform === 'Windows' ? 'No verified Windows installer is available yet.' : 'Installer not available yet'}<small>{platform === 'Windows' ? 'APX Web is available while the signed desktop release is prepared.' : 'macOS builds are being signed and notarized before release.'}</small></div>}
+        : <div className="public-coming-soon"><span className="public-coming-dot" />{loading ? 'Checking for a verified Windows release…' : platform === 'Windows' ? 'No verified Windows installer is available yet.' : 'Installer not available yet'}<small>{platform === 'Windows' ? 'APX Web is available while the signed desktop release is prepared.' : 'macOS builds are being signed and notarized before release.'}</small>
+          {platform === 'Windows' && developmentUrl ? <div className="public-windows-development-download">
+            <a className="public-button public-button-secondary public-download-action" href={developmentUrl} rel="noreferrer">Download unsigned test build <ArrowDownToLine size={15} aria-hidden="true" /></a>
+            <small>Unsigned development installer for testing. Windows may show an unverified publisher warning.</small>
+          </div> : null}
+        </div>}
     </article>
   )
 }
@@ -561,7 +568,7 @@ function DownloadPage() {
     return () => controller.abort()
   }, [])
   const cards = [
-    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: windowsRelease?.downloadUrl ?? null, detail: 'APX Desktop for 64-bit Windows. Only signed releases with a verified publisher and timestamp are listed.' },
+    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: windowsRelease?.downloadUrl ?? null, developmentUrl: 'https://vfv9ii3pjkaeot1t.public.blob.vercel-storage.com/downloads/APX-0.2.0-win-x64-unsigned-development.exe?download=1', detail: 'APX Desktop for 64-bit Windows. Only signed releases with a verified publisher and timestamp are listed.' },
     { key: 'mac-arm', platform: 'macOS' as const, edition: 'Apple silicon', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosArm64, detail: 'APX Desktop beta for Apple silicon Macs.' },
     { key: 'mac-intel', platform: 'macOS' as const, edition: 'Intel', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosX64, detail: 'APX Desktop beta for Intel Macs.' },
   ]
@@ -583,6 +590,7 @@ function DownloadPage() {
           edition={card.edition}
           format={card.format}
           url={card.url}
+          developmentUrl={'developmentUrl' in card ? card.developmentUrl : null}
           release={card.key === 'windows' ? windowsRelease ?? null : null}
           loading={card.key === 'windows' && windowsRelease === undefined}
           preferred={preferredPlatform === card.platform}

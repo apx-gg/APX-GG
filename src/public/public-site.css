@@ -462,6 +462,8 @@ a.public-feature-item:hover { color: white !important; }
 .public-coming-soon { display: flex; min-height: 40px; flex-wrap: wrap; align-items: center; gap: 8px; color: #c5c5cc; font-size: 10px; }
 .public-coming-dot { width: 6px; height: 6px; border-radius: 50%; background: #85858e; }
 .public-coming-soon small { width: 100%; color: var(--apx-text-muted); font-size: 10px; line-height: 1.5; }
+.public-windows-development-download { display: grid; width: 100%; justify-items: start; gap: 8px; margin-top: 5px; }
+.public-windows-development-download .public-button { min-height: 38px; font-size: 10px; }
 .public-web-option { display: flex; align-items: center; gap: 17px; margin-top: 13px; padding: 20px 23px; border: 1px solid var(--apx-border); border-radius: var(--apx-radius); background: var(--apx-surface); }
 .public-web-option-icon { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border: 1px solid var(--apx-border); border-radius: 11px; color: #c6c6ce; }
 .public-web-option > div:nth-child(2) { flex: 1; }
