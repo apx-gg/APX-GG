@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $expectedFiles = @(
   @{ Path = (Join-Path $ArtifactDirectory "win-unpacked\APX.exe"); Name = 'APX.exe' },
   @{ Path = (Join-Path $ArtifactDirectory "APX-$Version-win-x64.exe"); Name = "APX-$Version-win-x64.exe" },
-  @{ Path = (Join-Path $ArtifactDirectory "APX-$Version-win-x64.__uninstaller.exe"); Name = "APX-$Version-win-x64.__uninstaller.exe" }
+  @{ Path = (Join-Path $ArtifactDirectory "APX-$Version-win-x64-engine.__uninstaller.exe"); Name = "APX-$Version-win-x64-engine.__uninstaller.exe" }
 )
 $verifiedFiles = @()
 

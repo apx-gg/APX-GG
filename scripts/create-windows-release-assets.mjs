@@ -20,7 +20,7 @@ if (verification.verified !== true || verification.timestamped !== true
 const expectedSignedFiles = new Set([
   'APX.exe',
   `APX-${version}-win-x64.exe`,
-  `APX-${version}-win-x64.__uninstaller.exe`,
+  `APX-${version}-win-x64-engine.__uninstaller.exe`,
 ])
 const attestedSignedFiles = verification.files.filter((file) => file?.timestamped === true
   && file.publisher === publisher && /^[a-f0-9]{64}$/i.test(file.sha256 ?? '')

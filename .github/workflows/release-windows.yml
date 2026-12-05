@@ -153,7 +153,7 @@ jobs:
           if-no-files-found: error
           path: |
             release/APX-${{ needs.validate.outputs.version }}-win-x64.exe
-            release/APX-${{ needs.validate.outputs.version }}-win-x64.__uninstaller.exe
+            release/APX-${{ needs.validate.outputs.version }}-win-x64-engine.__uninstaller.exe
             release/SHA256SUMS.txt
             release/apx-windows-release.json
             release/release-notes.md

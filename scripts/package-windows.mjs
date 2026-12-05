@@ -15,13 +15,17 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
 }
 
 const buildId = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
-const outputDirectory = process.env.APX_WINDOWS_OUTPUT_DIR ?? path.join('release', `installer-build-${buildId}`)
+const outputDirectory = process.env.APX_WINDOWS_OUTPUT_DIR
+  ?? (mode === 'production' ? 'release' : path.join('release', `installer-build-${buildId}`))
+const engineSuffix = mode === 'production' ? 'engine' : 'unsigned-development-engine'
+const engineArtifactName = `APX-${version}-win-x64-${engineSuffix}.exe`
 
 const environment = {
   ...process.env,
   APX_SIGNING_MODE: mode,
   APX_DESKTOP_VERSION: version,
   APX_WINDOWS_OUTPUT_DIR: outputDirectory,
+  APX_ENGINE_ARTIFACT_NAME: engineArtifactName,
 }
 
 function requiredValue(label, value) {
@@ -87,3 +91,21 @@ run(path.join('node_modules', '.bin', process.platform === 'win32' ? 'electron-b
   '--config', windowsConfig,
   '--win', 'nsis', '--x64', '--publish', 'never',
 ])
+
+if (process.platform === 'win32') {
+  run('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'windows/bootstrapper/Build-APXInstaller.ps1',
+    '-OutputDirectory', outputDirectory, '-Version', version, '-Mode', mode,
+  ])
+} else {
+  const { mkdir, copyFile } = await import('node:fs/promises')
+  const stagedSource = path.join(outputDirectory, 'bootstrapper')
+  await mkdir(stagedSource, { recursive: true })
+  await Promise.all([
+    copyFile('windows/bootstrapper/APXInstaller.cs', path.join(stagedSource, 'APXInstaller.cs')),
+    copyFile('windows/bootstrapper/Build-APXInstaller.ps1', path.join(stagedSource, 'Build-APXInstaller.ps1')),
+    copyFile('src/assets/apx-mark.png', path.join(stagedSource, 'APXInstaller.Mark.png')),
+    copyFile('public/favicon.ico', path.join(stagedSource, 'APXInstaller.ico')),
+  ])
+  console.info('The NSIS engine and native WPF bootstrapper sources are staged. Run Build-APXInstaller.ps1 on Windows to produce the final installer executable.')
+}

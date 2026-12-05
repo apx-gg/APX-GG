@@ -39,6 +39,7 @@ Var APXRequiredSpaceKB
 Var APXRequiredSpaceMB
 Var APXAvailableSpaceMB
 Var APXSpaceSummary
+Var APXBootstrapperStatusPath
 !endif
 
 !macro customInit
@@ -158,9 +159,24 @@ Var APXSpaceSummary
     ${EndIf}
     ReadRegStr $0 HKCU "Software\APX\InstallerPending" "AllUsers"
     StrCpy $APXInstallAllUsersChoice $0
+    ReadRegStr $APXBootstrapperStatusPath HKCU "Software\APX\InstallerPending" "StatusPath"
     DeleteRegKey HKCU "Software\APX\InstallerPending"
   ${Else}
+    # The native APX shell stages user choices here before launching this engine silently.
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "Bootstrapper"
+    ${If} $0 == "1"
+      ReadRegStr $APXAdvancedRequested HKCU "Software\APX\InstallerPending" "AdvancedRequested"
+      ReadRegStr $APXInstallDirectory HKCU "Software\APX\InstallerPending" "InstallDirectory"
+      ReadRegStr $APXDesktopShortcutChoice HKCU "Software\APX\InstallerPending" "DesktopShortcut"
+      ReadRegStr $APXStartMenuShortcutChoice HKCU "Software\APX\InstallerPending" "StartMenuShortcut"
+      ReadRegStr $APXStartupChoice HKCU "Software\APX\InstallerPending" "Startup"
+      ReadRegStr $APXInstallAllUsersChoice HKCU "Software\APX\InstallerPending" "AllUsers"
+      ReadRegStr $APXBootstrapperStatusPath HKCU "Software\APX\InstallerPending" "StatusPath"
+    ${EndIf}
     DeleteRegKey HKCU "Software\APX\InstallerPending"
+  ${EndIf}
+  ${If} $APXBootstrapperStatusPath != ""
+    WriteINIStr "$APXBootstrapperStatusPath" "Install" "phase" "Preparing"
   ${EndIf}
 !macroend
 
@@ -175,6 +191,7 @@ Var APXSpaceSummary
       WriteRegStr HKCU "Software\APX\InstallerPending" "StartMenuShortcut" $APXStartMenuShortcutChoice
       WriteRegStr HKCU "Software\APX\InstallerPending" "Startup" $APXStartupChoice
       WriteRegStr HKCU "Software\APX\InstallerPending" "AllUsers" $APXInstallAllUsersChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "StatusPath" $APXBootstrapperStatusPath
     ${EndIf}
     StrCpy $isForceMachineInstall "1"
   ${ElseIf} $hasPerMachineInstallation == "1"
@@ -185,6 +202,7 @@ Var APXSpaceSummary
       WriteRegStr HKCU "Software\APX\InstallerPending" "StartMenuShortcut" $APXStartMenuShortcutChoice
       WriteRegStr HKCU "Software\APX\InstallerPending" "Startup" $APXStartupChoice
       WriteRegStr HKCU "Software\APX\InstallerPending" "AllUsers" "1"
+      WriteRegStr HKCU "Software\APX\InstallerPending" "StatusPath" $APXBootstrapperStatusPath
     ${EndIf}
     StrCpy $isForceMachineInstall "1"
   ${Else}
@@ -422,6 +440,9 @@ Var APXSpaceSummary
 !macroend
 
 !macro customInstall
+  ${If} $APXBootstrapperStatusPath != ""
+    WriteINIStr "$APXBootstrapperStatusPath" "Install" "phase" "Finishing"
+  ${EndIf}
   ${If} $APXDesktopShortcutChoice == "1"
     CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 "" "" "${APP_DESCRIPTION}"
     WinShell::SetLnkAUMI "$DESKTOP\${SHORTCUT_NAME}.lnk" "${APP_ID}"
@@ -443,6 +464,9 @@ Var APXSpaceSummary
   WriteRegStr HKCU "Software\APX\Installer" "StartMenuShortcut" $APXStartMenuShortcutChoice
   WriteRegStr HKCU "Software\APX\Installer" "Startup" $APXStartupChoice
   DeleteRegKey HKCU "Software\APX\InstallerPending"
+  ${If} $APXBootstrapperStatusPath != ""
+    WriteINIStr "$APXBootstrapperStatusPath" "Install" "phase" "Complete"
+  ${EndIf}
 !macroend
 
 !macro customUnInstall

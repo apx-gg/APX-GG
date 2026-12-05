@@ -28,16 +28,22 @@ export default async function signWindowsArtifact(configuration) {
   }
 
   const target = path.resolve(configuration.path)
-  const relativePath = path.relative(process.cwd(), target).split(path.sep).join('/').toLowerCase()
+  const outputDirectory = path.resolve(process.env.APX_WINDOWS_OUTPUT_DIR || 'release')
+  const relativeToOutput = path.relative(outputDirectory, target).split(path.sep).join('/').toLowerCase()
+  const development = process.env.APX_SIGNING_MODE !== 'production'
+  const engineSuffix = development ? 'unsigned-development-engine' : 'engine'
+  const engineName = `apx-${version}-win-x64-${engineSuffix}`
+  const bootstrapperName = `apx-${version}-win-x64.exe`
   const ownArtifacts = new Set([
-    'release/win-unpacked/apx.exe',
-    `release/apx-${version}-win-x64.exe`,
-    `release/apx-${version}-win-x64.__uninstaller.exe`,
+    'win-unpacked/apx.exe',
+    `${engineName}.exe`,
+    `${engineName}.__uninstaller.exe`,
+    bootstrapperName,
   ])
 
   // Electron Builder visits bundled executables too. Only sign APX-owned outputs;
   // vendor-signed helpers remain byte-for-byte untouched.
-  if (!ownArtifacts.has(relativePath)) return
+  if (!ownArtifacts.has(relativeToOutput)) return
   if (configuration.hash && configuration.hash.toLowerCase() !== 'sha256') {
     throw new Error(`Unexpected signing digest requested for ${path.basename(target)}.`)
   }
