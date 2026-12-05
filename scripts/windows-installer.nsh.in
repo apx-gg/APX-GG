@@ -1,0 +1,139 @@
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+
+!ifndef BUILD_UNINSTALLER
+Var APXOptionsDialog
+!endif
+!ifndef BUILD_UNINSTALLER
+Var APXDesktopShortcutCheckbox
+Var APXStartMenuShortcutCheckbox
+Var APXStartupCheckbox
+Var APXDesktopShortcutChoice
+Var APXStartMenuShortcutChoice
+Var APXStartupChoice
+!endif
+
+!macro customInit
+  StrCpy $APXDesktopShortcutChoice "0"
+  StrCpy $APXStartupChoice "0"
+  StrCpy $APXStartMenuShortcutChoice "1"
+
+  ReadRegStr $0 HKCU "Software\APX\Installer" "DesktopShortcut"
+  ${If} $0 == "1"
+  ${OrIf} $0 == "0"
+    StrCpy $APXDesktopShortcutChoice $0
+  ${Else}
+    IfFileExists "$DESKTOP\${SHORTCUT_NAME}.lnk" 0 +2
+    StrCpy $APXDesktopShortcutChoice "1"
+  ${EndIf}
+
+  ReadRegStr $0 HKCU "Software\APX\Installer" "StartMenuShortcut"
+  ${If} $0 == "1"
+  ${OrIf} $0 == "0"
+    StrCpy $APXStartMenuShortcutChoice $0
+  ${Else}
+    IfFileExists "$SMPROGRAMS\${SHORTCUT_NAME}.lnk" 0 +2
+    StrCpy $APXStartMenuShortcutChoice "1"
+  ${EndIf}
+
+  ReadRegStr $0 HKCU "Software\APX\Installer" "Startup"
+  ${If} $0 == "1"
+  ${OrIf} $0 == "0"
+    StrCpy $APXStartupChoice $0
+  ${Else}
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "APX"
+    ${If} $0 != ""
+      StrCpy $APXStartupChoice "1"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro customWelcomePage
+  !insertmacro skipPageIfUpdated
+  !define MUI_WELCOMEPAGE_TITLE "Your game. Your people."
+  !define MUI_WELCOMEPAGE_TEXT "A new home for the way you play.$\r$\n$\r$\nAPX Desktop version ${VERSION}.$\r$\n@APX_PUBLISHER_LINE@"
+  !insertmacro MUI_PAGE_WELCOME
+!macroend
+
+!macro customPageAfterChangeDir
+  PageEx custom
+    PageCallbacks APXOptionsPageInit APXOptionsPageLeave
+    Caption " "
+  PageExEnd
+!macroend
+
+!macro customHeader
+  !ifndef BUILD_UNINSTALLER
+  Function APXOptionsPageInit
+    !insertmacro MUI_HEADER_TEXT "Installation options" "Choose optional APX shortcuts and startup behavior."
+    nsDialogs::Create 1018
+    Pop $APXOptionsDialog
+    ${If} $APXOptionsDialog == error
+      MessageBox MB_ICONSTOP "The APX installation options page could not be opened. Cancel setup and try again."
+      Abort
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 0u 300u 24u "Choose which convenience options APX should use on this PC."
+    Pop $0
+    ${NSD_CreateCheckbox} 0u 34u 300u 18u "Create a desktop shortcut"
+    Pop $APXDesktopShortcutCheckbox
+    ${If} $APXDesktopShortcutChoice == "1"
+      SendMessage $APXDesktopShortcutCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+    ${NSD_CreateCheckbox} 0u 62u 300u 18u "Create a Start menu shortcut"
+    Pop $APXStartMenuShortcutCheckbox
+    ${If} $APXStartMenuShortcutChoice == "1"
+      SendMessage $APXStartMenuShortcutCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+    ${NSD_CreateCheckbox} 0u 90u 300u 18u "Launch APX when Windows starts"
+    Pop $APXStartupCheckbox
+    ${If} $APXStartupChoice == "1"
+      SendMessage $APXStartupCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+    nsDialogs::Show
+  FunctionEnd
+
+  Function APXOptionsPageLeave
+    SendMessage $APXDesktopShortcutCheckbox ${BM_GETCHECK} 0 0 $0
+    StrCpy $APXDesktopShortcutChoice $0
+    SendMessage $APXStartMenuShortcutCheckbox ${BM_GETCHECK} 0 0 $0
+    StrCpy $APXStartMenuShortcutChoice $0
+    SendMessage $APXStartupCheckbox ${BM_GETCHECK} 0 0 $0
+    StrCpy $APXStartupChoice $0
+  FunctionEnd
+  !endif
+!macroend
+
+!macro customInstall
+  ${If} $APXDesktopShortcutChoice == "1"
+    CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 "" "" "${APP_DESCRIPTION}"
+    WinShell::SetLnkAUMI "$DESKTOP\${SHORTCUT_NAME}.lnk" "${APP_ID}"
+  ${Else}
+    Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  ${EndIf}
+  ${If} $APXStartMenuShortcutChoice == "1"
+    CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0 "" "" "${APP_DESCRIPTION}"
+    WinShell::SetLnkAUMI "$SMPROGRAMS\${SHORTCUT_NAME}.lnk" "${APP_ID}"
+  ${Else}
+    Delete "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+  ${EndIf}
+  ${If} $APXStartupChoice == "1"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "APX" "$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\""
+  ${Else}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "APX"
+  ${EndIf}
+  WriteRegStr HKCU "Software\APX\Installer" "DesktopShortcut" $APXDesktopShortcutChoice
+  WriteRegStr HKCU "Software\APX\Installer" "StartMenuShortcut" $APXStartMenuShortcutChoice
+  WriteRegStr HKCU "Software\APX\Installer" "Startup" $APXStartupChoice
+!macroend
+
+!macro customUnInstall
+  Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "APX"
+!macroend
+
+!macro customUnWelcomePage
+  !define MUI_UNWELCOMEPAGE_TITLE "Remove APX"
+  !define MUI_UNWELCOMEPAGE_TEXT "This removes APX Desktop application files. Your APX account and cloud content are not deleted. Local application preferences are kept on this PC."
+  !insertmacro MUI_UNPAGE_WELCOME
+!macroend

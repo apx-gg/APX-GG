@@ -25,13 +25,18 @@ dmg:
       path: /Applications
 win:
   icon: build/icon.svg
+  executableName: APX
   target:
     - target: nsis
       arch:
         - x64
 nsis:
   oneClick: false
+  perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
-  createStartMenuShortcut: true
+  createStartMenuShortcut: false
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
   shortcutName: APX

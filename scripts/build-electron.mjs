@@ -31,7 +31,7 @@ await writeFile('electron-dist/package.json', `${JSON.stringify({
   name: 'apx-desktop',
   productName: 'APX',
   version: desktopVersion,
-  description: 'APX Desktop — Built by Gamers. For Gamers.',
+  description: 'APX — Built by gamers, for gamers.',
   author: 'APX',
   main: 'main.cjs',
   private: true,

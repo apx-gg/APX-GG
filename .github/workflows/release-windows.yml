@@ -1,0 +1,276 @@
+name: Signed Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z tag already contained in main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-windows-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Validate release tag and packaged version
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag must use vX.Y.Z (optionally with a prerelease suffix)." >&2
+            exit 1
+          fi
+          git fetch origin main --tags --force
+          git show-ref --verify --quiet "refs/tags/$RELEASE_TAG" || { echo "Tag does not exist." >&2; exit 1; }
+          git merge-base --is-ancestor "${RELEASE_TAG}^{commit}" origin/main || { echo "Tag must point to a commit already on main." >&2; exit 1; }
+          VERSION="${RELEASE_TAG#v}"
+          PACKAGE_VERSION="$(node -p "require('./package.json').desktopVersion")"
+          [[ "$VERSION" == "$PACKAGE_VERSION" ]] || { echo "Tag version does not match package.json desktopVersion." >&2; exit 1; }
+          COMMIT="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+
+  sign-and-verify:
+    needs: validate
+    outputs:
+      publisher: ${{ steps.signing-output.outputs.publisher }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      APX_EXPECTED_PUBLISHER: ${{ vars.APX_EXPECTED_PUBLISHER }}
+      APX_SIGNING_ENDPOINT: ${{ vars.APX_SIGNING_ENDPOINT }}
+      APX_SIGNING_ACCOUNT: ${{ vars.APX_SIGNING_ACCOUNT }}
+      APX_CERTIFICATE_PROFILE: ${{ vars.APX_CERTIFICATE_PROFILE }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run current checks
+        shell: pwsh
+        run: |
+          npm run lint
+          npm run build
+          npm run desktop:check
+          npm run test:clips
+          npm run test:overlay
+          npm run test:roadmap
+          npm run test:windows-release
+          npm run test:windows-installer
+          npm audit --omit=dev
+      - name: Sign in to Azure with workload identity
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Install Artifact Signing tools and prepare metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Join-Path $env:RUNNER_TEMP 'ArtifactSigningClientTools.msi'
+          Invoke-WebRequest -Uri 'https://download.microsoft.com/download/70ad2c3b-761f-4aa9-a9de-e7405aa2b4c1/ArtifactSigningClientTools.msi' -OutFile $msi
+          $msiSignature = Get-AuthenticodeSignature -LiteralPath $msi
+          if ($msiSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $msiSignature.SignerCertificate.Subject -notmatch 'Microsoft') { throw 'The Artifact Signing tools installer did not have a valid Microsoft signature.' }
+          $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/I', $msi, '/quiet')
+          if ($install.ExitCode -ne 0) { throw "Artifact Signing tools installation failed with exit code $($install.ExitCode)." }
+          Remove-Item -LiteralPath $msi -Force
+
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signTools = Get-ChildItem -LiteralPath $sdkRoot -Filter 'signtool.exe' -File -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | ForEach-Object {
+            $sdkVersionText = $_.Directory.Parent.Name
+            $sdkVersion = $null
+            if ([version]::TryParse($sdkVersionText, [ref]$sdkVersion)) {
+              [pscustomobject]@{ Path = $_.FullName; Version = $sdkVersion }
+            }
+          } | Where-Object { $_.Version -ge [version]'10.0.2261.755' -and $_.Version.Build -ne 20348 } | Sort-Object Version -Descending
+          if (-not $signTools) { throw 'A compatible Windows SDK SignTool (10.0.2261.755 or later) was not found.' }
+          $dlib = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\ArtifactSigningClientTools\bin\Azure.CodeSigning.Dlib.dll'
+          if (-not (Test-Path -LiteralPath $dlib -PathType Leaf)) { throw 'The Azure Artifact Signing dlib was not installed.' }
+          $metadataPath = Join-Path $env:RUNNER_TEMP 'apx-artifact-signing.json'
+          $metadata = @{
+            Endpoint = $env:APX_SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:APX_SIGNING_ACCOUNT
+            CertificateProfileName = $env:APX_CERTIFICATE_PROFILE
+            CorrelationId = "APX-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+            ExcludeCredentials = @('EnvironmentCredential', 'WorkloadIdentityCredential', 'ManagedIdentityCredential', 'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential', 'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential')
+          }
+          if ([string]::IsNullOrWhiteSpace($env:APX_EXPECTED_PUBLISHER) -or $env:APX_EXPECTED_PUBLISHER -match '^(replace|placeholder|<)') { throw 'Set the exact validated certificate subject in APX_EXPECTED_PUBLISHER.' }
+          foreach ($value in @($metadata.Endpoint, $metadata.CodeSigningAccountName, $metadata.CertificateProfileName)) { if ([string]::IsNullOrWhiteSpace($value) -or $value -match '^(replace|placeholder|<)') { throw 'Configure real Artifact Signing account values in the protected windows-signing environment.' } }
+          [System.IO.File]::WriteAllText($metadataPath, ($metadata | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+          "APX_SIGNTOOL_PATH=$($signTools[0].Path)" >> $env:GITHUB_ENV
+          "APX_SIGNING_DLIB_PATH=$dlib" >> $env:GITHUB_ENV
+          "APX_SIGNING_METADATA_PATH=$metadataPath" >> $env:GITHUB_ENV
+          "APX_DESKTOP_VERSION=${{ needs.validate.outputs.version }}" >> $env:GITHUB_ENV
+      - name: Build the signed Windows installer
+        run: npm run desktop:package:win:production
+      - name: Verify publisher identity, Authenticode signatures, and timestamps
+        shell: pwsh
+        run: ./scripts/verify-windows-signature.ps1 -Version '${{ needs.validate.outputs.version }}' -ExpectedPublisher $env:APX_EXPECTED_PUBLISHER -SignToolPath $env:APX_SIGNTOOL_PATH
+      - name: Export verified publisher identity
+        id: signing-output
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:APX_EXPECTED_PUBLISHER) -or $env:APX_EXPECTED_PUBLISHER -match '[\r\n]') { throw 'The verified publisher subject is invalid.' }
+          "publisher=$env:APX_EXPECTED_PUBLISHER" >> $env:GITHUB_OUTPUT
+      - name: Generate checksums and verified release metadata
+        env:
+          APX_SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
+        run: node scripts/create-windows-release-assets.mjs '${{ needs.validate.outputs.version }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: apx-windows-release-${{ needs.validate.outputs.version }}
+          if-no-files-found: error
+          path: |
+            release/APX-${{ needs.validate.outputs.version }}-win-x64.exe
+            release/APX-${{ needs.validate.outputs.version }}-win-x64.__uninstaller.exe
+            release/SHA256SUMS.txt
+            release/apx-windows-release.json
+            release/release-notes.md
+            release/signature-verification.json
+            release/win-unpacked/APX.exe
+
+  draft-release:
+    needs: [validate, sign-and-verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apx-windows-release-${{ needs.validate.outputs.version }}
+          path: release-assets
+      - name: Verify signed release bundle before creating draft
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          APX_EXPECTED_PUBLISHER: ${{ needs.sign-and-verify.outputs.publisher }}
+        run: |
+          set -euo pipefail
+          manifest=release-assets/apx-windows-release.json
+          installer="release-assets/APX-${RELEASE_VERSION}-win-x64.exe"
+          [[ -s "$manifest" && -s "$installer" && -s release-assets/SHA256SUMS.txt && -s release-assets/release-notes.md ]]
+          [[ "$(jq -r '.version' "$manifest")" == "$RELEASE_VERSION" ]]
+          [[ "$(jq -r '.tagName' "$manifest")" == "$RELEASE_TAG" ]]
+          [[ "$(jq -r '.verified' "$manifest")" == "true" && "$(jq -r '.signatureVerified' "$manifest")" == "true" && "$(jq -r '.timestamped' "$manifest")" == "true" ]]
+          [[ "$(jq -r '.publisher' "$manifest")" == "$APX_EXPECTED_PUBLISHER" ]]
+          hash="$(sha256sum "$installer" | cut -d ' ' -f 1)"
+          [[ "$hash" == "$(jq -r '.sha256' "$manifest")" ]]
+          [[ "$(stat -c '%s' "$installer")" == "$(jq -r '.sizeBytes' "$manifest")" ]]
+          grep -Fq "$hash  $(basename "$installer")" release-assets/SHA256SUMS.txt
+          grep -Fq '<!-- APX_WINDOWS_RELEASE_MANIFEST:' release-assets/release-notes.md
+      - name: Create a verified draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "release-assets/APX-${RELEASE_VERSION}-win-x64.exe" \
+            release-assets/SHA256SUMS.txt \
+            release-assets/apx-windows-release.json \
+            --verify-tag --draft \
+            --title "APX Desktop ${RELEASE_VERSION}" \
+            --notes-file release-assets/release-notes.md
+
+  publish:
+    needs: [validate, draft-release]
+    runs-on: windows-2022
+    timeout-minutes: 20
+    environment: windows-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: apx-windows-release-${{ needs.validate.outputs.version }}
+          path: release
+      - name: Reverify signed files before publishing
+        shell: pwsh
+        env:
+          APX_EXPECTED_PUBLISHER: ${{ vars.APX_EXPECTED_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signTool = Get-ChildItem -LiteralPath $sdkRoot -Filter 'signtool.exe' -File -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | ForEach-Object {
+            $sdkVersion = $null
+            if ([version]::TryParse($_.Directory.Parent.Name, [ref]$sdkVersion)) { [pscustomobject]@{ Path = $_.FullName; Version = $sdkVersion } }
+          } | Where-Object { $_.Version -ge [version]'10.0.2261.755' -and $_.Version.Build -ne 20348 } | Sort-Object Version -Descending | Select-Object -First 1
+          if (-not $signTool) { throw 'A compatible Windows SDK SignTool was not found on the release runner.' }
+          ./scripts/verify-windows-signature.ps1 -Version '${{ needs.validate.outputs.version }}' -ExpectedPublisher $env:APX_EXPECTED_PUBLISHER -SignToolPath $signTool.Path -ArtifactDirectory 'release'
+
+          $installerName = 'APX-${{ needs.validate.outputs.version }}-win-x64.exe'
+          $manifest = Get-Content -LiteralPath 'release\apx-windows-release.json' -Raw | ConvertFrom-Json
+          if ($manifest.version -ne '${{ needs.validate.outputs.version }}' -or $manifest.tagName -ne '${{ needs.validate.outputs.tag }}' -or $manifest.verified -ne $true -or $manifest.signatureVerified -ne $true -or $manifest.timestamped -ne $true -or $manifest.publisher -cne $env:APX_EXPECTED_PUBLISHER) { throw 'Verified release metadata is invalid.' }
+          $installer = Join-Path $PWD "release\$installerName"
+          $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $manifest.sha256) { throw 'Installer SHA-256 does not match release metadata.' }
+          if ((Get-Item -LiteralPath $installer).Length -ne $manifest.sizeBytes) { throw 'Installer size does not match release metadata.' }
+          $checksums = Get-Content -LiteralPath 'release\SHA256SUMS.txt' -Raw
+          if ($checksums -notmatch [regex]::Escape("$actualHash  $installerName")) { throw 'SHA256SUMS.txt does not match the signed installer.' }
+
+          $publishedAssets = Join-Path $PWD 'release-published'
+          New-Item -ItemType Directory -Path $publishedAssets -Force | Out-Null
+          gh release download '${{ needs.validate.outputs.tag }}' --dir $publishedAssets
+          if ($LASTEXITCODE -ne 0) { throw 'Could not retrieve the draft GitHub release assets for final verification.' }
+          $publishedInstaller = Join-Path $publishedAssets $installerName
+          if (-not (Test-Path -LiteralPath $publishedInstaller -PathType Leaf)) { throw 'Draft release installer asset is missing.' }
+          $publishedSignature = Get-AuthenticodeSignature -LiteralPath $publishedInstaller
+          if ($publishedSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $publishedSignature.SignerCertificate.Subject -cne $env:APX_EXPECTED_PUBLISHER -or $null -eq $publishedSignature.TimeStamperCertificate) { throw 'Draft release installer signature, publisher, or timestamp is invalid.' }
+          & $signTool.Path verify /pa /all /v $publishedInstaller
+          if ($LASTEXITCODE -ne 0) { throw 'SignTool rejected the draft release installer.' }
+          $publishedHash = (Get-FileHash -LiteralPath $publishedInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($publishedHash -ne $actualHash) { throw 'The uploaded draft installer differs from the signed build artifact.' }
+          $publishedManifest = Get-Content -LiteralPath (Join-Path $publishedAssets 'apx-windows-release.json') -Raw | ConvertFrom-Json
+          if ($publishedManifest.sha256 -ne $actualHash -or $publishedManifest.sizeBytes -ne $manifest.sizeBytes -or $publishedManifest.publisher -cne $env:APX_EXPECTED_PUBLISHER) { throw 'Published draft metadata does not match the verified installer.' }
+
+      - name: Publish verified Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          gh release edit $env:RELEASE_TAG --draft=false --latest --title "APX Desktop $env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub could not publish the verified draft release.' }

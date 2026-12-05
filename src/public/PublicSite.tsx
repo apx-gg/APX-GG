@@ -27,6 +27,7 @@ import apxMark from '../assets/apx-mark.png'
 import { Avatar } from '../components/Avatar.tsx'
 import { supabase } from '../lib/supabase.ts'
 import { APX_DESKTOP_DOWNLOADS } from './downloads.ts'
+import { formatWindowsInstallerSize, loadLatestVerifiedWindowsRelease, type VerifiedWindowsRelease } from './windowsRelease.ts'
 import './public-site.css'
 
 type WebsitePage = 'landing' | 'download'
@@ -417,7 +418,7 @@ function PlatformLinks() {
   const [preferredPlatform] = useState<Platform | null>(detectPreferredPlatform)
 
   const options: { name: string; detail: string; href: string; icon: LucideIcon; priority: Platform | 'Web'; available: boolean }[] = [
-    { name: 'Windows', detail: 'Desktop beta · x64', href: APX_DESKTOP_DOWNLOADS.windows, icon: Monitor, priority: 'Windows', available: true },
+    { name: 'Windows', detail: 'Verified desktop releases · x64', href: '/download', icon: Monitor, priority: 'Windows', available: true },
     { name: 'macOS', detail: 'Desktop installers in progress', href: '/download', icon: Apple, priority: 'macOS', available: false },
     { name: 'APX Web', detail: 'Available in your browser', href: '/app', icon: Globe, priority: 'Web', available: true },
   ]
@@ -497,6 +498,8 @@ function DownloadCard({
   edition,
   format,
   url,
+  release,
+  loading = false,
   preferred = false,
   children,
 }: {
@@ -504,6 +507,8 @@ function DownloadCard({
   edition: string
   format: '.exe' | '.dmg'
   url: string | null
+  release?: VerifiedWindowsRelease | null
+  loading?: boolean
   preferred?: boolean
   children: ReactNode
 }) {
@@ -517,8 +522,16 @@ function DownloadCard({
       <div className="public-download-card-heading"><div><h2>{platform}</h2><p>APX Desktop for {platform} · {edition}</p></div><span>{format}</span></div>
       <p className="public-download-detail">{children}</p>
       {url
-        ? <a className="public-button public-button-primary public-download-action" href={url}>Download for {platform} <ArrowDownToLine size={16} aria-hidden="true" /></a>
-        : <div className="public-coming-soon"><span className="public-coming-dot" /> Installer not available yet <small>macOS builds are being signed and notarized before release.</small></div>}
+        ? <>
+          <a className="public-button public-button-primary public-download-action" href={url} rel="noreferrer">Download for {platform} <ArrowDownToLine size={16} aria-hidden="true" /></a>
+          {release ? <div className="public-windows-release-details">
+            <p>Verified publisher · {release.publisher}</p>
+            <p>{release.version} · {formatWindowsInstallerSize(release.sizeBytes)} · Published {new Date(release.releaseDate).toLocaleDateString()}</p>
+            <p className="public-windows-release-hash">SHA-256 · {release.sha256}</p>
+            <div><a href={release.checksumsUrl} rel="noreferrer">Checksums</a><a href={release.releaseUrl} rel="noreferrer">Release notes</a></div>
+          </div> : null}
+        </>
+        : <div className="public-coming-soon"><span className="public-coming-dot" />{loading ? 'Checking for a verified Windows release…' : platform === 'Windows' ? 'No verified Windows installer is available yet.' : 'Installer not available yet'}<small>{platform === 'Windows' ? 'APX Web is available while the signed desktop release is prepared.' : 'macOS builds are being signed and notarized before release.'}</small></div>}
     </article>
   )
 }
@@ -539,8 +552,16 @@ function MobileAccessCard({ preferred = false }: { preferred?: boolean }) {
 
 function DownloadPage() {
   const [preferredPlatform] = useState<Platform | 'Mobile' | null>(detectPreferredDownloadPlatform)
+  const [windowsRelease, setWindowsRelease] = useState<VerifiedWindowsRelease | null | undefined>(undefined)
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadLatestVerifiedWindowsRelease(controller.signal)
+      .then(setWindowsRelease)
+      .catch(() => setWindowsRelease(null))
+    return () => controller.abort()
+  }, [])
   const cards = [
-    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: APX_DESKTOP_DOWNLOADS.windows, detail: 'APX Desktop beta installer for 64-bit Windows.' },
+    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: windowsRelease?.downloadUrl ?? null, detail: 'APX Desktop for 64-bit Windows. Only signed releases with a verified publisher and timestamp are listed.' },
     { key: 'mac-arm', platform: 'macOS' as const, edition: 'Apple silicon', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosArm64, detail: 'APX Desktop beta for Apple silicon Macs.' },
     { key: 'mac-intel', platform: 'macOS' as const, edition: 'Intel', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosX64, detail: 'APX Desktop beta for Intel Macs.' },
   ]
@@ -549,9 +570,11 @@ function DownloadPage() {
   return (
     <main className="public-download-page">
       <section className="public-download-intro">
-        <p className="public-eyebrow">APX Desktop beta · v0.2.0</p>
+        <p className="public-eyebrow">APX Desktop · Windows x64{windowsRelease ? ` · v${windowsRelease.version}` : ''}</p>
         <h1>Your game.<br /><em>Your people. Your APX.</em></h1>
-        <p>Get the APX Desktop beta for Windows. macOS builds are in progress. APX Web is available now.</p>
+        <p>{windowsRelease
+          ? 'Download the signed APX Desktop beta for Windows. APX Web is available now.'
+          : 'Windows installer downloads appear here after signature and publisher verification. APX Web is available now.'} macOS builds are in progress.</p>
       </section>
       <section className={`public-download-grid${preferredPlatform === 'Mobile' ? ' is-mobile-first' : ''}`} aria-label="APX downloads">
         {orderedCards.map((card) => <DownloadCard
@@ -560,6 +583,8 @@ function DownloadPage() {
           edition={card.edition}
           format={card.format}
           url={card.url}
+          release={card.key === 'windows' ? windowsRelease ?? null : null}
+          loading={card.key === 'windows' && windowsRelease === undefined}
           preferred={preferredPlatform === card.platform}
         >{card.detail}</DownloadCard>)}
         <MobileAccessCard preferred={preferredPlatform === 'Mobile'} />
@@ -568,6 +593,15 @@ function DownloadPage() {
         <span className="public-web-option-icon"><Globe size={20} aria-hidden="true" /></span>
         <div><p className="public-eyebrow">Ready to play now</p><h2>Open APX Web</h2><p>Use APX in your browser today.</p></div>
         <a className="public-button public-button-secondary" href="/app">Open APX Web <ArrowUpRight size={16} aria-hidden="true" /></a>
+      </section>
+      <section className="public-download-security" aria-labelledby="public-download-security-heading">
+        <span className="public-download-security-icon"><ShieldCheck size={19} aria-hidden="true" /></span>
+        <div>
+          <p className="public-eyebrow">Windows security</p>
+          <h2 id="public-download-security-heading">Download APX from an official source.</h2>
+          <p>Our release workflow checks the installer signature, publisher, timestamp, and checksum before publication. A valid signature may not immediately establish Windows SmartScreen reputation. Keep Windows security protections enabled.</p>
+          <a href="https://www.microsoft.com/en-us/wdsi/filesubmission" rel="noreferrer">Report a suspected Microsoft false positive <ArrowUpRight size={13} aria-hidden="true" /></a>
+        </div>
       </section>
     </main>
   )

@@ -18,7 +18,10 @@
     "desktop:package": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --publish never",
     "desktop:package:current": "npm run desktop:package",
     "desktop:package:mac": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --mac dmg --arm64 --publish never && electron-builder --mac dmg --x64 --publish never",
-    "desktop:package:win": "npm run build && npm run desktop:check && node scripts/build-electron.mjs && electron-builder --win nsis --x64 --publish never"
+    "desktop:package:win": "node scripts/package-windows.mjs development",
+    "desktop:package:win:production": "node scripts/package-windows.mjs production",
+    "test:windows-release": "node --experimental-strip-types --test tests/windows-release.test.ts",
+    "test:windows-installer": "node --experimental-strip-types --test tests/windows-installer.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

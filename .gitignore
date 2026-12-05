@@ -12,7 +12,12 @@ dist
 dist-ssr
 electron-dist
 release
+build/installerSidebar.bmp
+build/windows-installer.generated.nsh
 *.local
+.env
+.env.*
+!.env.*.example
 
 # Editor directories and files
 .vscode/*

@@ -1,0 +1,84 @@
+import { spawnSync } from 'node:child_process'
+import { accessSync, constants, readFileSync } from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
+
+const mode = process.argv[2] ?? 'development'
+if (mode !== 'development' && mode !== 'production') {
+  throw new Error('Choose either development or production packaging mode.')
+}
+
+const packageJson = JSON.parse(readFileSync('package.json', 'utf8'))
+const version = packageJson.desktopVersion
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
+  throw new Error('package.json must define a valid desktopVersion before packaging.')
+}
+
+const environment = {
+  ...process.env,
+  APX_SIGNING_MODE: mode,
+  APX_DESKTOP_VERSION: version,
+}
+
+function requiredValue(label, value) {
+  if (!value || /^(?:replace|placeholder|<)/i.test(value)) {
+    throw new Error(`Production Windows signing requires ${label}. Configure the protected signing environment.`)
+  }
+}
+
+function requireFile(label, value) {
+  requiredValue(label, value)
+  try {
+    accessSync(value, constants.R_OK)
+  } catch {
+    throw new Error(`Production Windows signing could not read ${label}.`)
+  }
+}
+
+if (mode === 'production') {
+  if (process.platform !== 'win32') throw new Error('Production Windows signing must run on a Windows machine.')
+
+  for (const name of [
+    'APX_EXPECTED_PUBLISHER', 'APX_SIGNING_ENDPOINT', 'APX_SIGNING_ACCOUNT', 'APX_CERTIFICATE_PROFILE',
+  ]) requiredValue(name, environment[name])
+
+  requireFile('APX_SIGNTOOL_PATH', environment.APX_SIGNTOOL_PATH)
+  requireFile('APX_SIGNING_DLIB_PATH', environment.APX_SIGNING_DLIB_PATH)
+  requireFile('APX_SIGNING_METADATA_PATH', environment.APX_SIGNING_METADATA_PATH)
+
+  const metadata = JSON.parse(readFileSync(environment.APX_SIGNING_METADATA_PATH, 'utf8'))
+  if (metadata.Endpoint !== environment.APX_SIGNING_ENDPOINT
+    || metadata.CodeSigningAccountName !== environment.APX_SIGNING_ACCOUNT
+    || metadata.CertificateProfileName !== environment.APX_CERTIFICATE_PROFILE) {
+    throw new Error('Artifact Signing metadata does not match the protected signing environment.')
+  }
+}
+
+function run(command, args) {
+  const result = spawnSync(command, args, {
+    cwd: process.cwd(),
+    env: environment,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) process.exit(result.status ?? 1)
+}
+
+run(process.execPath, ['scripts/prepare-windows-installer.mjs', mode])
+
+const windowsConfig = mode === 'production'
+  ? 'electron-builder.windows-production.cjs'
+  : 'electron-builder.windows-development.cjs'
+
+console.info(mode === 'production'
+  ? `Building signed APX Desktop for Windows ${version}.`
+  : `Building an explicitly unsigned APX Desktop development installer for Windows ${version}.`)
+
+run('npm', ['run', 'build'])
+run('npm', ['run', 'desktop:check'])
+run(process.execPath, ['scripts/build-electron.mjs'])
+run(path.join('node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder'), [
+  '--config', windowsConfig,
+  '--win', 'nsis', '--x64', '--publish', 'never',
+])

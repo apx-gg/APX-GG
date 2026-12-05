@@ -22,6 +22,29 @@ const mimeTypes: Record<string, string> = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 }
+const appContentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self' https: wss:",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data: https:",
+  "media-src 'self' data: blob: https:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self' https:",
+  "frame-ancestors 'none'",
+].join('; ')
+
+function responseHeaders(contentType: string) {
+  const headers: Record<string, string> = {
+    'content-type': contentType,
+    'x-content-type-options': 'nosniff',
+  }
+  if (contentType.startsWith('text/html')) headers['content-security-policy'] = appContentSecurityPolicy
+  return headers
+}
 
 export function registerAppProtocol() {
   app.whenReady().then(() => {
@@ -48,14 +71,15 @@ export function registerAppProtocol() {
         if (path.extname(resolvedPath) === '.html') {
           bytes = Buffer.from(bytes.toString('utf8').replace('<head>', '<head><base href="apx://app/">'))
         }
-        return new Response(bytes, { headers: { 'content-type': mimeTypes[path.extname(resolvedPath)] ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' } })
+        const contentType = mimeTypes[path.extname(resolvedPath)] ?? 'application/octet-stream'
+        return new Response(bytes, { headers: responseHeaders(contentType) })
       } catch {
         // BrowserRouter routes fall back to the packaged Vite entry point.
         if (path.extname(relativePath)) return new Response('Not found', { status: 404 })
         resolvedPath = path.join(root, 'index.html')
         try {
           const html = (await readFile(resolvedPath)).toString('utf8').replace('<head>', '<head><base href="apx://app/">')
-          return new Response(html, { headers: { 'content-type': mimeTypes['.html'], 'x-content-type-options': 'nosniff' } })
+          return new Response(html, { headers: responseHeaders(mimeTypes['.html']) })
         } catch {
           return new Response('APX renderer could not be loaded', { status: 500 })
         }
