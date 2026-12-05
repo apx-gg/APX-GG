@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   ScanSearch,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Users,
@@ -36,6 +37,8 @@ type Platform = 'Windows' | 'macOS'
 type PublicAccount = { username: string; displayName: string; avatarUrl: string | null }
 type HeroFeature = { label: string; href?: string; icon: LucideIcon; comingSoon?: boolean }
 const COPYRIGHT_YEAR = new Date().getFullYear()
+const WINDOWS_TEST_BUILD_URL = 'https://vfv9ii3pjkaeot1t.public.blob.vercel-storage.com/downloads/APX-0.2.0-win-x64-unsigned-development.exe?download=1'
+const WINDOWS_TEST_BUILD_SIZE = 131_646_814
 
 function detectPreferredPlatform(): Platform | null {
   if (typeof navigator === 'undefined') return null
@@ -498,48 +501,73 @@ function DownloadCard({
   edition,
   format,
   url,
-  developmentUrl,
-  release,
-  loading = false,
-  preferred = false,
   children,
 }: {
   platform: Platform
   edition: string
   format: '.exe' | '.dmg'
   url: string | null
-  developmentUrl?: string | null
-  release?: VerifiedWindowsRelease | null
-  loading?: boolean
-  preferred?: boolean
   children: ReactNode
 }) {
   const Icon = platform === 'Windows' ? Monitor : Apple
   return (
-    <article className={`public-download-card${preferred ? ' is-prioritized' : ''}`}>
+    <article className="public-download-card">
       <div className="public-download-card-top">
         <span className="public-download-icon"><Icon size={23} strokeWidth={1.6} aria-hidden="true" /></span>
-        {preferred ? <span className="public-recommended">For your device</span> : null}
       </div>
       <div className="public-download-card-heading"><div><h2>{platform}</h2><p>APX Desktop for {platform} · {edition}</p></div><span>{format}</span></div>
       <p className="public-download-detail">{children}</p>
       {url
         ? <>
           <a className="public-button public-button-primary public-download-action" href={url} rel="noreferrer">Download for {platform} <ArrowDownToLine size={16} aria-hidden="true" /></a>
-          {release ? <div className="public-windows-release-details">
+        </>
+        : <div className="public-coming-soon"><span className="public-coming-dot" />Installer not available yet.<small>APX Desktop for macOS is being signed and notarized before release.</small></div>}
+    </article>
+  )
+}
+
+function WindowsDownloadFeature({ release, loading }: { release: VerifiedWindowsRelease | null; loading: boolean }) {
+  const version = release?.version ?? '0.2.0'
+  const size = release?.sizeBytes ?? WINDOWS_TEST_BUILD_SIZE
+  const downloadUrl = release?.downloadUrl ?? WINDOWS_TEST_BUILD_URL
+
+  return (
+    <section className={`public-windows-featured-download${release ? ' is-verified' : ''}`} aria-labelledby="public-windows-download-title">
+      <div className="public-windows-download-copy">
+        <p className="public-eyebrow">APX DESKTOP <span>·</span> WINDOWS X64</p>
+        <span className={`public-windows-download-status${release ? ' is-verified' : ''}`}>
+          {release ? 'VERIFIED RELEASE' : 'BETA · UNSIGNED TEST BUILD'}
+        </span>
+        <h2 id="public-windows-download-title">Download APX Desktop</h2>
+        <p className="public-windows-download-description">
+          {release
+            ? 'The signed APX Desktop beta is ready for Windows 10 and 11.'
+            : loading
+              ? 'We’re checking for a signed release. The Windows test installer is ready to download below.'
+              : 'Get the Windows beta installer while production signing is being prepared.'}
+        </p>
+        <div className="public-windows-download-meta" aria-label="Installer details">
+          <span><Monitor size={14} aria-hidden="true" />Windows 10 &amp; 11</span><span>x64</span><span>v{version}</span><span>{formatWindowsInstallerSize(size)}</span>
+        </div>
+        {downloadUrl
+          ? <a className="public-button public-button-primary public-windows-download-button" href={downloadUrl} rel="noreferrer">Download Windows installer <ArrowDownToLine size={17} aria-hidden="true" /></a>
+          : <span className="public-windows-download-pending">Installer temporarily unavailable.</span>}
+        {release
+          ? <div className="public-windows-release-details">
             <p>Verified publisher · {release.publisher}</p>
             <p>{release.version} · {formatWindowsInstallerSize(release.sizeBytes)} · Published {new Date(release.releaseDate).toLocaleDateString()}</p>
             <p className="public-windows-release-hash">SHA-256 · {release.sha256}</p>
             <div><a href={release.checksumsUrl} rel="noreferrer">Checksums</a><a href={release.releaseUrl} rel="noreferrer">Release notes</a></div>
-          </div> : null}
-        </>
-        : <div className="public-coming-soon"><span className="public-coming-dot" />{loading ? 'Checking for a verified Windows release…' : platform === 'Windows' ? 'No verified Windows installer is available yet.' : 'Installer not available yet'}<small>{platform === 'Windows' ? 'APX Web is available while the signed desktop release is prepared.' : 'macOS builds are being signed and notarized before release.'}</small>
-          {platform === 'Windows' && developmentUrl ? <div className="public-windows-development-download">
-            <a className="public-button public-button-secondary public-download-action" href={developmentUrl} rel="noreferrer">Download unsigned test build <ArrowDownToLine size={15} aria-hidden="true" /></a>
-            <small>Unsigned development installer for testing. Windows may show an unverified publisher warning.</small>
-          </div> : null}
-        </div>}
-    </article>
+          </div>
+          : <p className="public-windows-download-note"><ShieldAlert size={15} aria-hidden="true" /> Unsigned development installer. Windows may show an unverified publisher warning.</p>}
+      </div>
+      <div className="public-windows-download-art" aria-hidden="true">
+        <div className="public-windows-download-art-grid" />
+        <span className="public-windows-download-art-kicker">BUILT FOR YOUR SETUP</span>
+        <img src={apxMark} alt="" />
+        <span className="public-windows-download-art-version">APX DESKTOP <i /> {version}</span>
+      </div>
+    </section>
   )
 }
 
@@ -568,7 +596,6 @@ function DownloadPage() {
     return () => controller.abort()
   }, [])
   const cards = [
-    { key: 'windows', platform: 'Windows' as const, edition: 'x64 · Windows 10 and 11', format: '.exe' as const, url: windowsRelease?.downloadUrl ?? null, developmentUrl: 'https://vfv9ii3pjkaeot1t.public.blob.vercel-storage.com/downloads/APX-0.2.0-win-x64-unsigned-development.exe?download=1', detail: 'APX Desktop for 64-bit Windows. Only signed releases with a verified publisher and timestamp are listed.' },
     { key: 'mac-arm', platform: 'macOS' as const, edition: 'Apple silicon', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosArm64, detail: 'APX Desktop beta for Apple silicon Macs.' },
     { key: 'mac-intel', platform: 'macOS' as const, edition: 'Intel', format: '.dmg' as const, url: APX_DESKTOP_DOWNLOADS.macosX64, detail: 'APX Desktop beta for Intel Macs.' },
   ]
@@ -577,25 +604,28 @@ function DownloadPage() {
   return (
     <main className="public-download-page">
       <section className="public-download-intro">
-        <p className="public-eyebrow">APX Desktop · Windows x64{windowsRelease ? ` · v${windowsRelease.version}` : ''}</p>
-        <h1>Your game.<br /><em>Your people. Your APX.</em></h1>
+        <p className="public-eyebrow">DOWNLOAD APX</p>
+        <h1>Get APX.<br /><em>Find your people.</em></h1>
         <p>{windowsRelease
-          ? 'Download the signed APX Desktop beta for Windows. APX Web is available now.'
-          : 'Windows installer downloads appear here after signature and publisher verification. APX Web is available now.'} macOS builds are in progress.</p>
+          ? 'Install APX Desktop on Windows, or start now in your browser.'
+          : 'The APX Windows beta is ready to try. You can also start now in your browser.'} macOS builds are in progress.</p>
       </section>
-      <section className={`public-download-grid${preferredPlatform === 'Mobile' ? ' is-mobile-first' : ''}`} aria-label="APX downloads">
+      <WindowsDownloadFeature release={windowsRelease ?? null} loading={windowsRelease === undefined} />
+      <section className="public-download-options" aria-labelledby="public-download-options-heading">
+        <header className="public-download-options-heading">
+          <div><p className="public-eyebrow">MORE WAYS TO PLAY</p><h2 id="public-download-options-heading">Choose your setup</h2></div>
+          <p>APX Web works on desktop and mobile. Native macOS builds are in progress.</p>
+        </header>
+        <div className={`public-download-grid${preferredPlatform === 'Mobile' ? ' is-mobile-first' : ''}`} aria-label="APX downloads">
         {orderedCards.map((card) => <DownloadCard
           key={card.key}
           platform={card.platform}
           edition={card.edition}
           format={card.format}
           url={card.url}
-          developmentUrl={'developmentUrl' in card ? card.developmentUrl : null}
-          release={card.key === 'windows' ? windowsRelease ?? null : null}
-          loading={card.key === 'windows' && windowsRelease === undefined}
-          preferred={preferredPlatform === card.platform}
         >{card.detail}</DownloadCard>)}
         <MobileAccessCard preferred={preferredPlatform === 'Mobile'} />
+        </div>
       </section>
       <section className="public-web-option">
         <span className="public-web-option-icon"><Globe size={20} aria-hidden="true" /></span>
@@ -606,8 +636,8 @@ function DownloadPage() {
         <span className="public-download-security-icon"><ShieldCheck size={19} aria-hidden="true" /></span>
         <div>
           <p className="public-eyebrow">Windows security</p>
-          <h2 id="public-download-security-heading">Download APX from an official source.</h2>
-          <p>Our release workflow checks the installer signature, publisher, timestamp, and checksum before publication. A valid signature may not immediately establish Windows SmartScreen reputation. Keep Windows security protections enabled.</p>
+          <h2 id="public-download-security-heading">Windows release signing is in progress.</h2>
+          <p>The available test build is unsigned. Production releases will be listed here after their publisher signature, timestamp, and checksum are verified. Keep Windows security protections enabled.</p>
           <a href="https://www.microsoft.com/en-us/wdsi/filesubmission" rel="noreferrer">Report a suspected Microsoft false positive <ArrowUpRight size={13} aria-hidden="true" /></a>
         </div>
       </section>
