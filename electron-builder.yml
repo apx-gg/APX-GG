@@ -15,6 +15,12 @@ mac:
     - target: dmg
 dmg:
   title: "${productName} ${version}"
+  background: build/background.png
+  iconSize: 80
+  iconTextSize: 12
+  window:
+    width: 540
+    height: 380
   contents:
     - x: 130
       y: 220
@@ -34,7 +40,7 @@ nsis:
   oneClick: false
   perMachine: false
   allowElevation: true
-  allowToChangeInstallationDirectory: true
+  allowToChangeInstallationDirectory: false
   createDesktopShortcut: true
   createStartMenuShortcut: false
   runAfterFinish: true

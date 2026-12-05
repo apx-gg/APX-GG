@@ -1,19 +1,106 @@
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+!include "WordFunc.nsh"
+!insertmacro VersionCompare
 
 !ifndef BUILD_UNINSTALLER
+Var APXAdvancedRequested
+Var APXAdvancedCheckbox
 Var APXOptionsDialog
-!endif
-!ifndef BUILD_UNINSTALLER
 Var APXDesktopShortcutCheckbox
 Var APXStartMenuShortcutCheckbox
 Var APXStartupCheckbox
+Var APXInstallAllUsersCheckbox
+Var APXInstallDirectoryInput
+Var APXBrowseButton
+Var APXInstallDirectory
+Var APXDefaultUserDirectory
+Var APXInstallAllUsersChoice
 Var APXDesktopShortcutChoice
 Var APXStartMenuShortcutChoice
 Var APXStartupChoice
+Var APXWelcomeHeadline
+Var APXWelcomeSubheading
+Var APXWelcomeInstallNote
+Var APXInstallDirectoryLabel
+Var APXSpaceLabel
+Var APXWelcomeHeadlineFont
+Var APXWelcomeSubheadingFont
+Var APXFinishTitleFont
+Var APXInstalledVersion
+Var APXInstalledNoBuild
+Var APXCurrentNoBuild
+Var APXInstalledCore
+Var APXCurrentCore
+Var APXInstalledPrerelease
+Var APXCurrentPrerelease
+Var APXBlockVersionInstall
+Var APXRequiredSpaceKB
+Var APXRequiredSpaceMB
+Var APXAvailableSpaceMB
+Var APXSpaceSummary
 !endif
 
 !macro customInit
+  StrCpy $APXAdvancedRequested "0"
+  StrCpy $APXBlockVersionInstall "0"
+  ReadRegStr $APXInstalledVersion HKCU "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion"
+  ${If} $APXInstalledVersion == ""
+    ReadRegStr $APXInstalledVersion HKLM "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion"
+  ${EndIf}
+  ${If} $APXInstalledVersion != ""
+    ${WordFind} "$APXInstalledVersion" "+" "+1" $APXInstalledNoBuild
+    ${If} $APXInstalledNoBuild == "1"
+      StrCpy $APXInstalledNoBuild "$APXInstalledVersion"
+    ${EndIf}
+    ${WordFind} "${VERSION}" "+" "+1" $APXCurrentNoBuild
+    ${If} $APXCurrentNoBuild == "1"
+      StrCpy $APXCurrentNoBuild "${VERSION}"
+    ${EndIf}
+    ${WordFind} "$APXInstalledNoBuild" "-" "+1" $APXInstalledCore
+    ${If} $APXInstalledCore == "1"
+      StrCpy $APXInstalledCore "$APXInstalledNoBuild"
+      StrCpy $APXInstalledPrerelease ""
+    ${Else}
+      StrLen $1 $APXInstalledCore
+      IntOp $1 $1 + 1
+      StrCpy $APXInstalledPrerelease $APXInstalledNoBuild "" $1
+    ${EndIf}
+    ${WordFind} "$APXCurrentNoBuild" "-" "+1" $APXCurrentCore
+    ${If} $APXCurrentCore == "1"
+      StrCpy $APXCurrentCore "$APXCurrentNoBuild"
+      StrCpy $APXCurrentPrerelease ""
+    ${Else}
+      StrLen $1 $APXCurrentCore
+      IntOp $1 $1 + 1
+      StrCpy $APXCurrentPrerelease $APXCurrentNoBuild "" $1
+    ${EndIf}
+    ${VersionCompare} "$APXInstalledCore" "$APXCurrentCore" $0
+    ${If} $0 == "1"
+      StrCpy $APXBlockVersionInstall "1"
+    ${ElseIf} $0 == "0"
+      ${If} $APXInstalledCore == $APXInstalledNoBuild
+      ${AndIf} $APXCurrentCore != $APXCurrentNoBuild
+        StrCpy $APXBlockVersionInstall "1"
+      ${ElseIf} $APXInstalledCore != $APXInstalledNoBuild
+      ${AndIf} $APXCurrentCore != $APXCurrentNoBuild
+      ${AndIf} $APXInstalledPrerelease != $APXCurrentPrerelease
+        StrCpy $APXBlockVersionInstall "1"
+      ${EndIf}
+    ${EndIf}
+    ${If} $APXBlockVersionInstall == "1"
+      MessageBox MB_ICONSTOP|MB_OK "APX $APXInstalledVersion is already installed. This installer is ${VERSION}. To avoid replacing it with an older or ambiguously ordered prerelease, download a newer APX version."
+      Quit
+    ${EndIf}
+  ${EndIf}
+
+  StrCpy $APXInstallDirectory "$INSTDIR"
+  StrCpy $APXDefaultUserDirectory "$INSTDIR"
+  StrCpy $APXInstallAllUsersChoice "0"
+  ${If} $hasPerMachineInstallation == "1"
+    StrCpy $APXInstallAllUsersChoice "1"
+  ${EndIf}
+
   StrCpy $APXDesktopShortcutChoice "0"
   StrCpy $APXStartupChoice "0"
   StrCpy $APXStartMenuShortcutChoice "1"
@@ -46,59 +133,290 @@ Var APXStartupChoice
       StrCpy $APXStartupChoice "1"
     ${EndIf}
   ${EndIf}
+
+  ${If} ${UAC_IsInnerInstance}
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "AdvancedRequested"
+    StrCpy $APXAdvancedRequested $0
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "InstallDirectory"
+    ${If} $0 != ""
+      StrCpy $APXInstallDirectory $0
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "DesktopShortcut"
+    ${If} $0 == "1"
+    ${OrIf} $0 == "0"
+      StrCpy $APXDesktopShortcutChoice $0
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "StartMenuShortcut"
+    ${If} $0 == "1"
+    ${OrIf} $0 == "0"
+      StrCpy $APXStartMenuShortcutChoice $0
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "Startup"
+    ${If} $0 == "1"
+    ${OrIf} $0 == "0"
+      StrCpy $APXStartupChoice $0
+    ${EndIf}
+    ReadRegStr $0 HKCU "Software\APX\InstallerPending" "AllUsers"
+    StrCpy $APXInstallAllUsersChoice $0
+    DeleteRegKey HKCU "Software\APX\InstallerPending"
+  ${Else}
+    DeleteRegKey HKCU "Software\APX\InstallerPending"
+  ${EndIf}
 !macroend
+
+!ifndef BUILD_UNINSTALLER
+!macro customInstallMode
+  # Keep machine-wide upgrades in machine scope; new installs default to the current user.
+  ${If} $APXInstallAllUsersChoice == "1"
+    ${If} $APXAdvancedRequested == "1"
+      WriteRegStr HKCU "Software\APX\InstallerPending" "AdvancedRequested" $APXAdvancedRequested
+      WriteRegStr HKCU "Software\APX\InstallerPending" "InstallDirectory" $APXInstallDirectory
+      WriteRegStr HKCU "Software\APX\InstallerPending" "DesktopShortcut" $APXDesktopShortcutChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "StartMenuShortcut" $APXStartMenuShortcutChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "Startup" $APXStartupChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "AllUsers" $APXInstallAllUsersChoice
+    ${EndIf}
+    StrCpy $isForceMachineInstall "1"
+  ${ElseIf} $hasPerMachineInstallation == "1"
+    ${If} $APXAdvancedRequested == "1"
+      WriteRegStr HKCU "Software\APX\InstallerPending" "AdvancedRequested" $APXAdvancedRequested
+      WriteRegStr HKCU "Software\APX\InstallerPending" "InstallDirectory" $APXInstallDirectory
+      WriteRegStr HKCU "Software\APX\InstallerPending" "DesktopShortcut" $APXDesktopShortcutChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "StartMenuShortcut" $APXStartMenuShortcutChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "Startup" $APXStartupChoice
+      WriteRegStr HKCU "Software\APX\InstallerPending" "AllUsers" "1"
+    ${EndIf}
+    StrCpy $isForceMachineInstall "1"
+  ${Else}
+    StrCpy $isForceCurrentInstall "1"
+  ${EndIf}
+!macroend
+!endif
 
 !macro customWelcomePage
-  !insertmacro skipPageIfUpdated
-  !define MUI_WELCOMEPAGE_TITLE "Your game. Your people."
-  !define MUI_WELCOMEPAGE_TEXT "A new home for the way you play.$\r$\n$\r$\nAPX Desktop version ${VERSION}.$\r$\n@APX_PUBLISHER_LINE@"
+  !define MUI_BGCOLOR "0B0B0D"
+  !define MUI_TEXTCOLOR "F4F4F5"
+  !define MUI_WELCOMEPAGE_TITLE "Welcome to APX"
+  !define MUI_WELCOMEPAGE_TEXT "Your game. Your people.$\r$\nA new home for the way you play.$\r$\n$\r$\nAPX Desktop ${VERSION}.$\r$\n@APX_PUBLISHER_LINE@"
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE APXWelcomePagePre
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW APXWelcomePageShow
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE APXWelcomePageLeave
+  !define MUI_PAGE_CUSTOMFUNCTION_DESTROYED APXWelcomePageDestroyed
   !insertmacro MUI_PAGE_WELCOME
-!macroend
-
-!macro customPageAfterChangeDir
+  # Advanced settings are only part of the path when the welcome option is checked.
   PageEx custom
     PageCallbacks APXOptionsPageInit APXOptionsPageLeave
     Caption " "
   PageExEnd
 !macroend
 
+!macro customPageAfterChangeDir
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE APXApplyInstallOptions
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW APXProgressPageShow
+  !define MUI_INSTFILESPAGE_COLORS "F4F4F5 0B0B0D"
+!macroend
+
+!macro customFinishPage
+  !define MUI_FINISHPAGE_TITLE "You're all set."
+  !define MUI_FINISHPAGE_TEXT "Your new home for gaming is ready."
+  !define MUI_FINISHPAGE_BUTTON "Enter APX"
+  !define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_TEXT "Enter APX now"
+  !define MUI_FINISHPAGE_RUN_FUNCTION "APXStartApp"
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW APXFinishPageShow
+  !insertmacro MUI_PAGE_FINISH
+!macroend
+
 !macro customHeader
   !ifndef BUILD_UNINSTALLER
+  Function APXWelcomePagePre
+    ${If} ${isUpdated}
+      Abort
+    ${EndIf}
+    ${If} ${UAC_IsInnerInstance}
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Function APXWelcomePageShow
+    SetCtlColors $mui.WelcomePage.Title "F4F4F5" "0B0B0D"
+    SetCtlColors $mui.WelcomePage.Text "A1A1AA" "0B0B0D"
+    CreateFont $APXWelcomeHeadlineFont "Segoe UI" "18" "700"
+    CreateFont $APXWelcomeSubheadingFont "Segoe UI" "9" "400"
+    SendMessage $mui.WelcomePage.Title ${WM_SETTEXT} 0 "STR:WELCOME TO APX"
+    SendMessage $mui.WelcomePage.Title ${WM_SETFONT} $APXWelcomeSubheadingFont 0
+    ShowWindow $mui.WelcomePage.Text ${SW_HIDE}
+    ${NSD_CreateLabel} 120u 48u 195u 29u "Your game. Your people."
+    Pop $APXWelcomeHeadline
+    SetCtlColors $APXWelcomeHeadline "F4F4F5" "0B0B0D"
+    SendMessage $APXWelcomeHeadline ${WM_SETFONT} $APXWelcomeHeadlineFont 0
+    ${NSD_CreateLabel} 120u 82u 195u 28u "A new home for the way you play."
+    Pop $APXWelcomeSubheading
+    SetCtlColors $APXWelcomeSubheading "A1A1AA" "0B0B0D"
+    SendMessage $APXWelcomeSubheading ${WM_SETFONT} $APXWelcomeSubheadingFont 0
+    ${NSD_CreateLabel} 120u 119u 195u 15u "PER-USER BY DEFAULT"
+    Pop $APXWelcomeInstallNote
+    SetCtlColors $APXWelcomeInstallNote "E11D48" "0B0B0D"
+    ${NSD_CreateCheckbox} 120u 153u 195u 18u "Show installation options"
+    Pop $APXAdvancedCheckbox
+    SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:Install APX"
+  FunctionEnd
+
+  Function APXWelcomePageLeave
+    SendMessage $APXAdvancedCheckbox ${BM_GETCHECK} 0 0 $0
+    ${If} $0 == ${BST_CHECKED}
+      StrCpy $APXAdvancedRequested "1"
+    ${Else}
+      StrCpy $APXAdvancedRequested "0"
+    ${EndIf}
+  FunctionEnd
+
+  Function APXWelcomePageDestroyed
+    System::Call 'gdi32::DeleteObject(p $APXWelcomeHeadlineFont)i.r0'
+    System::Call 'gdi32::DeleteObject(p $APXWelcomeSubheadingFont)i.r0'
+  FunctionEnd
+
   Function APXOptionsPageInit
-    !insertmacro MUI_HEADER_TEXT "Installation options" "Choose optional APX shortcuts and startup behavior."
+    ${If} ${UAC_IsInnerInstance}
+      Abort
+    ${EndIf}
+    ${If} $APXAdvancedRequested != "1"
+      Abort
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "Installation options" "Customize where APX is installed and how it starts."
     nsDialogs::Create 1018
     Pop $APXOptionsDialog
     ${If} $APXOptionsDialog == error
       MessageBox MB_ICONSTOP "The APX installation options page could not be opened. Cancel setup and try again."
       Abort
     ${EndIf}
-    ${NSD_CreateLabel} 0u 0u 300u 24u "Choose which convenience options APX should use on this PC."
-    Pop $0
-    ${NSD_CreateCheckbox} 0u 34u 300u 18u "Create a desktop shortcut"
+    CreateFont $APXWelcomeSubheadingFont "Segoe UI" "9" "700"
+    ${If} $hasPerMachineInstallation == "1"
+      ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $0 != ""
+        StrCpy $APXInstallDirectory $0
+      ${EndIf}
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 0u 300u 18u "Choose an install location"
+    Pop $APXInstallDirectoryLabel
+    SetCtlColors $APXInstallDirectoryLabel "F4F4F5" "0B0B0D"
+    SendMessage $APXInstallDirectoryLabel ${WM_SETFONT} $APXWelcomeSubheadingFont 0
+    ${NSD_CreateText} 0u 21u 226u 18u "$APXInstallDirectory"
+    Pop $APXInstallDirectoryInput
+    ${NSD_CreateButton} 233u 21u 67u 18u "Browse"
+    Pop $APXBrowseButton
+    ${NSD_OnClick} $APXBrowseButton APXOptionsBrowse
+
+    StrCpy $APXRequiredSpaceKB "${ESTIMATED_SIZE}"
+    IntOp $APXRequiredSpaceMB $APXRequiredSpaceKB + 1023
+    IntOp $APXRequiredSpaceMB $APXRequiredSpaceMB / 1024
+    ${GetRoot} "$APXInstallDirectory" $0
+    ClearErrors
+    ${DriveSpace} "$0" "/D=F /S=M" $APXAvailableSpaceMB
+    ${If} ${Errors}
+      StrCpy $APXSpaceSummary "Estimated install size: $APXRequiredSpaceMB MB. Free space is unavailable."
+    ${Else}
+      StrCpy $APXSpaceSummary "Estimated install size: $APXRequiredSpaceMB MB. Free on this drive: $APXAvailableSpaceMB MB."
+    ${EndIf}
+    ${NSD_CreateCheckbox} 0u 51u 300u 18u "Create a desktop shortcut"
     Pop $APXDesktopShortcutCheckbox
     ${If} $APXDesktopShortcutChoice == "1"
       SendMessage $APXDesktopShortcutCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
-    ${NSD_CreateCheckbox} 0u 62u 300u 18u "Create a Start menu shortcut"
+    ${NSD_CreateCheckbox} 0u 75u 300u 18u "Create a Start menu shortcut"
     Pop $APXStartMenuShortcutCheckbox
     ${If} $APXStartMenuShortcutChoice == "1"
       SendMessage $APXStartMenuShortcutCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
-    ${NSD_CreateCheckbox} 0u 90u 300u 18u "Launch APX when Windows starts"
+    ${NSD_CreateCheckbox} 0u 99u 300u 18u "Launch APX when Windows starts"
     Pop $APXStartupCheckbox
     ${If} $APXStartupChoice == "1"
       SendMessage $APXStartupCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
+    ${NSD_CreateCheckbox} 0u 123u 300u 20u "Install APX for all users (requires admin)"
+    Pop $APXInstallAllUsersCheckbox
+    ${If} $APXInstallAllUsersChoice == "1"
+      SendMessage $APXInstallAllUsersCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+    ${If} $hasPerMachineInstallation == "1"
+      SendMessage $APXInstallAllUsersCheckbox ${BM_SETCHECK} ${BST_CHECKED} 0
+      EnableWindow $APXInstallAllUsersCheckbox 0
+    ${EndIf}
+    ${NSD_CreateLabel} 0u 153u 300u 28u "$APXSpaceSummary"
+    Pop $APXSpaceLabel
+    SetCtlColors $APXSpaceLabel "A1A1AA" "0B0B0D"
+    SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:Use these options"
     nsDialogs::Show
   FunctionEnd
 
   Function APXOptionsPageLeave
+    ${NSD_GetText} $APXInstallDirectoryInput $APXInstallDirectory
+    ${If} $APXInstallDirectory == ""
+      MessageBox MB_ICONEXCLAMATION|MB_OK "Choose an installation location to continue."
+      Abort
+    ${EndIf}
     SendMessage $APXDesktopShortcutCheckbox ${BM_GETCHECK} 0 0 $0
     StrCpy $APXDesktopShortcutChoice $0
     SendMessage $APXStartMenuShortcutCheckbox ${BM_GETCHECK} 0 0 $0
     StrCpy $APXStartMenuShortcutChoice $0
     SendMessage $APXStartupCheckbox ${BM_GETCHECK} 0 0 $0
     StrCpy $APXStartupChoice $0
+    SendMessage $APXInstallAllUsersCheckbox ${BM_GETCHECK} 0 0 $0
+    ${If} $0 == ${BST_CHECKED}
+      StrCpy $APXInstallAllUsersChoice "1"
+      ${If} $APXInstallDirectory == $APXDefaultUserDirectory
+        StrCpy $APXInstallDirectory "$PROGRAMFILES\${APP_FILENAME}"
+      ${EndIf}
+    ${Else}
+      StrCpy $APXInstallAllUsersChoice "0"
+    ${EndIf}
+  FunctionEnd
+
+  Function APXOptionsBrowse
+    ${NSD_GetText} $APXInstallDirectoryInput $0
+    nsDialogs::SelectFolderDialog "Select APX installation location" "$0"
+    Pop $1
+    ${If} $1 != "error"
+      ${NSD_SetText} $APXInstallDirectoryInput $1
+    ${EndIf}
+  FunctionEnd
+
+  Function APXApplyInstallOptions
+    ${If} $APXAdvancedRequested != "1"
+      Return
+    ${EndIf}
+    ${If} $APXInstallDirectory == ""
+      MessageBox MB_ICONSTOP|MB_OK "APX cannot install because the selected location is empty."
+      Abort
+    ${EndIf}
+    StrCpy $INSTDIR "$APXInstallDirectory"
+  FunctionEnd
+
+  Function APXProgressPageShow
+    SendMessage $mui.Header.Text ${WM_SETTEXT} 0 "STR:Making yourself at home."
+    SendMessage $mui.Header.SubText ${WM_SETTEXT} 0 "STR:APX Desktop is installing. Progress follows real file operations."
+    System::Call 'UXTHEME::SetWindowTheme(p $mui.InstFilesPage.ProgressBar,w" ",w" ")'
+    SendMessage $mui.InstFilesPage.ProgressBar 0x0409 0 0x00481DE1
+    SendMessage $mui.InstFilesPage.ProgressBar 0x2001 0 0x000D0B0B
+  FunctionEnd
+
+  Function APXFinishPageShow
+    CreateFont $APXFinishTitleFont "Segoe UI" "12" "700"
+    SetCtlColors $mui.FinishPage.Title "F4F4F5" "0B0B0D"
+    SetCtlColors $mui.FinishPage.Text "A1A1AA" "0B0B0D"
+    SendMessage $mui.FinishPage.Title ${WM_SETTEXT} 0 "STR:You're all set."
+    SendMessage $mui.FinishPage.Title ${WM_SETFONT} $APXFinishTitleFont 0
+    SendMessage $mui.FinishPage.Text ${WM_SETTEXT} 0 "STR:Your new home for gaming is ready."
+    SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:Enter APX"
+  FunctionEnd
+
+  Function APXStartApp
+    ${if} ${isUpdated}
+      StrCpy $1 "--updated"
+    ${else}
+      StrCpy $1 ""
+    ${endif}
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "$1"
   FunctionEnd
   !endif
 !macroend
@@ -124,6 +442,7 @@ Var APXStartupChoice
   WriteRegStr HKCU "Software\APX\Installer" "DesktopShortcut" $APXDesktopShortcutChoice
   WriteRegStr HKCU "Software\APX\Installer" "StartMenuShortcut" $APXStartMenuShortcutChoice
   WriteRegStr HKCU "Software\APX\Installer" "Startup" $APXStartupChoice
+  DeleteRegKey HKCU "Software\APX\InstallerPending"
 !macroend
 
 !macro customUnInstall
@@ -134,6 +453,6 @@ Var APXStartupChoice
 
 !macro customUnWelcomePage
   !define MUI_UNWELCOMEPAGE_TITLE "Remove APX"
-  !define MUI_UNWELCOMEPAGE_TEXT "This removes APX Desktop application files. Your APX account and cloud content are not deleted. Local application preferences are kept on this PC."
+  !define MUI_UNWELCOMEPAGE_TEXT "This removes APX Desktop application files. Your APX account and cloud content are not deleted. APX settings in this Windows profile are kept."
   !insertmacro MUI_UNPAGE_WELCOME
 !macroend

@@ -14,10 +14,14 @@ if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) {
   throw new Error('package.json must define a valid desktopVersion before packaging.')
 }
 
+const buildId = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
+const outputDirectory = process.env.APX_WINDOWS_OUTPUT_DIR ?? path.join('release', `installer-build-${buildId}`)
+
 const environment = {
   ...process.env,
   APX_SIGNING_MODE: mode,
   APX_DESKTOP_VERSION: version,
+  APX_WINDOWS_OUTPUT_DIR: outputDirectory,
 }
 
 function requiredValue(label, value) {
@@ -74,6 +78,7 @@ const windowsConfig = mode === 'production'
 console.info(mode === 'production'
   ? `Building signed APX Desktop for Windows ${version}.`
   : `Building an explicitly unsigned APX Desktop development installer for Windows ${version}.`)
+console.info(`Windows installer output directory: ${outputDirectory}`)
 
 run('npm', ['run', 'build'])
 run('npm', ['run', 'desktop:check'])

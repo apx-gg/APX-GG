@@ -79,6 +79,36 @@ const blend = (x, y, color, alpha = 1) => {
   }
 }
 
+const pointInPolygon = (x, y, vertices) => {
+  let inside = false
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i, i += 1) {
+    const [xi, yi] = vertices[i]
+    const [xj, yj] = vertices[j]
+    const intersects = (yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi
+    if (intersects) inside = !inside
+  }
+  return inside
+}
+
+const paintLogoX = (targetWidth, targetHeight, left, top, paint) => {
+  const sourcePolygons = [
+    [[438, 11], [492, 11], [664, 166], [606, 166]],
+    [[432, 166], [488, 166], [659, 11], [605, 11]],
+  ]
+  for (const sourcePolygon of sourcePolygons) {
+    const polygon = sourcePolygon.map(([x, y]) => [left + x * targetWidth / 671, top + y * targetHeight / 177])
+    const minX = Math.floor(Math.min(...polygon.map(([x]) => x)))
+    const maxX = Math.ceil(Math.max(...polygon.map(([x]) => x)))
+    const minY = Math.floor(Math.min(...polygon.map(([, y]) => y)))
+    const maxY = Math.ceil(Math.max(...polygon.map(([, y]) => y)))
+    for (let y = minY; y < maxY; y += 1) {
+      for (let x = minX; x < maxX; x += 1) {
+        if (pointInPolygon(x + 0.5, y + 0.5, polygon)) paint(x, y)
+      }
+    }
+  }
+}
+
 for (let y = 0; y < bitmapHeight; y += 1) {
   for (let x = 0; x < bitmapWidth; x += 1) {
     const fade = Math.round(13 - 2 * y / bitmapHeight)
@@ -113,6 +143,7 @@ for (let y = 0; y < logoHeight; y += 1) {
     blend(logoLeft + x, logoTop + y, color, alpha)
   }
 }
+paintLogoX(logoWidth, logoHeight, logoLeft, logoTop, (x, y) => blend(x, y, [225, 27, 60], 0.98))
 
 const bmpHeader = Buffer.alloc(54)
 bmpHeader.write('BM', 0)
@@ -129,3 +160,74 @@ bmpHeader.writeInt32LE(2835, 38)
 bmpHeader.writeInt32LE(2835, 42)
 await writeFile(outputPath, Buffer.concat([bmpHeader, pixelData]))
 console.info(`Wrote branded NSIS sidebar to ${outputPath} (${bitmapWidth}x${bitmapHeight}).`)
+
+const headerWidth = 150
+const headerHeight = 57
+const headerStride = Math.ceil(headerWidth * 3 / 4) * 4
+const headerPixels = Buffer.alloc(headerStride * headerHeight)
+const headerLogoWidth = 112
+const headerLogoHeight = Math.round(headerLogoWidth * height / width)
+const headerLogoLeft = Math.floor((headerWidth - headerLogoWidth) / 2)
+const headerLogoTop = Math.floor((headerHeight - headerLogoHeight) / 2)
+for (let y = 0; y < headerHeight; y += 1) {
+  for (let x = 0; x < headerWidth; x += 1) {
+    const offset = (headerHeight - 1 - y) * headerStride + x * 3
+    const glow = Math.max(0, 1 - Math.sqrt(((x - 8) / 95) ** 2 + ((y - 8) / 54) ** 2))
+    headerPixels[offset] = Math.round(27 + glow * 4)
+    headerPixels[offset + 1] = 25
+    headerPixels[offset + 2] = 25
+  }
+}
+for (let y = 0; y < 2; y += 1) {
+  for (let x = 0; x < headerWidth; x += 1) {
+    const offset = (headerHeight - 1 - y) * headerStride + x * 3
+    headerPixels[offset] = 59
+    headerPixels[offset + 1] = 18
+    headerPixels[offset + 2] = 211
+  }
+}
+for (let y = 0; y < headerLogoHeight; y += 1) {
+  for (let x = 0; x < headerLogoWidth; x += 1) {
+    const sourceX = (x + 0.5) * width / headerLogoWidth - 0.5
+    const sourceY = (y + 0.5) * height / headerLogoHeight - 0.5
+    const x0 = Math.max(0, Math.floor(sourceX))
+    const y0 = Math.max(0, Math.floor(sourceY))
+    const x1 = Math.min(width - 1, x0 + 1)
+    const y1 = Math.min(height - 1, y0 + 1)
+    const dx = Math.max(0, Math.min(1, sourceX - x0))
+    const dy = Math.max(0, Math.min(1, sourceY - y0))
+    const sourcePixel = (sx, sy, channel) => rgba[(sy * width + sx) * 4 + channel]
+    const alpha = ((sourcePixel(x0, y0, 3) * (1 - dx) + sourcePixel(x1, y0, 3) * dx) * (1 - dy)
+      + (sourcePixel(x0, y1, 3) * (1 - dx) + sourcePixel(x1, y1, 3) * dx) * dy) / 255
+    const targetOffset = (headerHeight - 1 - (headerLogoTop + y)) * headerStride + (headerLogoLeft + x) * 3
+    for (let channel = 0; channel < 3; channel += 1) {
+      const color = sourcePixel(x0, y0, 2 - channel) * (1 - dx) * (1 - dy)
+        + sourcePixel(x1, y0, 2 - channel) * dx * (1 - dy)
+        + sourcePixel(x0, y1, 2 - channel) * (1 - dx) * dy
+        + sourcePixel(x1, y1, 2 - channel) * dx * dy
+      headerPixels[targetOffset + channel] = Math.round(color * alpha + headerPixels[targetOffset + channel] * (1 - alpha))
+    }
+  }
+}
+paintLogoX(headerLogoWidth, headerLogoHeight, headerLogoLeft, headerLogoTop, (x, y) => {
+  const offset = (headerHeight - 1 - y) * headerStride + x * 3
+  headerPixels[offset] = 60
+  headerPixels[offset + 1] = 27
+  headerPixels[offset + 2] = 225
+})
+const header = Buffer.alloc(54)
+header.write('BM', 0)
+header.writeUInt32LE(54 + headerPixels.length, 2)
+header.writeUInt32LE(54, 10)
+header.writeUInt32LE(40, 14)
+header.writeInt32LE(headerWidth, 18)
+header.writeInt32LE(headerHeight, 22)
+header.writeUInt16LE(1, 26)
+header.writeUInt16LE(24, 28)
+header.writeUInt32LE(0, 30)
+header.writeUInt32LE(headerPixels.length, 34)
+header.writeInt32LE(2835, 38)
+header.writeInt32LE(2835, 42)
+const headerPath = 'build/installerHeader.bmp'
+await writeFile(headerPath, Buffer.concat([header, headerPixels]))
+console.info(`Wrote branded NSIS header to ${headerPath} (${headerWidth}x${headerHeight}).`)

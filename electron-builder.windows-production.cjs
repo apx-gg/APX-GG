@@ -1,5 +1,8 @@
 module.exports = {
   extends: './electron-builder.yml',
+  directories: {
+    output: process.env.APX_WINDOWS_OUTPUT_DIR || 'release',
+  },
   win: {
     forceCodeSigning: true,
     verifyUpdateCodeSignature: true,
@@ -13,6 +16,7 @@ module.exports = {
   nsis: {
     include: 'build/windows-installer.generated.nsh',
     installerSidebar: 'build/installerSidebar.bmp',
+    installerHeader: 'build/installerHeader.bmp',
     uninstallerSidebar: 'build/installerSidebar.bmp',
     createDesktopShortcut: false,
     createStartMenuShortcut: false,
