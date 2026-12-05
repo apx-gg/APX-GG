@@ -1,0 +1,3 @@
+# Desktop installers and packaged Electron builds are not part of the web app.
+release/
+electron-dist/
