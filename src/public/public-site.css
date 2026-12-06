@@ -473,7 +473,9 @@ a.public-feature-item:hover { color: white !important; }
 .public-windows-download-art::after { position: absolute; inset: 0; background: linear-gradient(145deg, transparent 48%, rgba(220, 18, 59, .07)); content: ""; pointer-events: none; }
 .public-windows-download-art-grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(255, 255, 255, .028) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, .028) 1px, transparent 1px); background-size: 27px 27px; mask-image: linear-gradient(150deg, transparent, #000 25%, #000 75%, transparent); }
 .public-windows-download-art-kicker,.public-windows-download-art-version { position: relative; z-index: 1; color: #a4a2aa; font-size: 9px; font-weight: 650; letter-spacing: .2em; }
-.public-windows-download-art img { position: relative; z-index: 1; display: block; width: min(67%, 186px); height: auto; margin: 24px 0 20px; filter: drop-shadow(0 11px 24px rgba(220, 18, 59, .16)); }
+.public-windows-download-art-logo { position: relative; z-index: 1; display: block; width: min(67%, 186px); aspect-ratio: 671 / 177; margin: 24px 0 20px; filter: drop-shadow(0 11px 24px rgba(220, 18, 59, .16)); }
+.public-windows-download-art-logo img,.public-windows-download-art-logo svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.public-windows-download-art-logo svg { pointer-events: none; }
 .public-windows-download-art-version { display: inline-flex; align-items: center; gap: 8px; color: #d0cdd4; letter-spacing: .14em; }
 .public-windows-download-art-version i { width: 3px; height: 3px; border-radius: 50%; background: #ed3154; }
 .public-windows-download-copy .public-windows-release-details { width: 100%; max-width: 510px; }
@@ -494,6 +496,8 @@ a.public-feature-item:hover { color: white !important; }
 .public-download-card-heading > span { padding: 5px 7px; border: 1px solid var(--apx-border); border-radius: 5px; color: #aaaab2; font-size: 9px; }
 .public-download-detail { margin: 14px 0 17px; color: #a5a5ad; font-size: 12px; line-height: 1.6; }
 .public-download-action { min-height: 42px; border-radius: 7px; font-size: 11px; }
+.public-download-security-note { display: flex; align-items: flex-start; gap: 6px; margin: 9px 0 0; color: #e6b287; font-size: 10px; line-height: 1.5; }
+.public-download-security-note svg { flex: 0 0 auto; margin-top: 1px; }
 .public-windows-release-details { margin-top: 13px; padding-top: 11px; border-top: 1px solid var(--apx-border); color: #aaaab2; font-size: 10px; line-height: 1.65; }
 .public-windows-release-details p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .public-windows-release-details .public-windows-release-hash { overflow-wrap: anywhere; color: #85858f; font-size: 9px; }
@@ -605,7 +609,7 @@ a.public-feature-item:hover { color: white !important; }
   .public-windows-download-meta span { min-height: 27px; padding: 0 8px; font-size: 9px; }
   .public-windows-download-button { width: 100%; }
   .public-windows-download-art { min-height: 138px; }
-  .public-windows-download-art img { width: min(43%, 132px); margin: 12px 0 9px; }
+  .public-windows-download-art-logo { width: min(43%, 132px); margin: 12px 0 9px; }
   .public-windows-download-art-kicker,.public-windows-download-art-version { font-size: 7px; }
   .public-download-options { margin-top: 33px; }
   .public-download-options-heading { align-items: flex-start; flex-direction: column; gap: 6px; }

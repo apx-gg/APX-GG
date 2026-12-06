@@ -35,6 +35,56 @@ export const firstLoginAnnouncement = {
 // Add each release here with its most important player-facing feature first.
 export const releaseNotes: ReleaseNotes[] = [
   {
+    id: 'apx-studio-macos-community-links-v0-3-1',
+    version: 'v0.3.1',
+    releasedAt: '2026-12-06',
+    published: true,
+    highlights: [
+      {
+        title: 'APX Studio has a new workspace',
+        summary: 'Studio brings browser capture, a local media library, and a nondestructive editing workspace together in APX.',
+        howToUse: [
+          'Open Studio from Performance and choose Capture, Library, or Editor.',
+          'Record browser-approved display capture or import local media into an editor project.',
+          'Use manual markers to find moments while reviewing a recording.',
+        ],
+        details: [
+          'The web workspace includes a multitrack timeline, project saves, trimming, split and move tools, overlays, audio controls, and browser-based export.',
+          'Studio keeps recordings and projects local unless you choose to share them.',
+          'Native desktop recording and automatic gameplay-event capture are still in development; no game is currently reporting live events to APX.',
+        ],
+      },
+      {
+        title: 'Share a community invite link',
+        summary: 'Community owners and admins can create links that stay active, expire after six hours, or work for one join.',
+        howToUse: [
+          'Open your community’s member and invitation controls.',
+          'Create a share link and choose its lifetime before copying it.',
+        ],
+        details: [
+          'One-time links are consumed when used; six-hour links expire automatically.',
+          'Invites continue to respect community visibility, join permissions, and existing membership rules.',
+        ],
+      },
+      {
+        title: 'APX Desktop beta for macOS',
+        summary: 'Download separate APX Desktop disk images for Apple silicon and Intel Macs.',
+        howToUse: [
+          'Choose the download that matches your Mac processor.',
+          'Open the disk image and drag APX into Applications.',
+        ],
+        details: [
+          'These macOS beta builds are unsigned and not notarized, so macOS may require an explicit security confirmation on first launch.',
+          'Native Studio recording and capture are not included in this macOS build.',
+        ],
+      },
+    ],
+    improvements: [
+      'Studio now has a documented, extensible game-event foundation for manual highlight markers; verified automatic game integrations are not active yet.',
+      'Community invitations and Studio projects now have clearer local and privacy boundaries.',
+    ],
+  },
+  {
     // Change this announcement revision to show the popup again to everyone.
     id: 'apx-social-voice-v0-2-reminder',
     version: 'v0.2',
@@ -228,7 +278,10 @@ export const releaseNotes: ReleaseNotes[] = [
   },
 ]
 
-export const latestPublishedRelease = [...releaseNotes].reverse().find((release) => release.published) ?? null
+export const latestPublishedRelease = releaseNotes
+  .filter((release) => release.published)
+  .sort((left, right) => new Date(left.releasedAt ?? 0).getTime() - new Date(right.releasedAt ?? 0).getTime())
+  .at(-1) ?? null
 
 export function releaseReadKey(userId: string, releaseId: string): string {
   return `apx-whats-new-read:${userId}:${releaseId}`

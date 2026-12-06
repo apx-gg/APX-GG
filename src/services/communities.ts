@@ -5,6 +5,7 @@ export type CommunityVisibility = 'public' | 'private' | 'restricted'
 export type CommunityRole = 'owner' | 'admin' | 'moderator' | 'member'
 export type CommunityChannelType = 'text' | 'announcement' | 'voice'
 export type CommunityScope = 'discover' | 'joined'
+export type CommunityShareLinkLifetime = 'permanent' | 'six_hours' | 'one_time'
 
 export type Community = {
   id: string
@@ -37,6 +38,13 @@ export type CommunityChannel = {
   name: string
   description: string
   channel_type: CommunityChannelType
+  position: number
+}
+
+export type CommunityCategory = {
+  id: string
+  community_id: string
+  name: string
   position: number
 }
 
@@ -77,8 +85,20 @@ export type CommunityInvitePreview = {
   community_handle: string
   community_description: string
   community_kind: CommunityKind
-  expires_at: string
+  expires_at: string | null
+  link_lifetime: 'seven_days' | CommunityShareLinkLifetime
   invitee_id: string | null
+}
+
+export type CommunityShareLink = {
+  id: string
+  token: string
+  link_lifetime: CommunityShareLinkLifetime | 'seven_days'
+  expires_at: string | null
+  use_count: number
+  max_uses: number | null
+  created_at: string
+  revoked_at: string | null
 }
 
 export type CommunityJoinContext = { community_handle: string; status: string }
@@ -214,6 +234,14 @@ export async function loadCommunityChannels(communityId: string): Promise<Commun
   return checked((data ?? []) as CommunityChannel[], error, 'Channels could not be loaded')
 }
 
+export async function loadCommunityCategories(communityId: string): Promise<CommunityCategory[]> {
+  const { data, error } = await client().from('apx_community_categories')
+    .select('id,community_id,name,position')
+    .eq('community_id', communityId)
+    .order('position').order('id')
+  return checked((data ?? []) as CommunityCategory[], error, 'Community sections could not be loaded')
+}
+
 export async function createCommunityChannel(communityId: string, name: string, description: string, type: CommunityChannelType): Promise<string> {
   const { data, error } = await client().rpc('apx_create_community_channel', {
     p_community_id: communityId, p_name: name, p_description: description, p_type: type,
@@ -283,6 +311,25 @@ export async function createCommunityInvite(communityId: string, username?: stri
     p_community_id: communityId, p_username: username?.trim() ?? null, p_max_uses: maxUses,
   })
   return checked(data as string | null, error, 'Invite could not be created')
+}
+
+export async function createCommunityShareLink(communityId: string, lifetime: CommunityShareLinkLifetime): Promise<string> {
+  const { data, error } = await client().rpc('apx_create_community_share_link', {
+    p_community_id: communityId, p_lifetime: lifetime,
+  })
+  return checked(data as string | null, error, 'Community share link could not be created')
+}
+
+export async function loadCommunityShareLinks(communityId: string): Promise<CommunityShareLink[]> {
+  const { data, error } = await client().from('apx_community_invites')
+    .select('id,token,link_lifetime,expires_at,use_count,max_uses,created_at,revoked_at')
+    .eq('community_id', communityId).is('invitee_id', null).order('created_at', { ascending: false })
+  return checked((data ?? []) as CommunityShareLink[], error, 'Community share links could not be loaded')
+}
+
+export async function revokeCommunityShareLink(inviteId: string): Promise<void> {
+  const { error } = await client().rpc('apx_revoke_community_share_link', { p_invite_id: inviteId })
+  if (error) checked(null, error, 'Community share link could not be revoked')
 }
 
 export async function getCommunityInvite(inviteId: string): Promise<CommunityInvitePreview | null> {

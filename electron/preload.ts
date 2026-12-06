@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { OverlayAction, OverlayDisplay, OverlayRuntimeSnapshot, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../src/overlay/types.js'
 import type { ScreenSourcePickerRequest } from '../src/live/types/screenShare.js'
+import type { StudioSettings, StudioSnapshot } from '../src/studio/types.js'
 
 const removeListener = (channel: string, listener: (...args: unknown[]) => void) => {
   ipcRenderer.removeListener(channel, listener)
@@ -38,6 +39,12 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     },
     resolveSourcePicker: (requestId: string, sourceId: string | null) => ipcRenderer.invoke('capture:resolve-source-picker', { requestId, sourceId }) as Promise<void>,
   }),
+  studio: Object.freeze({
+    getSnapshot: () => ipcRenderer.invoke('studio:get-snapshot') as Promise<StudioSnapshot>,
+    updateSettings: (patch: Partial<StudioSettings>) => ipcRenderer.invoke('studio:update-settings', patch) as Promise<StudioSettings>,
+    chooseRecordingsDirectory: () => ipcRenderer.invoke('studio:choose-recordings-directory') as Promise<StudioSettings | null>,
+    openRecordingsDirectory: () => ipcRenderer.invoke('studio:open-recordings-directory') as Promise<void>,
+  }),
 }))
 
 export type ApxDesktopBridge = {
@@ -57,6 +64,12 @@ export type ApxDesktopBridge = {
   capture: {
     onSourcePickerRequest: (callback: (request: ScreenSourcePickerRequest) => void) => () => void
     resolveSourcePicker: (requestId: string, sourceId: string | null) => Promise<void>
+  }
+  studio: {
+    getSnapshot: () => Promise<StudioSnapshot>
+    updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
+    chooseRecordingsDirectory: () => Promise<StudioSettings | null>
+    openRecordingsDirectory: () => Promise<void>
   }
 }
 

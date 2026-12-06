@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase.ts'
+import { APX_APP_VERSION } from '../lib/version.ts'
 
 export type ProductFeedbackKind = 'bug' | 'idea'
 export type FeedbackCategory = 'Authentication' | 'Profiles' | 'Friends' | 'Direct Messages' | 'Group Chats' | 'Voice' | 'Communities' | 'Teams' | 'Notifications' | 'APX Desktop' | 'Game Integrations' | 'Other'
@@ -93,7 +94,7 @@ export async function submitProductFeedback(input: ProductFeedbackInput): Promis
     p_expected_behavior: input.expectedBehavior?.trim() || null,
     p_actual_behavior: input.actualBehavior?.trim() || null,
     p_page_path: input.pagePath.slice(0, 200),
-    p_app_version: 'v0.2',
+    p_app_version: APX_APP_VERSION,
     p_diagnostics: safeDiagnostics(),
   })
   if (error) throw mapFeedbackError(error)

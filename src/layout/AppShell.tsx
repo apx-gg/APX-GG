@@ -20,6 +20,8 @@ export function AppShell() {
   const { user } = useAuth()
   const userId = user?.id
   const { setNotificationSoundEnabled } = useAppState()
+  const isCommunityWorkspace = /^\/communities\/[^/]+(?:\/channels\/[^/]+)?$/.test(pathname)
+  const pageKey = isCommunityWorkspace ? '/communities/:workspace' : pathname
 
   useEffect(() => {
     let active = true
@@ -46,16 +48,16 @@ export function AppShell() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar />
-          <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            <div key={pathname} className="apx-page-enter mx-auto w-full min-w-0 max-w-[1360px] px-4 py-5 sm:px-6 sm:py-6">
+          <main className={`min-h-0 min-w-0 flex-1 overflow-x-hidden ${pathname === '/studio' ? 'apx-studio-main overflow-y-hidden' : 'overflow-y-auto'}`}>
+            <div key={pageKey} className={pathname === '/studio' ? 'apx-page-enter apx-studio-page-shell h-full min-w-0' : isCommunityWorkspace ? 'apx-page-enter h-full min-w-0 p-2 sm:p-3' : 'apx-page-enter mx-auto w-full min-w-0 max-w-[1360px] px-4 py-5 sm:px-6 sm:py-6'}>
               <Outlet />
             </div>
           </main>
         </div>
-        {analysisOpen ? <AnalysisModal /> : null}
-        {reportId ? <ReportModal /> : null}
-        {user ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} /> : null}
-        <AppTour />
+        {analysisOpen && pathname !== '/studio' ? <AnalysisModal /> : null}
+        {reportId && pathname !== '/studio' ? <ReportModal /> : null}
+        {user && pathname !== '/studio' ? <DailyReleaseDialog key={`${user.id}:${latestPublishedRelease?.id ?? 'none'}`} userId={user.id} /> : null}
+        {pathname !== '/studio' ? <AppTour /> : null}
         {notice ? (
           <div
             role="status"

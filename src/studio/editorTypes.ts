@@ -1,0 +1,89 @@
+import type { APXGameEvent } from './gameEvents.ts'
+
+export type EditorAssetKind = 'video' | 'audio' | 'image'
+export type EditorAssetSource = 'studio-recording' | 'imported-file'
+export type EditorTrackKind = 'video' | 'music' | 'text'
+export type EditorAspectRatio = '16:9' | '9:16' | '1:1' | 'custom'
+
+export type EditorAsset = {
+  id: string
+  source: EditorAssetSource
+  recordingId: string | null
+  name: string
+  kind: EditorAssetKind
+  mimeType: string
+  sizeBytes: number
+  durationSeconds: number | null
+  width: number | null
+  height: number | null
+  modifiedAt: string
+  highlights: number[]
+  eventMarkers?: APXGameEvent[]
+}
+
+export type EditorTextStyle = {
+  text: string
+  fontFamily: string
+  fontSize: number
+  color: string
+  align: 'left' | 'center' | 'right'
+  x: number
+  y: number
+  opacity: number
+}
+
+export type EditorClip = {
+  id: string
+  assetId: string | null
+  kind: EditorAssetKind | 'text'
+  positionSeconds: number
+  sourceStartSeconds: number
+  sourceEndSeconds: number | null
+  volume: number
+  muted: boolean
+  audioFadeInSeconds?: number
+  audioFadeOutSeconds?: number
+  textFadeInSeconds?: number
+  textFadeOutSeconds?: number
+  fitMode?: 'contain' | 'cover'
+  scalePercent?: number
+  offsetXPercent?: number
+  offsetYPercent?: number
+  rotationDegrees?: number
+  opacityPercent?: number
+  transitionOut?: { type: 'crossfade' | 'fade-to-black' | 'fade-from-black' | 'dissolve'; durationSeconds: number }
+  textStyle?: EditorTextStyle
+}
+
+export type EditorTrack = {
+  id: string
+  kind: EditorTrackKind
+  name: string
+  visible: boolean
+  muted: boolean
+  locked: boolean
+  clips: EditorClip[]
+}
+
+export type EditorProject = {
+  schemaVersion: 1
+  id: string
+  name: string
+  createdAt: string
+  modifiedAt: string
+  assets: EditorAsset[]
+  tracks: EditorTrack[]
+  output: {
+    aspectRatio: EditorAspectRatio
+    width: number
+    height: number
+    frameRate: 30 | 60
+    quality?: 'compact' | 'balanced' | 'high'
+    codec?: 'auto' | 'vp9' | 'vp8'
+  }
+}
+
+export type EditorProjectSummary = Pick<EditorProject, 'id' | 'name' | 'createdAt' | 'modifiedAt' | 'output'> & {
+  clipCount: number
+  durationSeconds: number
+}

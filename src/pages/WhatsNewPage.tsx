@@ -32,12 +32,13 @@ export function WhatsNewPage() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [databaseReleases, setDatabaseReleases] = useState<ReleaseNotes[] | null>(null)
   const requestedSection = searchParams.get('view') as Section | null
-  const availableReleases = databaseReleases
+  const availableReleases = (databaseReleases
     ? [
         ...databaseReleases,
         ...releaseNotes.filter((bundled) => !databaseReleases.some((release) => release.version === bundled.version)),
       ]
-    : releaseNotes
+    : releaseNotes)
+    .sort((left, right) => new Date(left.releasedAt ?? 0).getTime() - new Date(right.releasedAt ?? 0).getTime())
   const latestPublishedRelease = [...availableReleases].reverse().find((release) => release.published) ?? null
   const visibleReleases = latestPublishedRelease
     ? availableReleases.filter((release) => release.published).reverse()

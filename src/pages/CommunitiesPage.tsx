@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Copy, Flag, Gamepad2, Headphones,
+  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, Clock3, Compass, Copy, Flag, Gamepad2, Headphones,
   Globe2, Hash, LoaderCircle, LockKeyhole, Megaphone, MessageSquare, Plus,
   Search, Send, Shield, ShieldCheck, Sparkles, Trash2, UsersRound, UserPlus,
   X,
@@ -20,6 +20,7 @@ import {
   createCommunityChannel,
   createCommunityEvent,
   createCommunityInvite,
+  createCommunityShareLink,
   createCommunityLfg,
   decideCommunityLfgRequest,
   decideCommunityRequest,
@@ -34,22 +35,28 @@ import {
   listCommunityLfg,
   listCommunityLfgRequests,
   listCommunities,
+  loadCommunityCategories,
   loadCommunityChannels,
   loadCommunityMembers,
   loadCommunityMessages,
   loadCommunityRequests,
+  loadCommunityShareLinks,
   moderateCommunityMessage,
   reportCommunityMessage,
   reportCommunityLfg,
   rsvpCommunityEvent,
   requestCommunityMembership,
+  revokeCommunityShareLink,
   sendCommunityMessage,
   subscribeToCommunityMessages,
   updateCommunityMemberRole,
   uploadCommunityAsset,
   type Community,
+  type CommunityCategory,
   type CommunityChannel,
   type CommunityChannelType,
+  type CommunityShareLink,
+  type CommunityShareLinkLifetime,
   type CommunityEvent,
   type CommunityInvitePreview,
   type CommunityJoinRequest,
@@ -267,7 +274,7 @@ function CommunityDirectory() {
       {inviteId ? <Modal title="Community invitation" onClose={() => { setInvite(null); setInviteError(null); navigate('/communities', { replace: true }) }}>
         {inviteLoading ? <p className="flex items-center gap-2 py-5 text-sm text-muted"><LoaderCircle size={15} className="animate-spin" /> Checking the invitation…</p>
           : invite ? <div className="space-y-4">
-            <div className="rounded-xl border border-line bg-background/50 p-4"><p className="text-[10px] font-semibold tracking-[.18em] text-accent-soft">YOU’RE INVITED</p><h3 className="mt-2 text-xl font-semibold text-ink">{invite.community_name}</h3><p className="mt-1 text-sm text-muted">{invite.community_description || `A ${invite.community_kind} community on APX.`}</p><p className="mt-3 flex items-center gap-1.5 text-xs text-muted"><Clock3 size={13} /> Expires {new Date(invite.expires_at).toLocaleDateString()}</p></div>
+            <div className="rounded-xl border border-line bg-background/50 p-4"><p className="text-[10px] font-semibold tracking-[.18em] text-accent-soft">YOU’RE INVITED</p><h3 className="mt-2 text-xl font-semibold text-ink">{invite.community_name}</h3><p className="mt-1 text-sm text-muted">{invite.community_description || `A ${invite.community_kind} community on APX.`}</p><p className="mt-3 flex items-center gap-1.5 text-xs text-muted"><Clock3 size={13} />{invite.expires_at ? `Expires ${new Date(invite.expires_at).toLocaleString()}` : invite.link_lifetime === 'one_time' ? 'Single use · no time limit' : 'This link does not expire'}</p></div>
             <button type="button" className={primaryButton} disabled={inviteLoading} onClick={() => void acceptInvite()}><Check size={14} /> Join community</button>
           </div> : null}
         {inviteError ? <p role="alert" className="mt-3 text-sm text-rose-200">{inviteError}</p> : null}
@@ -373,12 +380,18 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [community, setCommunity] = useState<Community | null>(null)
+  const [joinedCommunities, setJoinedCommunities] = useState<Community[]>([])
+  const [categories, setCategories] = useState<CommunityCategory[]>([])
   const [channels, setChannels] = useState<CommunityChannel[]>([])
   const [messages, setMessages] = useState<CommunityMessage[]>([])
   const [voiceRoster, setVoiceRoster] = useState<VoiceRosterMember[]>([])
   const [voiceConnected, setVoiceConnected] = useState(false)
   const [members, setMembers] = useState<CommunityMember[]>([])
   const [requests, setRequests] = useState<CommunityJoinRequest[]>([])
+  const [shareLinks, setShareLinks] = useState<CommunityShareLink[]>([])
+  const [shareLinksLoading, setShareLinksLoading] = useState(false)
+  const [shareLinkLifetime, setShareLinkLifetime] = useState<CommunityShareLinkLifetime>('six_hours')
+  const [shareLinksCheckedAt, setShareLinksCheckedAt] = useState(() => Date.now())
   const [activeView, setActiveView] = useState<'conversation' | 'members' | 'requests' | 'events' | 'lfg'>(() => searchParams.get('requests') === '1' ? 'requests' : 'conversation')
   const [loading, setLoading] = useState(true)
   const [loadingMessages, setLoadingMessages] = useState(false)
@@ -392,6 +405,7 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
   const [requestNote, setRequestNote] = useState('')
   const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [assetBusy, setAssetBusy] = useState(false)
+  const [memberSearch, setMemberSearch] = useState('')
   const selectedChannel = channels.find((channel) => channel.id === channelId) ?? channels[0] ?? null
   const isManager = community?.viewer_role === 'owner' || community?.viewer_role === 'admin'
   const isModerator = isManager || community?.viewer_role === 'moderator'
@@ -407,6 +421,15 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
   const currentVoiceMember = voiceMembers.find((member) => member.id === user?.id)
     ?? { id: user?.id ?? '', username: '', display_name: 'You' }
 
+  useEffect(() => {
+    let active = true
+    if (!user) { setJoinedCommunities([]); return }
+    void listCommunities({ scope: 'joined', limit: 100, offset: 0 })
+      .then((rows) => { if (active) setJoinedCommunities(rows) })
+      .catch(() => { if (active) setJoinedCommunities([]) })
+    return () => { active = false }
+  }, [user?.id])
+
   const reloadCommunity = useCallback(async () => {
     if (!handle) return
     setError(null)
@@ -414,12 +437,14 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
       const result = await getCommunity(handle)
       setCommunity(result)
       if (!result) { setChannels([]); setMessages([]); setMembers([]); return }
-      const [nextChannels, nextMembers, nextRequests] = await Promise.all([
+      const [nextChannels, nextCategories, nextMembers, nextRequests] = await Promise.all([
         loadCommunityChannels(result.id),
+        loadCommunityCategories(result.id),
         result.viewer_is_member ? loadCommunityMembers(result.id) : Promise.resolve([]),
         result.viewer_role === 'owner' || result.viewer_role === 'admin' ? loadCommunityRequests(result.id) : Promise.resolve([]),
       ])
       setChannels(nextChannels)
+      setCategories(nextCategories)
       setMembers(nextMembers)
       setRequests(nextRequests)
       if (channelId && !nextChannels.some((channel) => channel.id === channelId)) navigate(`/communities/${result.handle}`, { replace: true })
@@ -514,17 +539,62 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
     finally { setBusy(false) }
   }
 
+  async function openInviteDialog() {
+    if (!community || !isManager) return
+    setDialog('invite')
+    setError(null)
+    setActionNotice(null)
+    setShareLinksCheckedAt(Date.now())
+    setShareLinksLoading(true)
+    try { setShareLinks(await loadCommunityShareLinks(community.id)) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Share links could not be loaded.') }
+    finally { setShareLinksLoading(false) }
+  }
+
+  async function copyShareLink(token: string) {
+    if (!community) return
+    const url = `${window.location.origin}/app/communities/${community.handle}?invite=${encodeURIComponent(token)}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setActionNotice('Community invite link copied.')
+      setError(null)
+    } catch {
+      setError('Clipboard access is unavailable. The full link is shown below so you can copy it manually.')
+    }
+  }
+
+  async function revokeShareLink(link: CommunityShareLink) {
+    if (!community || !window.confirm('Revoke this link? Anyone who has it will no longer be able to join with it.')) return
+    setBusy(true)
+    setError(null)
+    try {
+      await revokeCommunityShareLink(link.id)
+      setShareLinksCheckedAt(Date.now())
+      setShareLinks(await loadCommunityShareLinks(community.id))
+      setActionNotice('Community share link revoked.')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Share link could not be revoked.') }
+    finally { setBusy(false) }
+  }
+
   async function invitePlayer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!community) return
-    const data = new FormData(event.currentTarget)
+    const form = event.currentTarget
+    const data = new FormData(form)
     const username = String(data.get('username') || '').trim().replace(/^@/, '')
     setBusy(true); setError(null)
     try {
-      const token = await createCommunityInvite(community.id, username || undefined)
-      const url = `${window.location.origin}/app/communities/${community.handle}?invite=${token}`
-      await navigator.clipboard.writeText(url)
-      setDialog(null); setActionNotice(username ? `Invite link copied for @${username}.` : 'Invite link copied. It expires in 7 days.')
+      const token = username
+        ? await createCommunityInvite(community.id, username)
+        : await createCommunityShareLink(community.id, shareLinkLifetime)
+      if (!username) {
+        setShareLinksCheckedAt(Date.now())
+        try { setShareLinks(await loadCommunityShareLinks(community.id)) }
+        catch (cause) { setError(cause instanceof Error ? cause.message : 'The link was created, but the share-link list could not be refreshed.') }
+      }
+      form.reset()
+      await copyShareLink(token)
+      if (username) setActionNotice(`Invite link copied for @${username}.`)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Invite could not be created.') }
     finally { setBusy(false) }
   }
@@ -572,21 +642,24 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
   const countLabel = `${community.member_count.toLocaleString()} ${community.member_count === 1 ? 'member' : 'members'}`
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 apx-communities-enter">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link to="/communities" className={`${quietButton} -ml-2`}><ArrowLeft size={15} /> All communities</Link>
-        <div className="flex flex-wrap items-center gap-2">
-          {isManager ? <button type="button" className={secondaryButton} onClick={() => setDialog('invite')}><UserPlus size={14} /> Invite</button> : null}
+    <div className={`${isMember ? 'flex h-full min-h-0 flex-col gap-3 overflow-hidden' : 'mx-auto max-w-6xl space-y-4'} apx-communities-enter`}>
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${isMember ? 'shrink-0 rounded-xl border border-line bg-card px-3 py-2.5 sm:px-4' : ''}`}>
+        {isMember ? <div className="flex min-w-0 items-center gap-3">
+          {community.icon_url ? <img className="size-10 shrink-0 rounded-xl border border-line object-cover" src={community.icon_url} alt="" /> : <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-background text-accent-soft"><UsersRound size={19} /></span>}
+          <div className="min-w-0"><div className="flex items-center gap-2"><h1 className="truncate text-base font-semibold text-ink">{community.name}</h1><VisibilityBadge visibility={community.visibility} /></div><p className="truncate text-[10px] text-muted">/c/{community.handle} · {countLabel}{community.primary_game ? ` · ${games.find((item) => item.id === community.primary_game)?.name ?? community.primary_game}` : ''}</p></div>
+        </div> : <Link to="/communities" className={`${quietButton} -ml-2`}><ArrowLeft size={15} /> All communities</Link>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isManager ? <button type="button" className={secondaryButton} onClick={() => void openInviteDialog()}><UserPlus size={14} /> Invite</button> : null}
           {isManager ? <button type="button" className={secondaryButton} onClick={() => setDialog('channel')}><Plus size={14} /> New channel</button> : null}
-          {isManager ? <button type="button" className={`${secondaryButton} border-accent/30 text-accent-soft`} onClick={() => setActiveView('requests')}>Requests {requests.length ? <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px]">{requests.length}</span> : null}</button> : null}
+          {isManager ? <button type="button" className={`${activeView === 'requests' ? 'border-accent/30 text-accent-soft' : ''} ${secondaryButton}`} onClick={() => setActiveView((value) => value === 'requests' ? 'conversation' : 'requests')}>Requests {requests.length ? <span className="rounded-full bg-accent/20 px-1.5 py-0.5 text-[10px]">{requests.length}</span> : null}</button> : null}
           {isMember ? <button type="button" className={activeView === 'events' ? `${secondaryButton} border-accent/30 text-accent-soft` : secondaryButton} onClick={() => setActiveView((value) => value === 'events' ? 'conversation' : 'events')}><CalendarDays size={14} /> Events</button> : null}
-          {isMember ? <button type="button" className={activeView === 'lfg' ? `${secondaryButton} border-accent/30 text-accent-soft` : secondaryButton} onClick={() => setActiveView((value) => value === 'lfg' ? 'conversation' : 'lfg')}><Gamepad2 size={14} /> Find a group</button> : null}
-          {isMember ? <button type="button" className={secondaryButton} onClick={() => setActiveView((value) => value === 'members' ? 'conversation' : 'members')}><UsersRound size={14} /> {activeView === 'members' ? 'Channels' : 'Members'}</button> : null}
+          {isMember ? <button type="button" className={activeView === 'lfg' ? `${secondaryButton} border-accent/30 text-accent-soft` : secondaryButton} onClick={() => setActiveView((value) => value === 'lfg' ? 'conversation' : 'lfg')}><Gamepad2 size={14} /> LFG</button> : null}
+          {isMember ? <button type="button" className={activeView === 'members' ? `${secondaryButton} border-accent/30 text-accent-soft` : secondaryButton} onClick={() => setActiveView((value) => value === 'members' ? 'conversation' : 'members')}><UsersRound size={14} /> Members</button> : null}
           {isMember && community.viewer_role !== 'owner' ? <button type="button" className={secondaryButton} onClick={() => void leave()} disabled={busy}><X size={14} /> Leave</button> : null}
         </div>
       </div>
 
-      <section className={`${card} relative overflow-hidden`}>
+      {!isMember ? <section className={`${card} relative overflow-hidden`}>
         {community.banner_url ? <div className="h-36 overflow-hidden bg-background sm:h-48"><img className="h-full w-full object-cover" src={community.banner_url} alt="" /></div>
           : <div aria-hidden="true" className="h-24 bg-gradient-to-r from-accent/15 via-card to-background sm:h-32" />}
         <div className="relative flex flex-wrap items-end gap-4 px-4 pb-4 sm:px-6">
@@ -605,7 +678,7 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
           {community.region ? <span className="rounded-full border border-line px-2.5 py-1 text-[10px] text-muted">{community.region}</span> : null}
           {community.tags.map((tag) => <span key={tag} className="rounded-full border border-line px-2.5 py-1 text-[10px] text-muted">{tag}</span>)}
         </div>
-      </section>
+      </section> : null}
 
       {error ? <p role="alert" className="rounded-lg border border-rose-400/25 bg-rose-400/[.05] px-3 py-2 text-sm text-rose-200">{error}</p> : null}
       {actionNotice ? <p role="status" className="rounded-lg border border-emerald-400/20 bg-emerald-400/[.04] px-3 py-2 text-sm text-emerald-200">{actionNotice}</p> : null}
@@ -619,23 +692,45 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
             <button type="button" className={primaryButton} onClick={() => void join()} disabled={busy}>{busy ? <LoaderCircle size={14} className="animate-spin" /> : <UsersRound size={14} />}{community.visibility === 'restricted' ? 'Request to join' : 'Join community'}</button></>}</div> : null}
       </section> : null}
 
-      {isMember ? <div className="grid min-h-[min(64vh,720px)] gap-3 lg:grid-cols-[230px_minmax(0,1fr)]">
-        <aside className={`${card} min-w-0 p-3`} aria-label="Community channels">
-          <div className="flex items-center justify-between px-1 pb-2"><h2 className="text-[10px] font-semibold tracking-[.18em] text-muted">THE LOBBY</h2>{isManager ? <button type="button" aria-label="Add channel" title="Add channel" className={`${quietButton} p-1.5`} onClick={() => setDialog('channel')}><Plus size={15} /></button> : null}</div>
-          <nav className="space-y-1">{channels.map((channel) => {
-            const active = selectedChannel?.id === channel.id && activeView === 'conversation'
-            return <Link key={channel.id} to={`/communities/${community.handle}/channels/${channel.id}`} onClick={() => setActiveView('conversation')}
-              className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors ${active ? 'bg-accent/10 text-ink' : 'text-muted hover:bg-white/[.04] hover:text-ink'}`}>
-              {channel.channel_type === 'announcement' ? <Megaphone size={14} className={active ? 'text-accent-soft' : ''} /> : channel.channel_type === 'voice' ? <Headphones size={14} className={active ? 'text-accent-soft' : ''} /> : <Hash size={14} className={active ? 'text-accent-soft' : ''} />}
-              <span className="min-w-0 flex-1 truncate">{channel.name}</span>
-            </Link>
-          })}</nav>
-          {channels.length === 0 ? <p className="px-2 py-4 text-xs text-muted">No active channels.</p> : null}
-          {community.guidelines ? <details className="mt-4 border-t border-line pt-3"><summary className="cursor-pointer text-xs font-medium text-muted">Guidelines</summary><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted">{community.guidelines}</p></details> : null}
-          <div className="mt-4 border-t border-line pt-3 text-[10px] text-muted"><p>Role</p><p className="mt-1 inline-flex items-center gap-1.5 capitalize text-ink">{community.viewer_role === 'owner' ? <ShieldCheck size={12} className="text-accent-soft" /> : community.viewer_role === 'admin' || community.viewer_role === 'moderator' ? <Shield size={12} className="text-accent-soft" /> : <UsersRound size={12} />}{community.viewer_role}</p></div>
+      {isMember ? <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-xl border border-line bg-card xl:grid-cols-[216px_minmax(0,1fr)] 2xl:grid-cols-[56px_216px_minmax(0,1fr)_216px]">
+        <aside className="hidden min-h-0 flex-col items-center gap-2 border-r border-line bg-background/45 py-3 2xl:flex" aria-label="Your communities">
+          <Link to="/communities" title="Discover communities" aria-label="Discover communities" className="grid size-10 place-items-center rounded-2xl border border-line bg-card text-muted transition hover:rounded-xl hover:border-accent/35 hover:text-ink"><Compass size={17} /></Link>
+          <div className="my-1 h-px w-7 bg-line" />
+          <nav className="flex min-h-0 flex-col items-center gap-2 overflow-y-auto" aria-label="Joined communities">
+            {(joinedCommunities.some((item) => item.id === community.id) ? joinedCommunities : [community, ...joinedCommunities]).map((item) => {
+              const active = item.id === community.id
+              return <Link key={item.id} to={`/communities/${item.handle}`} title={item.name} aria-label={item.name} aria-current={active ? 'page' : undefined} className={`grid size-10 shrink-0 place-items-center overflow-hidden rounded-2xl border transition-[border-radius,background-color,border-color] hover:rounded-xl ${active ? 'border-accent/45 bg-accent/10 text-accent-soft' : 'border-line bg-card text-muted hover:border-accent/25 hover:text-ink'}`}>
+                {item.icon_url ? <img src={item.icon_url} alt="" className="h-full w-full object-cover" /> : <span className="text-xs font-semibold">{item.name.slice(0, 2).toUpperCase()}</span>}
+              </Link>
+            })}
+          </nav>
+          <Link to="/communities" title="Find a community" aria-label="Find a community" className="mt-auto grid size-10 place-items-center rounded-2xl border border-dashed border-line text-muted transition hover:border-accent/35 hover:text-accent-soft"><Plus size={17} /></Link>
         </aside>
 
-        <section className={`${card} flex min-h-0 min-w-0 flex-col overflow-hidden`} aria-label="Community content">
+        <aside className="hidden min-h-0 flex-col border-r border-line bg-background/25 xl:flex" aria-label="Community channels">
+          <div className="border-b border-line p-3"><div className="flex items-center gap-2">{community.icon_url ? <img src={community.icon_url} alt="" className="size-8 rounded-lg object-cover" /> : <span className="grid size-8 place-items-center rounded-lg bg-accent/10 text-accent-soft"><UsersRound size={15} /></span>}<div className="min-w-0"><h2 className="truncate text-xs font-semibold text-ink">{community.name}</h2><p className="truncate text-[10px] text-muted">{community.description || 'Community space'}</p></div></div>
+            <div className="mt-3 flex gap-1">{isManager ? <button type="button" className={`${secondaryButton} min-w-0 flex-1 px-2 py-1.5 text-[10px]`} onClick={() => void openInviteDialog()}><UserPlus size={12} /> Invite</button> : null}{isManager ? <button type="button" aria-label="Create channel" title="Create channel" className={`${quietButton} p-1.5`} onClick={() => setDialog('channel')}><Plus size={14} /></button> : null}</div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+            {categories.map((category) => <section key={category.id} className="mb-4">
+              <div className="mb-1 flex items-center justify-between px-1"><h3 className="truncate text-[9px] font-semibold tracking-[.16em] text-muted">{category.name.toUpperCase()}</h3>{isManager ? <button type="button" aria-label={`Add channel to ${category.name}`} className={`${quietButton} p-1`} onClick={() => setDialog('channel')}><Plus size={12} /></button> : null}</div>
+              <nav className="space-y-0.5">{channels.filter((channel) => channel.category_id === category.id).map((channel) => {
+                const active = selectedChannel?.id === channel.id && activeView === 'conversation'
+                return <Link key={channel.id} to={`/communities/${community.handle}/channels/${channel.id}`} onClick={() => setActiveView('conversation')} className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors ${active ? 'bg-accent/10 text-ink' : 'text-muted hover:bg-white/[.04] hover:text-ink'}`}>
+                  {channel.channel_type === 'announcement' ? <Megaphone size={13} className={active ? 'text-accent-soft' : ''} /> : channel.channel_type === 'voice' ? <Headphones size={13} className={active ? 'text-accent-soft' : ''} /> : <Hash size={13} className={active ? 'text-accent-soft' : ''} />}
+                  <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+                </Link>
+              })}</nav>
+            </section>)}
+            {channels.filter((channel) => !categories.some((category) => category.id === channel.category_id)).length ? <section className="mb-4"><h3 className="mb-1 px-1 text-[9px] font-semibold tracking-[.16em] text-muted">CHANNELS</h3><nav className="space-y-0.5">{channels.filter((channel) => !categories.some((category) => category.id === channel.category_id)).map((channel) => <Link key={channel.id} to={`/communities/${community.handle}/channels/${channel.id}`} onClick={() => setActiveView('conversation')} className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-xs ${selectedChannel?.id === channel.id && activeView === 'conversation' ? 'bg-accent/10 text-ink' : 'text-muted hover:bg-white/[.04] hover:text-ink'}`}><Hash size={13} /><span className="truncate">{channel.name}</span></Link>)}</nav></section> : null}
+            {channels.length === 0 ? <p className="px-2 py-4 text-xs text-muted">No active channels.</p> : null}
+            {community.guidelines ? <details className="mt-4 border-t border-line pt-3"><summary className="cursor-pointer px-1 text-xs font-medium text-muted">Guidelines</summary><p className="mt-2 whitespace-pre-wrap px-1 text-[10px] leading-5 text-muted">{community.guidelines}</p></details> : null}
+          </div>
+          <div className="border-t border-line px-3 py-2.5"><p className="text-[9px] text-muted">You’re here as</p><p className="mt-1 inline-flex items-center gap-1.5 text-[10px] capitalize text-ink">{community.viewer_role === 'owner' ? <ShieldCheck size={12} className="text-accent-soft" /> : community.viewer_role === 'admin' || community.viewer_role === 'moderator' ? <Shield size={12} className="text-accent-soft" /> : <UsersRound size={12} />}{community.viewer_role}</p></div>
+        </aside>
+
+        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Community content">
+          <nav className="flex gap-1 overflow-x-auto border-b border-line px-2 py-2 xl:hidden" aria-label="Community channels">{channels.map((channel) => <Link key={channel.id} to={`/communities/${community.handle}/channels/${channel.id}`} onClick={() => setActiveView('conversation')} className={`shrink-0 rounded-full border px-3 py-1.5 text-[10px] ${selectedChannel?.id === channel.id && activeView === 'conversation' ? 'border-accent/35 bg-accent/10 text-ink' : 'border-line text-muted'}`}>{channel.channel_type === 'voice' ? <Headphones size={11} className="mr-1 inline" /> : <Hash size={11} className="mr-1 inline" />}{channel.name}</Link>)}</nav>
           {activeView === 'events' ? <EventsPanel community={community} viewerId={user?.id ?? ''} isManager={isManager} onError={setError} onNotice={setActionNotice} />
             : activeView === 'lfg' ? <CommunityLfgPanel community={community} members={members} viewerId={user?.id ?? ''} isManager={isManager} onError={setError} onNotice={setActionNotice} />
             : activeView === 'members' ? <MemberPanel community={community} members={members} isOwner={community.viewer_role === 'owner'} busy={busy} onRoleChange={async (member, role) => { setBusy(true); try { await updateCommunityMemberRole(community.id, member.user_id, role); setMembers(await loadCommunityMembers(community.id)) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Member role could not be updated.') } finally { setBusy(false) } }} />
@@ -667,18 +762,71 @@ function CommunitySpace({ handle, channelId }: { handle: string; channelId: stri
               channelName={`${community.name} · ${selectedChannel.name}`}
               currentUser={currentVoiceMember}
               members={voiceMembers}
-              screenShareAllowed={false}
+              screenShareAllowed
               onConnectedChange={setVoiceConnected}
               onRosterChange={setVoiceRoster}
             />
           </Suspense> : null}
         </section>
+        <aside className="hidden min-h-0 flex-col border-l border-line bg-background/25 2xl:flex" aria-label="Community members">
+          <header className="border-b border-line p-3"><div className="flex items-center justify-between"><h2 className="text-xs font-semibold text-ink">Members</h2><span className="text-[10px] text-muted">{members.length}</span></div>
+            <label className="relative mt-3 block"><Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" /><input className={`${field} h-8 py-1 pl-8 text-[10px]`} value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} placeholder="Find a member" aria-label="Search community members" /></label>
+          </header>
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+            {(['owner', 'admin', 'moderator', 'member'] as const).map((role) => {
+              const matching = members.filter((member) => {
+                if (member.role !== role) return false
+                const query = memberSearch.trim().replace(/^@/, '').toLocaleLowerCase()
+                return !query || `${member.profile?.display_name ?? ''} ${member.profile?.username ?? ''}`.toLocaleLowerCase().includes(query)
+              })
+              return matching.length ? <section key={role}>
+                <h3 className="mb-1 px-1 text-[9px] font-semibold tracking-[.15em] text-muted">{role === 'owner' ? 'OWNER' : role === 'admin' ? 'ADMINS' : role === 'moderator' ? 'MODERATORS' : 'MEMBERS'} · {matching.length}</h3>
+                <div className="space-y-0.5">{matching.map((member) => {
+                  const name = member.profile?.display_name || 'APX player'
+                  const content = <><Avatar size="xs" initials={name.slice(0, 2).toUpperCase()} avatarUrl={member.profile?.avatar_url} apxFallback={Boolean(member.profile)} /><span className="min-w-0 flex-1"><span className="block truncate text-[11px] text-ink">{name}</span><span className="block truncate text-[9px] text-muted">@{member.profile?.username ?? 'player'}</span></span></>
+                  return member.profile?.username
+                    ? <Link key={member.user_id} to={`/players/${encodeURIComponent(member.profile.username)}`} className="flex items-center gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[.04]">{content}</Link>
+                    : <div key={member.user_id} className="flex items-center gap-2 rounded-lg px-1.5 py-1.5">{content}</div>
+                })}</div>
+              </section> : null
+            })}
+            {members.length === 0 ? <p className="px-1 py-4 text-[10px] leading-5 text-muted">Member profiles are not available.</p> : null}
+            {members.length > 0 && !members.some((member) => `${member.profile?.display_name ?? ''} ${member.profile?.username ?? ''}`.toLocaleLowerCase().includes(memberSearch.trim().replace(/^@/, '').toLocaleLowerCase())) ? <p className="px-1 py-4 text-[10px] text-muted">No matching members.</p> : null}
+          </div>
+        </aside>
       </div> : null}
 
       {dialog === 'channel' ? <Modal title="Create channel" onClose={() => setDialog(null)}>
         <form className="space-y-3" onSubmit={(event) => void createChannel(event)}><p className="text-xs leading-5 text-muted">Create a text, announcement, or live voice channel for your community.</p><label className="block space-y-1 text-xs text-muted">Channel name<input className={field} name="name" required minLength={2} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9 -]{1,31}" placeholder="strategy" /></label><label className="block space-y-1 text-xs text-muted">Description<input className={field} name="description" maxLength={240} placeholder="Plans, tips, and callouts" /></label><label className="block space-y-1 text-xs text-muted">Channel type<select className={field} name="type"><option value="text">Text conversation</option><option value="announcement">Announcements · staff post only</option><option value="voice">Voice chat · members can join live</option></select></label>{error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}<div className="flex justify-end gap-2 pt-2"><button type="button" className={secondaryButton} onClick={() => setDialog(null)}>Cancel</button><button type="submit" className={primaryButton} disabled={busy}>{busy ? 'Creating…' : 'Create channel'}</button></div></form>
       </Modal> : null}
-      {dialog === 'invite' ? <Modal title="Invite a player" onClose={() => setDialog(null)}><form className="space-y-3" onSubmit={(event) => void invitePlayer(event)}><p className="text-sm leading-6 text-muted">Create a 7-day invitation link. Enter an APX username to send the player a notification, or leave it blank to copy a share link.</p><label className="block space-y-1 text-xs text-muted">APX username (optional)<input className={field} name="username" minLength={3} maxLength={20} pattern="@?[A-Za-z0-9_]{3,20}" placeholder="@player" /></label>{error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}<div className="flex justify-end gap-2 pt-2"><button type="button" className={secondaryButton} onClick={() => setDialog(null)}>Cancel</button><button type="submit" className={primaryButton} disabled={busy}>{busy ? 'Creating…' : 'Create invite'}</button></div></form></Modal> : null}
+      {dialog === 'invite' ? <Modal title="Invite and share" onClose={() => setDialog(null)} panelClassName="max-w-xl">
+        <div className="space-y-5">
+          <form className="space-y-3" onSubmit={(event) => void invitePlayer(event)}>
+            <p className="text-sm leading-6 text-muted">Send an APX player a private invitation, or create a share link that anyone can use to join.</p>
+            <label className="block space-y-1 text-xs text-muted">APX username (optional)<input className={field} name="username" minLength={3} maxLength={20} pattern="@?[A-Za-z0-9_]{3,20}" placeholder="@player" /><span className="block text-[10px] leading-4 text-muted">Entering a username sends them a seven-day invitation and notification.</span></label>
+            <label className="block space-y-1 text-xs text-muted">Share link duration<select className={field} value={shareLinkLifetime} onChange={(event) => setShareLinkLifetime(event.target.value as CommunityShareLinkLifetime)}><option value="permanent">Permanent · stays active until revoked</option><option value="six_hours">6 hours · unlimited joins while active</option><option value="one_time">One use · closes after the first join</option></select></label>
+            {error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}
+            <div className="flex justify-end gap-2 border-b border-line pb-4"><button type="button" className={secondaryButton} onClick={() => setDialog(null)}>Close</button><button type="submit" className={primaryButton} disabled={busy}>{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Copy size={14} />}{busy ? 'Creating…' : 'Create and copy link'}</button></div>
+          </form>
+          <section aria-label="Community share links" className="space-y-3">
+            <div className="flex items-center justify-between gap-3"><div><h3 className="text-sm font-semibold text-ink">Share links</h3><p className="mt-0.5 text-[10px] text-muted">Existing links are only visible to community owners and admins.</p></div><button type="button" className={`${quietButton} px-2 py-1.5 text-xs`} disabled={shareLinksLoading} onClick={() => { if (community) { setShareLinksCheckedAt(Date.now()); setShareLinksLoading(true); void loadCommunityShareLinks(community.id).then(setShareLinks).catch((cause) => setError(cause instanceof Error ? cause.message : 'Share links could not be loaded.')).finally(() => setShareLinksLoading(false)) } }}>{shareLinksLoading ? <LoaderCircle size={13} className="animate-spin" /> : 'Refresh'}</button></div>
+            {shareLinksLoading && !shareLinks.length ? <p className="rounded-lg border border-line bg-background/40 px-3 py-4 text-xs text-muted">Loading links…</p> : shareLinks.length ? <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {shareLinks.map((link) => {
+                const exhausted = link.max_uses !== null && link.use_count >= link.max_uses
+                const expired = link.expires_at !== null && new Date(link.expires_at).getTime() <= shareLinksCheckedAt
+                const active = !link.revoked_at && !exhausted && !expired
+                const lifetimeLabel = link.link_lifetime === 'six_hours' ? '6 hours' : link.link_lifetime === 'one_time' ? 'One use' : link.link_lifetime === 'seven_days' ? '7 days' : 'Permanent'
+                const validityLabel = link.revoked_at ? 'Revoked' : exhausted ? 'Used' : expired ? 'Expired' : link.expires_at ? `Expires ${new Date(link.expires_at).toLocaleString()}` : link.max_uses === null ? 'No expiration' : 'No time limit'
+                const url = `${window.location.origin}/app/communities/${community?.handle}?invite=${encodeURIComponent(link.token)}`
+                return <div key={link.id} className="rounded-xl border border-line bg-background/45 p-3">
+                  <div className="flex items-center justify-between gap-2"><p className="text-xs font-medium text-ink">{lifetimeLabel}<span className="ml-2 text-[10px] font-normal text-muted">{validityLabel}</span></p><span className="text-[10px] text-muted">{link.use_count}{link.max_uses === null ? ' joins' : ` / ${link.max_uses} uses`}</span></div>
+                  <div className="mt-2 flex items-center gap-2"><input className={`${field} min-w-0 py-2 text-[10px]`} value={url} readOnly aria-label={`${lifetimeLabel} community share link`} /><button type="button" className={`${secondaryButton} shrink-0 px-3 py-2`} disabled={!active} onClick={() => void copyShareLink(link.token)} aria-label={`Copy ${lifetimeLabel} share link`}><Copy size={13} /></button><button type="button" className={`${quietButton} shrink-0 px-2 py-2 text-rose-200`} disabled={busy || !active} onClick={() => void revokeShareLink(link)} aria-label={`Revoke ${lifetimeLabel} share link`}>Revoke</button></div>
+                </div>
+              })}
+            </div> : <p className="rounded-lg border border-line bg-background/40 px-3 py-4 text-xs text-muted">No share links are available yet.</p>}
+          </section>
+        </div>
+      </Modal> : null}
       {dialog === 'report' ? <Modal title="Report community message" onClose={() => setDialog(null)}><form className="space-y-3" onSubmit={(event) => void submitMessageReport(event)}><p className="text-sm leading-5 text-muted">Tell the community moderators what needs their attention.</p><label className="block space-y-1 text-xs text-muted">Reason<textarea className={`${field} min-h-24 resize-y`} name="reason" minLength={8} maxLength={1000} required placeholder="Explain the issue" /></label>{error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}<div className="flex justify-end gap-2 pt-2"><button type="button" className={secondaryButton} onClick={() => setDialog(null)}>Cancel</button><button type="submit" className={primaryButton} disabled={busy}>{busy ? 'Sending…' : 'Send report'}</button></div></form></Modal> : null}
       {dialog === 'moderate' ? <Modal title="Remove community message" onClose={() => setDialog(null)}><form className="space-y-3" onSubmit={(event) => void submitModeration(event)}><p className="text-sm leading-5 text-muted">This removes the message for members and records the reason in the community audit log.</p><label className="block space-y-1 text-xs text-muted">Moderation reason<textarea className={`${field} min-h-24 resize-y`} name="reason" minLength={3} maxLength={500} required placeholder="Reason for removal" /></label>{error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}<div className="flex justify-end gap-2 pt-2"><button type="button" className={secondaryButton} onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="inline-flex items-center gap-2 rounded-full bg-rose-700 px-4 py-2 text-sm font-medium text-white hover:bg-rose-600" disabled={busy}>{busy ? 'Removing…' : 'Remove message'}</button></div></form></Modal> : null}
     </div>
