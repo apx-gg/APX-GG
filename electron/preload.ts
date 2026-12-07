@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { OverlayAction, OverlayDisplay, OverlayLayoutDraft, OverlayPreviewSample, OverlayRuntimeSnapshot, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../src/overlay/types.js'
 import type { ScreenSourcePickerRequest } from '../src/live/types/screenShare.js'
-import type { StudioEncoderVerification, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../src/studio/types.js'
+import type { StudioAudioEndpoint, StudioEncoderVerification, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../src/studio/types.js'
 import type { OfflineExportPlan } from '../src/studio/offlineExportPlan.js'
 import type { OverlayEvent, QueuedOverlayEvent } from '../src/overlay/events.js'
 
@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   }),
   studio: Object.freeze({
     getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    audioEndpoints: (refresh?: boolean) => ipcRenderer.invoke('studio:audio-endpoints', refresh) as Promise<StudioAudioEndpoint[] | undefined>,
     calibrateEncoder: () => ipcRenderer.invoke('studio:calibrate-encoder') as Promise<StudioEncoderVerification>,
     cancelCalibration: () => ipcRenderer.send('studio:cancel-calibration'),
     applyRecommendedProfile: () => ipcRenderer.invoke('studio:apply-recommended-profile') as Promise<StudioSettings>,
@@ -99,6 +100,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     updateSettings: (patch: Partial<StudioSettings>) => ipcRenderer.invoke('studio:update-settings', patch) as Promise<StudioSettings>,
     chooseRecordingsDirectory: () => ipcRenderer.invoke('studio:choose-recordings-directory') as Promise<StudioSettings | null>,
     openRecordingsDirectory: () => ipcRenderer.invoke('studio:open-recordings-directory') as Promise<void>,
+    revealLocalRecording: (id: string) => ipcRenderer.invoke('studio:reveal-local-recording', id) as Promise<void>,
   }),
 }))
 

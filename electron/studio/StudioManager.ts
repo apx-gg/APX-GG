@@ -12,9 +12,19 @@ const foundationValues = new Set<StudioFoundation>(['simple', 'custom', 'advance
 const performanceValues = new Set<StudioPerformancePreference>(['gameplay-first', 'balanced', 'quality-first'])
 const captureValues = new Set<StudioCapturePreference>(['full-session', 'moments', 'both'])
 const maxLibraryFiles = 500
+const highlightEdges = { highlightBeforeSeconds: 0, highlightAfterSeconds: 0.1 } as const
+type HighlightEdge = keyof typeof highlightEdges
+
+function isHighlightLength(edge: HighlightEdge, value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= highlightEdges[edge] && value <= 300
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isEndpoint(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\u0000-\u001f\u007f]/.test(value)
 }
 
 function isStudioOutput(value: unknown): value is StudioOutput {
@@ -39,12 +49,16 @@ function normalizeSettings(input: unknown): StudioSettings {
     capturePreference: captureValues.has(input.capturePreference as StudioCapturePreference)
       ? input.capturePreference as StudioCapturePreference : null,
     replayDurationSeconds: allowedDurations.has(Number(input.replayDurationSeconds)) ? Number(input.replayDurationSeconds) : 60,
+    highlightBeforeSeconds: isHighlightLength('highlightBeforeSeconds', input.highlightBeforeSeconds) ? input.highlightBeforeSeconds : DEFAULT_STUDIO_SETTINGS.highlightBeforeSeconds,
+    highlightAfterSeconds: isHighlightLength('highlightAfterSeconds', input.highlightAfterSeconds) ? input.highlightAfterSeconds : DEFAULT_STUDIO_SETTINGS.highlightAfterSeconds,
     gameEventPreferences: normalizeGameEventPreferences(input.gameEventPreferences),
     recordingsDirectory: typeof input.recordingsDirectory === 'string' && input.recordingsDirectory.length <= 1024
       ? path.resolve(input.recordingsDirectory) : null,
     output: isStudioOutput(input.output) ? input.output : null,
     recordingBackend: input.recordingBackend === 'native' || input.recordingBackend === 'chromium' ? input.recordingBackend : 'auto',
     nativeAudio: input.nativeAudio === 'system' || input.nativeAudio === 'mic' || input.nativeAudio === 'system+mic' ? input.nativeAudio : 'none',
+    nativeInputDevice: isEndpoint(input.nativeInputDevice) ? input.nativeInputDevice : null,
+    nativeOutputDevice: isEndpoint(input.nativeOutputDevice) ? input.nativeOutputDevice : null,
     nativeRemux: input.nativeRemux === true,
     gameplayMode: input.gameplayMode === true,
   }
@@ -139,7 +153,7 @@ export class StudioManager {
 
   private async applySettings(input: unknown, reason: StudioConfigurationChange['reason'] = 'manual'): Promise<StudioSettings> {
     await this.loadSettings()
-    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio', 'nativeRemux', 'gameplayMode'])
+    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'highlightBeforeSeconds', 'highlightAfterSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio', 'nativeInputDevice', 'nativeOutputDevice', 'nativeRemux', 'gameplayMode'])
     if (!isRecord(input) || Object.keys(input).length > allowedKeys.size || Object.keys(input).some((key) => !allowedKeys.has(key))) {
       throw new TypeError('Invalid Studio settings update.')
     }
@@ -168,6 +182,12 @@ export class StudioManager {
       if (!STUDIO_REPLAY_DURATIONS.includes(Number(input.replayDurationSeconds) as typeof STUDIO_REPLAY_DURATIONS[number])) throw new TypeError('Invalid Studio replay duration.')
       next.replayDurationSeconds = Number(input.replayDurationSeconds)
     }
+    for (const edge of ['highlightBeforeSeconds', 'highlightAfterSeconds'] as const) {
+      if (!(edge in input)) continue
+      const value = input[edge]
+      if (!isHighlightLength(edge, value)) throw new TypeError('Invalid highlight clip duration.')
+      next[edge] = value
+    }
     if ('gameEventPreferences' in input) next.gameEventPreferences = normalizeGameEventPreferences(input.gameEventPreferences)
     if ('output' in input) {
       if (input.output !== null && !isStudioOutput(input.output)) throw new TypeError('Invalid Studio recording output.')
@@ -180,6 +200,12 @@ export class StudioManager {
     if ('nativeAudio' in input) {
       if (input.nativeAudio !== 'none' && input.nativeAudio !== 'system' && input.nativeAudio !== 'mic' && input.nativeAudio !== 'system+mic') throw new TypeError('Invalid native audio inputs.')
       next.nativeAudio = input.nativeAudio
+    }
+    for (const device of ['nativeInputDevice', 'nativeOutputDevice'] as const) {
+      if (!(device in input)) continue
+      const value = input[device]
+      if (value !== null && !isEndpoint(value)) throw new TypeError('Invalid Windows audio endpoint.')
+      next[device] = value
     }
     if ('nativeRemux' in input) {
       if (typeof input.nativeRemux !== 'boolean') throw new TypeError('Invalid native remux preference.')

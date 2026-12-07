@@ -1,6 +1,6 @@
 import { normalizeOverlaySettings, type OverlayAction, type OverlayDisplay, type OverlayLayoutDraft, type OverlayPreviewSample, type OverlaySettings, type OverlaySettingsPatch, type OverlayShortcutStatus, type OverlayVoiceSnapshot } from '../overlay/types.ts'
 import type { ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
-import type { StudioEncoderVerification, StudioNativeState, StudioRecordingFile, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { StudioAudioEndpoint, StudioEncoderVerification, StudioNativeState, StudioRecordingFile, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../studio/types.ts'
 import type { OfflineExportPlan } from '../studio/offlineExportPlan.ts'
 import type { GameId } from '../types/index.ts'
 import type { StudioAudioStream } from '../studio/editorTypes.ts'
@@ -56,6 +56,7 @@ type DesktopWindow = Window & {
     }
     studio: {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      audioEndpoints: (force?: boolean) => Promise<StudioAudioEndpoint[] | undefined>
       calibrateEncoder: () => Promise<StudioEncoderVerification>
       cancelCalibration: () => void
       applyRecommendedProfile: () => Promise<StudioSettings>
@@ -91,6 +92,7 @@ type DesktopWindow = Window & {
       updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
       chooseRecordingsDirectory: () => Promise<StudioSettings | null>
       openRecordingsDirectory: () => Promise<void>
+      revealLocalRecording: (id: string) => Promise<void>
     }
   }
 }
@@ -173,6 +175,7 @@ export const desktopBridge = {
   studio: {
     ...desktopRecorder,
     getRig(force = false) { return requireStudioDesktop().getRig(force) },
+    audioEndpoints(force = false) { return requireStudioDesktop().audioEndpoints(force) },
     calibrateEncoder() { return requireStudioDesktop().calibrateEncoder() },
     cancelCalibration() { return requireStudioDesktop().cancelCalibration() },
     applyRecommendedProfile() { return requireStudioDesktop().applyRecommendedProfile() },
@@ -259,6 +262,7 @@ export const desktopBridge = {
     openRecordingsDirectory() {
       return requireStudioDesktop().openRecordingsDirectory()
     },
+    revealLocalRecording(id: string) { return requireStudioDesktop().revealLocalRecording(id) },
     async selectSource(input: 'display' | 'camera' = 'display', backend?: 'chromium' | 'native') {
       if (backend === 'native') return requireStudioDesktop().selectNativeSource()
       return desktopRecorder.selectSource(input)

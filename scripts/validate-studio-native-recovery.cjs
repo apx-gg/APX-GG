@@ -57,6 +57,14 @@ app.whenReady().then(async () => {
   }
   dialog.showMessageBox = chooseFixture
   await recorder.select(window)
+  const audio = process.env.APX_NATIVE_TEST_AUDIO || 'system'
+  const endpoints = process.env.APX_NATIVE_TEST_AUDIO === 'system+mic' ? await recorder.audioEndpoints(true) : undefined
+  const inputDevice = endpoints?.find((device) => device.direction === 'input' && /QuadCast/i.test(device.name))?.id ??
+    endpoints?.find((device) => device.direction === 'input')?.id
+  if (endpoints) {
+    assert.ok(inputDevice, 'Windows device inventory did not include a microphone')
+    await assert.rejects(recorder.start(window, { audio, directory, inputDevice: 'missing-test-endpoint' }), /selected microphone is unavailable/)
+  }
   dialog.showSaveDialog = async () => ({ canceled: false, filePath: join(directory, 'missing-folder', 'capture.mp4') })
   await assert.rejects(recorder.start(window, { audio: 'none', directory }), /could not access the recording folder/)
   assert.equal((await recorder.snapshot()).phase, 'idle')
@@ -64,8 +72,7 @@ app.whenReady().then(async () => {
     const output = join(directory, remux ? 'remuxed.mp4' : 'interrupted.mp4')
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: output })
     await recorder.select(window)
-    const audio = process.env.APX_NATIVE_TEST_AUDIO || 'system'
-    assert.equal(await recorder.start(window, { audio, directory, remux,
+    assert.equal(await recorder.start(window, { audio, directory, remux, inputDevice,
       replaySeconds: remux && process.env.APX_NATIVE_TEST_REPLAY === '1' ? 4 : undefined }), true)
     await waitFor(() => recorder.snapshot(), (state) => state.phase === 'recording')
     if (remux) {
@@ -168,6 +175,11 @@ app.whenReady().then(async () => {
   assert.equal(recoveredClip?.status, 'interrupted')
   assert.deepEqual(recoveredClip.highlights, [0.5])
   assert.deepEqual(recoveredClip.unavailableHighlights, [20])
+  if (process.env.APX_NATIVE_TEST_REPLAY === '1') {
+    const savedCapture = recovered.recordings.find((item) => item.name === 'remuxed')
+    assert.ok(savedCapture.captureSessionId)
+    assert.equal(recovered.recordings.filter((item) => item.replayOfSessionId === savedCapture.captureSessionId).length, 1)
+  }
   console.log('Recovered a pending recording during startup', pendingOutput)
   globalShortcut.unregisterAll()
   app.exit(0)

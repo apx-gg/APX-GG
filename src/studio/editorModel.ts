@@ -1,4 +1,4 @@
-import type { StudioRecordingFile } from './types.ts'
+import { DEFAULT_HIGHLIGHT_RANGE, type StudioRecordingFile } from './types.ts'
 import type { EditorAsset, EditorClip, EditorFade, EditorFadeEdge, EditorProject, EditorTrack, EditorTrackKind } from './editorTypes.ts'
 import { clipEdgeFade } from './editorFade.ts'
 
@@ -113,12 +113,43 @@ export function relinkEditorAsset(project: EditorProject, id: string, replacemen
   })
 }
 
-export function highlightClipRange(asset: EditorAsset, marker: number) {
+export function highlightClipRange(asset: EditorAsset, marker: number, defaults: { before: number; after: number } = DEFAULT_HIGHLIGHT_RANGE) {
   if (!Number.isFinite(marker) || marker < 0 || (asset.durationSeconds !== null && marker >= asset.durationSeconds)) return null
   const range = asset.highlightEdits?.[String(marker)]
-  const start = Math.max(0, marker - (range?.before ?? 30))
-  const end = Math.min(asset.durationSeconds ?? Infinity, marker + (range?.after ?? 10))
+  const start = Math.max(0, marker - (range?.before ?? defaults.before))
+  const end = Math.min(asset.durationSeconds ?? Infinity, marker + (range?.after ?? defaults.after))
   return end > start ? { sourceStartSeconds: start, sourceEndSeconds: end } : null
+}
+
+export function appendHighlightRanges(project: EditorProject, selection: readonly { assetId: string; time: number }[],
+  defaults: { before: number; after: number } = DEFAULT_HIGHLIGHT_RANGE) {
+  const assets = new Map(project.assets.map((asset) => [asset.id, asset]))
+  const ranges = selection.flatMap(({ assetId, time }) => {
+    const asset = assets.get(assetId)
+    const range = asset && highlightClipRange(asset, time, defaults)
+    return range && asset ? [{ assetId, date: asset.modifiedAt, ...range }] : []
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.assetId.localeCompare(b.assetId) || a.sourceStartSeconds - b.sourceStartSeconds)
+  const merged: typeof ranges = []
+  for (const range of ranges) {
+    const previous = merged.at(-1)
+    if (previous?.assetId === range.assetId && range.sourceStartSeconds < previous.sourceEndSeconds) {
+      previous.sourceEndSeconds = Math.max(previous.sourceEndSeconds, range.sourceEndSeconds)
+    } else merged.push(range)
+  }
+
+  let next = project
+  let position = projectDuration(project)
+  const clipIds: string[] = []
+  for (const { assetId, sourceStartSeconds, sourceEndSeconds } of merged) {
+    const existing = new Set(next.tracks.flatMap((track) => track.clips.map(({ id }) => id)))
+    next = addAssetClip(next, assetId, position, true)
+    const clip = next.tracks.find((track) => track.kind === 'video')?.clips.find(({ id }) => !existing.has(id))
+    if (!clip) continue
+    for (const id of linkedClipIds(next, [clip.id])) next = updateClip(next, id, { sourceStartSeconds, sourceEndSeconds })
+    clipIds.push(clip.id)
+    position += sourceEndSeconds - sourceStartSeconds
+  }
+  return { project: next, clipIds }
 }
 
 export function projectDuration(project: EditorProject): number {

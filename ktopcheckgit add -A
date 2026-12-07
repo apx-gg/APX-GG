@@ -1,0 +1,30 @@
+warning: in the working copy of 'electron/main.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'electron/preload.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'electron/studio/StudioNativeRecording.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/validate-studio-native-recovery.cjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/validate-studio-native-workspace.cjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/pages/RigPage.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/platform/desktop.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/studio/StudioVideoEditor.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/studio/StudioWorkspace.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/studio/desktopRecorder.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/studio/types.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'tests/overlay-events.test.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'windows/capture/StudioCaptureAudio.cpp', LF will be replaced by CRLF the next time Git touches it
+ electron/main.ts                             | 21 [32m++++++++[m[31m--[m
+ electron/preload.ts                          |  4 [32m+[m[31m-[m
+ electron/studio/StudioManager.ts             | 28 [32m++++++++++++[m[31m-[m
+ electron/studio/StudioNativeRecording.ts     | 43 [32m++++++++++++++[m[31m------[m
+ scripts/validate-studio-native-recovery.cjs  | 16 [32m+++++++[m[31m-[m
+ scripts/validate-studio-native-workspace.cjs | 17 [32m++++++++[m
+ src/pages/RigPage.tsx                        | 18 [32m++++++++[m[31m-[m
+ src/platform/desktop.ts                      |  6 [32m++[m[31m-[m
+ src/studio/StudioVideoEditor.tsx             | 40 [32m+++++++[m[31m------------[m
+ src/studio/StudioWorkspace.tsx               | 60 [32m++++++++++++++++++++++++[m[31m----[m
+ src/studio/desktopRecorder.ts                |  3 [32m++[m
+ src/studio/editorModel.ts                    | 39 [32m++++++++++++++++[m[31m--[m
+ src/studio/types.ts                          | 16 [32m+++++++[m[31m-[m
+ tests/overlay-events.test.ts                 |  3 [32m++[m
+ tests/studio-editor-model.test.ts            | 14 [32m++++++[m[31m-[m
+ windows/capture/StudioCaptureAudio.cpp       | 15 [32m++++[m[31m---[m
+ 16 files changed, 274 insertions(+), 69 deletions(-)

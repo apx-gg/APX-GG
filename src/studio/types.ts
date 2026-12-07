@@ -5,6 +5,7 @@ export type StudioPerformancePreference = 'gameplay-first' | 'balanced' | 'quali
 export type StudioCapturePreference = 'full-session' | 'moments' | 'both'
 export type StudioRecordingBackend = 'auto' | 'native' | 'chromium'
 export type StudioNativeAudio = 'none' | 'system' | 'mic' | 'system+mic'
+export type StudioAudioEndpoint = { id: string; name: string; direction: 'input' | 'output'; multimediaDefault: boolean; communicationsDefault: boolean }
 export type StudioNativeTelemetry = {
   submitted: number
   repeatedFrames: number
@@ -33,6 +34,7 @@ export type StudioNativeState = {
 
 export const STUDIO_OUTPUT_HEIGHTS = [720, 1080, 1440, 2160] as const
 export const STUDIO_OUTPUT_CODECS = ['auto', 'h264', 'vp8', 'vp9'] as const
+export const DEFAULT_HIGHLIGHT_RANGE = { before: 30, after: 10 } as const
 
 export type StudioOutput = {
   height: typeof STUDIO_OUTPUT_HEIGHTS[number]
@@ -49,11 +51,15 @@ export type StudioSettings = {
   performancePreference: StudioPerformancePreference | null
   capturePreference: StudioCapturePreference | null
   replayDurationSeconds: number
+  highlightBeforeSeconds: number
+  highlightAfterSeconds: number
   gameEventPreferences: GameEventPreferences
   recordingsDirectory: string | null
   output: StudioOutput | null
   recordingBackend: StudioRecordingBackend
   nativeAudio: StudioNativeAudio
+  nativeInputDevice: string | null
+  nativeOutputDevice: string | null
   nativeRemux: boolean
   gameplayMode: boolean
 }
@@ -81,6 +87,10 @@ export type StudioRecordingFile = {
   unavailableHighlights?: number[]
   eventMarkers?: APXGameEvent[]
   hasAudio?: boolean
+  captureSessionId?: string
+  replayOfSessionId?: string
+  destinationFolder?: string
+  verifiedPlayable?: boolean
   localFile?: { mimeType: string; width: number | null; height: number | null; hasAudio?: boolean }
 }
 
@@ -103,7 +113,7 @@ export type StudioSystemInfo = {
   appMemoryBytes?: number | null
   gpuAdapters?: { name: string; driver: string | null }[]
   volumes?: { mount: string; label: string | null; type: string; totalBytes: number; availableBytes: number }[]
-  audioEndpoints?: { name: string; direction: 'input' | 'output'; multimediaDefault: boolean; communicationsDefault: boolean }[]
+  audioEndpoints?: Omit<StudioAudioEndpoint, 'id'>[]
   hardwareInventoryReadAt?: number | null
 }
 
@@ -181,6 +191,8 @@ export type StudioSnapshot = {
 
 export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   schemaVersion: 1,
+  highlightBeforeSeconds: DEFAULT_HIGHLIGHT_RANGE.before,
+  highlightAfterSeconds: DEFAULT_HIGHLIGHT_RANGE.after,
   gameplayMode: false,
   onboardingComplete: false,
   onboardingStep: 0,
@@ -193,6 +205,8 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   output: null,
   recordingBackend: 'auto',
   nativeAudio: 'none',
+  nativeInputDevice: null,
+  nativeOutputDevice: null,
   nativeRemux: false,
 }
 

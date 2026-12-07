@@ -11,7 +11,7 @@ import { registerStudioLocalMedia } from './StudioLocalMedia.js'
 import { completeStudioMp4Length } from './StudioMp4Fragments.js'
 import { StudioNativeReplay } from './StudioNativeReplay.js'
 import type { OverlayEvent } from '../../src/overlay/events.js'
-import type { StudioEncoderVerification, StudioNativeAudio, StudioNativeState, StudioNativeTelemetry, StudioRecordingFile, StudioSystemInfo } from '../../src/studio/types.js'
+import type { StudioAudioEndpoint, StudioEncoderVerification, StudioNativeAudio, StudioNativeState, StudioNativeTelemetry, StudioRecordingFile, StudioSystemInfo } from '../../src/studio/types.js'
 
 const runTool = promisify(execFile)
 
@@ -37,7 +37,7 @@ async function finalizeMatroska(tools: NonNullable<ReturnType<typeof offlineTool
 }
 
 type RecordingResult = { destination: string; counters: string; interrupted: boolean }
-type PendingRecording = { path: string; fragmented?: boolean; remux?: boolean; replay?: boolean }
+type PendingRecording = { path: string; fragmented?: boolean; remux?: boolean; replay?: boolean; replayOfSessionId?: string }
 type CaptureSource = { kind: 'window' | 'display'; target: string; id: string; label: string }
 
 function capturePath(destination: string, id: string) {
@@ -137,7 +137,7 @@ export class StudioNativeRecording {
   private recordings: StudioRecordingFile[] = []
   private loaded?: Promise<void>
   private calibration?: AbortController
-  private soundInventory?: { at: number; endpoints: Promise<StudioSystemInfo['audioEndpoints']> }
+  private soundInventory?: { at: number; endpoints: Promise<StudioAudioEndpoint[] | undefined> }
   private verification?: { key: string; result: StudioEncoderVerification | null }
   private worker = process.platform === 'win32' && !app.isPackaged
     ? process.env.APX_STUDIO_NATIVE_RECORDING_WORKER
@@ -153,15 +153,15 @@ export class StudioNativeRecording {
   get activeReplay() { return Boolean(this.session?.replay && !this.session.exited) }
   get activeTelemetry() { return this.session?.telemetry ?? null }
 
-  async audioEndpoints(force: boolean): Promise<StudioSystemInfo['audioEndpoints']> {
+  async audioEndpoints(force: boolean): Promise<StudioAudioEndpoint[] | undefined> {
     if (!this.available()) return undefined
     if (!force && this.soundInventory && Date.now() - this.soundInventory.at < 30_000) return this.soundInventory.endpoints
     const endpoints = runTool(this.worker!, ['--audio-endpoints'], { windowsHide: true, timeout: 3500, maxBuffer: 64 * 1024 })
       .then(({ stdout }) => stdout.split(/\r?\n/).flatMap((line) => {
-        const [direction, media, comms, name] = line.split('\t')
-        if (!name || (direction !== 'input' && direction !== 'output')) return []
-        return [{ name, direction, multimediaDefault: media === '1', communicationsDefault: comms === '1' }]
-      }) as StudioSystemInfo['audioEndpoints']).catch(() => undefined)
+        const [direction, media, comms, id, name] = line.split('\t')
+        if (!id || !name || (direction !== 'input' && direction !== 'output')) return []
+        return [{ id, name, direction, multimediaDefault: media === '1', communicationsDefault: comms === '1' }]
+      }) as StudioAudioEndpoint[]).catch(() => undefined)
     this.soundInventory = { endpoints, at: Date.now() }
     return endpoints
   }
@@ -365,7 +365,7 @@ export class StudioNativeRecording {
     if (publication && existsSync(pending.path)) {
       const result = await publicationReceipt(pending.path)
       if (result.size === publication.size && result.fingerprint === publication.fingerprint) {
-        await this.registerRecording(folder, pending.path, interrupted)
+        await this.registerRecording(folder, pending.path, interrupted, undefined, pending.replayOfSessionId)
         await Promise.allSettled([unlink(input), unlink(partial), unlink(remuxed)])
         return
       }
@@ -397,7 +397,7 @@ export class StudioNativeRecording {
     const inspected = await this.inspectRecording(source)
     await writeRecordingJson(published, await publicationReceipt(source))
     await publishNewFile(source, pending.path)
-    await this.registerRecording(folder, pending.path, interrupted, inspected)
+    await this.registerRecording(folder, pending.path, interrupted, inspected, pending.replayOfSessionId)
     await Promise.allSettled([unlink(input), unlink(partial), unlink(remuxed)])
   }
 
@@ -417,7 +417,7 @@ export class StudioNativeRecording {
   }
 
   private async registerRecording(folder: string, destination: string, interrupted: boolean,
-    inspected?: Awaited<ReturnType<StudioNativeRecording['inspectRecording']>>) {
+    inspected?: Awaited<ReturnType<StudioNativeRecording['inspectRecording']>>, replayOfSessionId?: string) {
     const { durationSeconds, video, hasAudio } = inspected ?? await this.inspectRecording(destination)
     const { id, mimeType } = await registerStudioLocalMedia(destination)
     const details = await stat(destination)
@@ -425,6 +425,7 @@ export class StudioNativeRecording {
     const timestamps = marks.trim().split('\n').filter(Boolean).map(Number).filter((mark) => Number.isFinite(mark) && mark >= 0)
     const record: StudioRecordingFile = {
       backend: 'native',
+      captureSessionId: path.basename(folder), replayOfSessionId, destinationFolder: path.dirname(destination),
       id, name: path.parse(destination).name, extension: path.extname(destination).slice(1).toUpperCase(),
       sizeBytes: details.size, modifiedAt: details.mtime.toISOString(), status: interrupted ? 'interrupted' : 'ready',
       durationSeconds, highlights: timestamps.filter((mark) => mark < durationSeconds),
@@ -437,6 +438,7 @@ export class StudioNativeRecording {
 
   async start(window: BrowserWindow, configuration?: {
     audio: StudioNativeAudio; directory: string | null; remux?: boolean; replaySeconds?: number; useConfiguredFolder?: boolean
+    inputDevice?: string | null; outputDevice?: string | null
   }) {
     const worker = this.worker
     if (!worker || !this.available()) throw new Error('The native recording preview is unavailable.')
@@ -447,6 +449,17 @@ export class StudioNativeRecording {
       if (configuration) await this.snapshot()
       const tools = this.tools()
       const chosen = this.selection
+      if (configuration && (configuration.inputDevice || configuration.outputDevice)) {
+        const endpoints = await this.audioEndpoints(true)
+        if (configuration.audio.includes('mic') && configuration.inputDevice &&
+            !endpoints?.some((endpoint) => endpoint.id === configuration.inputDevice && endpoint.direction === 'input')) {
+          throw new Error('The selected microphone is unavailable. Reconnect it or choose another microphone in Studio.')
+        }
+        if (configuration.audio.includes('system') && configuration.outputDevice &&
+            !endpoints?.some((endpoint) => endpoint.id === configuration.outputDevice && endpoint.direction === 'output')) {
+          throw new Error('The selected playback device is unavailable. Reconnect it or choose another system audio device in Studio.')
+        }
+      }
       if (configuration && (!chosen || !tools)) throw new Error('Select a native capture source and configure native recording verification tools.')
       if (configuration && chosen) {
         const sources = await this.sources()
@@ -497,7 +510,11 @@ export class StudioNativeRecording {
         target, input, stopFile, configuration ? '21610' : '3600'], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, APX_NATIVE_OWNER_PID: String(process.pid), ...(configuration ? { APX_NATIVE_AUDIO: configuration.audio } : {}) },
+        env: { ...process.env, APX_NATIVE_OWNER_PID: String(process.pid), ...(configuration ? {
+          APX_NATIVE_AUDIO: configuration.audio,
+          APX_NATIVE_MIC_DEVICE: configuration.inputDevice ?? process.env.APX_NATIVE_MIC_DEVICE,
+          APX_NATIVE_SYSTEM_DEVICE: configuration.outputDevice ?? process.env.APX_NATIVE_SYSTEM_DEVICE,
+        } : {}) },
       })
       let session: RecordingSession
       const completed = new Promise<RecordingResult>((resolve, reject) => {
@@ -714,7 +731,7 @@ export class StudioNativeRecording {
       await mkdir(folder, { recursive: true })
       const marks = session.marks.filter((mark) => mark >= replay.start && mark < replay.start + replay.seconds)
       await writeFile(path.join(folder, 'highlights'), marks.map((mark) => mark - replay.start).join('\n'))
-      const pending = { path: destination, fragmented: true }
+      const pending = { path: destination, fragmented: true, replayOfSessionId: session.id }
       await writeRecordingJson(path.join(folder, 'pending.json'), pending)
       journaled = true
       await this.publishRecording(folder, id, pending, false)

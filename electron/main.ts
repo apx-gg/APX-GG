@@ -75,7 +75,8 @@ overlayManager.setRecordingHandler(() => {
     if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Select Native — Experimental and a capture source in Studio.')
     if (overlayManager.isRecording) throw new Error('Stop the active Compatibility recording before starting Native.')
     await studioNativeRecording.start(mainWindow, {
-      audio: settings.nativeAudio, directory: settings.recordingsDirectory, remux: settings.nativeRemux, useConfiguredFolder: true,
+      audio: settings.nativeAudio, inputDevice: settings.nativeInputDevice, outputDevice: settings.nativeOutputDevice,
+      directory: settings.recordingsDirectory, remux: settings.nativeRemux, useConfiguredFolder: true,
       replaySeconds: settings.capturePreference === 'both' ? settings.replayDurationSeconds : undefined,
     })
   })().catch((error: Error) => overlayManager.emit({ key: 'recording-shortcut-error', title: 'Recording shortcut failed',
@@ -506,7 +507,8 @@ function registerStudioIpc() {
     const { settings } = await studioManager.getSnapshot()
     if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
     return studioNativeRecording.start(mainWindow, {
-      audio: settings.nativeAudio, directory: settings.recordingsDirectory, remux: settings.nativeRemux,
+      audio: settings.nativeAudio, inputDevice: settings.nativeInputDevice, outputDevice: settings.nativeOutputDevice,
+      directory: settings.recordingsDirectory, remux: settings.nativeRemux,
       replaySeconds: settings.capturePreference === 'both' ? settings.replayDurationSeconds : undefined,
     })
   })
@@ -551,7 +553,8 @@ function registerStudioIpc() {
       overlayManager.foregroundGame ?? null,
     ].filter((workload): workload is string => Boolean(workload))
     return {
-      ...rig, system: { ...rig.system, audioEndpoints }, nativeEncoder, workloads,
+      ...rig, system: { ...rig.system, audioEndpoints: audioEndpoints?.map(({ name, direction, multimediaDefault, communicationsDefault }) =>
+        ({ name, direction, multimediaDefault, communicationsDefault })) }, nativeEncoder, workloads,
       canCalibrate: studioNativeRecording.calibrationAvailable,
       captureBusy: studioNativeRecording.settingsLocked || overlayManager.isRecording,
       nativeTelemetry: studioNativeRecording.activeTelemetry,
@@ -565,6 +568,11 @@ function registerStudioIpc() {
       throw new Error('Pause gameplay and finish recording, voice, or export before running calibration.')
     }
     return studioNativeRecording.calibrateEncoder(rig.system)
+  })
+  ipcMain.handle('studio:audio-endpoints', (event, refresh: unknown) => {
+    requireMain(event)
+    if (refresh !== undefined && typeof refresh !== 'boolean') throw new TypeError('Invalid audio device refresh request.')
+    return studioNativeRecording.audioEndpoints(refresh === true)
   })
   ipcMain.on('studio:cancel-calibration', (event) => {
     if (isMainRenderer(event)) studioNativeRecording.cancelCalibration()
@@ -595,7 +603,7 @@ function registerStudioIpc() {
   })
   ipcMain.handle('studio:update-settings', async (event, value: unknown) => {
     requireMain(event)
-    if (value && typeof value === 'object' && ['recordingBackend', 'nativeAudio', 'nativeRemux', 'capturePreference', 'replayDurationSeconds'].some((key) => key in value)
+    if (value && typeof value === 'object' && ['recordingBackend', 'nativeAudio', 'nativeInputDevice', 'nativeOutputDevice', 'nativeRemux', 'capturePreference', 'replayDurationSeconds'].some((key) => key in value)
       && studioNativeRecording.settingsLocked) {
       throw new Error('Stop the native recording before changing native recording settings.')
     }
@@ -608,6 +616,11 @@ function registerStudioIpc() {
   ipcMain.handle('studio:open-recordings-directory', (event) => {
     requireMain(event)
     return studioManager.openRecordingsDirectory()
+  })
+  ipcMain.handle('studio:reveal-local-recording', async (event, id: unknown) => {
+    requireMain(event)
+    if (typeof id !== 'string') throw new TypeError('Invalid recording identifier.')
+    shell.showItemInFolder(await verifiedOfflineSource(id))
   })
 }
 

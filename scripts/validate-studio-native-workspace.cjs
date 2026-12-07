@@ -96,6 +96,7 @@ const renderer = buildSync({
       const overlay = await desktopBridge.overlay.updateSettings({ enabled: true, reducedMotion: true, voiceHudEnabled: false,
         shortcuts: { toggleInteractive: { accelerator: 'Shift+F3' }, markHighlight: { accelerator: 'Control+Shift+F12' } } })
       if (!overlay.shortcuts.toggleInteractive.registered || !overlay.shortcuts.markHighlight.registered) throw new Error('Overlay fixture shortcuts are unavailable')
+      await desktopBridge.studio.updateSettings({ highlightBeforeSeconds: 5, highlightAfterSeconds: 3 })
       window.overlayStage = 'idle'
       await waitFor(() => window.overlayReady === 'idle', 'disabled overlay control while idle')
       if ((await state()).runtime.backend !== 'chromium') throw new Error('Automatic must use Compatibility')
@@ -114,6 +115,11 @@ const renderer = buildSync({
       audio.parentElement.value = 'system'
       audio.parentElement.dispatchEvent(new Event('change', { bubbles: true }))
       await waitFor(async () => (await state()).settings.nativeAudio === 'system', 'system audio enabled')
+      const output = await waitFor(() => [...document.querySelectorAll('select')].find((node) =>
+        node.closest('label')?.textContent.startsWith('System audio device') && node.options.length > 1), 'native playback endpoint selector')
+      output.value = output.options[1].value
+      output.dispatchEvent(new Event('change', { bubbles: true }))
+      await waitFor(async () => (await state()).settings.nativeOutputDevice === output.options[1].value, 'saved playback device')
       click('Choose source')
       await waitFor(async () => (await state()).runtime.sourceSelected && !button('Start recording')?.disabled, 'source')
       click('Start recording')
@@ -136,6 +142,12 @@ const renderer = buildSync({
       click('Stop')
       const item = await waitFor(async () => (await state()).recordings.find((entry) => entry.backend === 'native' && entry.status === 'ready'), 'Library registration')
       if (item.highlights.length !== 3 || !item.hasAudio) throw new Error('The three highlight actions or audio were not saved: ' + JSON.stringify(item.highlights))
+      const recap = await waitFor(() => document.querySelector('[aria-label="Recording recap"]'), 'verified recording recap')
+      if (!recap.textContent.includes('Highlights3') || !recap.textContent.includes('Replays saved0') ||
+          !recap.textContent.includes('Show saved file') || !recap.textContent.includes('Create montage')) throw new Error('Recording recap omitted verified session details')
+      click('Create montage')
+      await waitFor(() => document.querySelector('[aria-label="Project name"]')?.value === 'workspace highlights' &&
+        document.querySelectorAll('[data-clip-id]').length === 2, 'editable montage with linked audio')
       click('Library')
       const open = 'Open ' + item.name + ' in editor'
       await waitFor(() => button(open), 'Library item')
@@ -147,6 +159,10 @@ const renderer = buildSync({
         .find((entry) => entry.title === item.name), 'Editor media asset')
       asset.click()
       await waitFor(() => button('Highlights · 3'), 'Editor highlights')
+      await waitFor(() => [...document.querySelectorAll('input[type=number]')].some((node) =>
+          node.closest('label')?.textContent.startsWith('Seconds before') && node.value === '5') &&
+        [...document.querySelectorAll('input[type=number]')].some((node) =>
+          node.closest('label')?.textContent.startsWith('Seconds after') && node.value === '3'), 'device highlight clip defaults')
       const streamDetails = await waitFor(() => [...document.querySelectorAll('summary')]
         .find((node) => node.textContent === 'Source audio streams'), 'embedded audio inspection')
       streamDetails.click()
@@ -425,6 +441,7 @@ server.listen(0, '127.0.0.1', () => {
       if (configuration.output?.bitrateMbps !== 8 || configuration.configurationHistory?.[0]?.reason !== 'restore') {
         throw new Error('Configuration and history were not written to the device profile')
       }
+      if (!configuration.nativeOutputDevice) throw new Error('The explicit audio endpoint was not saved locally')
       const settingsScreenshots = []
       for (const category of ['account', 'security', 'privacy', 'appearance', 'navigation', 'notifications', 'accessibility',
         'rig', 'performance', 'overlay', 'keybinds', 'recording', 'replay', 'storage', 'desktop']) {

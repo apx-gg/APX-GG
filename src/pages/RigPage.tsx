@@ -4,6 +4,7 @@ import { Activity, Cpu, Gauge, HardDrive, LayoutDashboard, ListChecks, RefreshCw
 import { desktopBridge } from '../platform/desktop.ts'
 import { recommendStudioOutput, studioMediaBudget } from '../studio/recordingProfile.ts'
 import { StudioOutputControls } from '../studio/StudioOutputControls.tsx'
+import { StudioNativeAudioControls } from '../studio/StudioNativeAudioControls.tsx'
 import { STUDIO_REPLAY_DURATIONS, type StudioRigConfiguration, type StudioRigSnapshot, type StudioSettings, type StudioSnapshot } from '../studio/types.ts'
 import { field, primaryButton, secondaryButton } from '../styles/ui.ts'
 
@@ -203,8 +204,7 @@ export function RigPanel({ mode }: { mode: Mode }) {
         <label>Recording engine<select className={field} value={settings.recordingBackend} onChange={(e) => void save({ recordingBackend: e.target.value as StudioSettings['recordingBackend'] })}>
           <option value="auto">Automatic</option><option value="chromium">Compatibility</option><option value="native" disabled={!snapshot.canCalibrate}>Native — Experimental</option></select></label>
         {settings.recordingBackend !== 'native' ? <StudioOutputControls snapshot={snapshot} disabled={busy} onChange={(output) => void save({ output })} /> : <>
-          <label>Native audio<select className={field} value={settings.nativeAudio} onChange={(e) => void save({ nativeAudio: e.target.value as StudioSettings['nativeAudio'] })}>
-            <option value="none">None</option><option value="system">System audio</option><option value="mic">Microphone</option><option value="system+mic">System and microphone</option></select></label>
+          <StudioNativeAudioControls settings={settings} disabled={busy} onChange={(patch) => void save(patch)} selectClass={field} />
           <label><input type="checkbox" checked={settings.nativeRemux} onChange={(e) => void save({ nativeRemux: e.target.checked })} /> Remux to standard MP4 after recording</label>
         </>}
         <Link className={secondaryButton} to="/settings/storage">Recording folder</Link>
@@ -221,6 +221,20 @@ export function RigPanel({ mode }: { mode: Mode }) {
       {mode === 'replay' && <section className="grid gap-3 border-t border-line pt-4">
         <h2 className="font-semibold">Recording highlights</h2>
         <p className="text-sm text-muted">Mark a highlight during an active full recording. Studio saves the timestamp with the recording for use in Editor.</p>
+        <p className="text-xs text-muted">Default clip ranges apply when making new clips from markers. Individual edits take precedence.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            ['highlightBeforeSeconds', 'Default seconds before', 0],
+            ['highlightAfterSeconds', 'Default seconds after', 0.1],
+          ] as const).map(([key, label, min]) => <label key={key}>{label}
+            <input className={field} key={settings[key]} defaultValue={settings[key]} disabled={working} type="number" min={min} max={300} step={0.1}
+              onBlur={(event) => {
+                const value = event.currentTarget.valueAsNumber
+                if (Number.isFinite(value) && value >= min && value <= 300 && value !== settings[key]) void save({ [key]: value })
+                else event.currentTarget.value = String(settings[key])
+              }} />
+          </label>)}
+        </div>
         <div className="flex flex-wrap gap-2"><Link className={secondaryButton} to="/settings/keybinds">Mark Highlight shortcut</Link>
           <Link className={secondaryButton} to="/settings/notifications">Highlight confirmations</Link>
           <Link className={secondaryButton} to="/settings/overlay">Confirmation sound</Link></div>

@@ -4,9 +4,10 @@ import { desktopBridge } from '../platform/desktop.ts'
 import { glassPanel, quietButton } from '../styles/ui.ts'
 import { STUDIO_REPLAY_DURATIONS, type StudioFoundation, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from './types.ts'
 import { StudioOutputControls } from './StudioOutputControls.tsx'
+import { StudioNativeAudioControls } from './StudioNativeAudioControls.tsx'
 import { StudioSourcePicker } from './StudioSourcePicker.tsx'
 import { StudioVideoEditor } from './StudioVideoEditor.tsx'
-import { assetFromRecording, createEditorProject } from './editorModel.ts'
+import { appendHighlightRanges, assetFromRecording, createEditorProject } from './editorModel.ts'
 import { NewProjectDialog } from './NewProjectDialog.tsx'
 import { editorMediaUrl, localEditorMediaUrl, releaseEditorMediaUrl, saveEditorProject } from './editorStore.ts'
 import type { EditorProject } from './editorTypes.ts'
@@ -124,6 +125,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const [highlightShortcut, setHighlightShortcut] = useState<OverlayShortcutStatus['markHighlight']>()
   const [replayShortcut, setReplayShortcut] = useState<OverlayShortcutStatus['saveReplay']>()
   const [markedAt, setMarkedAt] = useState<number | null>(null)
+  const [recapSession, setRecapSession] = useState<string | null>(null)
+  const [dismissedRecap, setDismissedRecap] = useState<string | null>(null)
   const [guardHistory, setGuardHistory] = useState<QueuedOverlayEvent[]>([])
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [tabOrder, setTabOrder] = useState(readTabOrder)
@@ -160,15 +163,27 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const isAdvanced = foundation === 'advanced'
   const backend = snapshot.runtime.backend
   const native = backend === 'native'
+  const highlightDefaults = { before: snapshot.settings.highlightBeforeSeconds, after: snapshot.settings.highlightAfterSeconds }
   const showDocks = foundation !== 'simple' && !native
   const captureActive = snapshot.runtime.recordingState === 'recording' || snapshot.runtime.recordingState === 'buffering' || snapshot.runtime.recordingState === 'paused'
   const captureBusy = captureActive || snapshot.runtime.recordingState === 'stopping' || Boolean(snapshot.runtime.nativeStarting)
+  const recap = !captureBusy && recapSession && dismissedRecap !== recapSession ? snapshot.recordings.find((item) =>
+    item.status === 'ready' && (item.backend === 'native' || item.verifiedPlayable) &&
+    !item.replayOfSessionId && (item.captureSessionId ?? item.id) === recapSession) : undefined
+  const savedReplays = recap ? snapshot.recordings.filter((item) => item.replayOfSessionId === recapSession &&
+    item.status === 'ready' && (item.backend === 'native' || item.verifiedPlayable)).length : 0
   const scene = arrangement.scenes.find((item) => item.id === arrangement.active) ?? arrangement.scenes[0]
   const { sourceWidth, sourceHeight } = snapshot.runtime
   const selectedOutput = snapshot.settings.output ?? recommendStudioOutput(snapshot.system, snapshot.settings.performancePreference,
     sourceWidth && sourceHeight ? { width: sourceWidth, height: sourceHeight } : undefined)
   const displayStream = native ? null : desktopBridge.studio.getPreviewStream()
   const showNativePreview = native && active && view === 'capture' && captureActive && previewEnabled
+
+  useEffect(() => {
+    if (captureActive && snapshot.runtime.activeRecordingId && snapshot.runtime.activeCaptureMode !== 'moments') {
+      setRecapSession(snapshot.runtime.activeRecordingId)
+    }
+  }, [captureActive, snapshot.runtime.activeCaptureMode, snapshot.runtime.activeRecordingId])
 
   useEffect(() => {
     let mounted = true
@@ -298,6 +313,19 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     setEditorProject(next)
     setEditorOpened(true)
     setView('editor')
+  }
+
+  async function createRecapMontage(recording: StudioRecordingFile) {
+    const asset = assetFromRecording(recording)
+    const empty = { ...createEditorProject(`${recording.name} highlights`), assets: [asset] }
+    const { project, clipIds } = appendHighlightRanges(empty, asset.highlights.map((time) => ({ assetId: asset.id, time })), highlightDefaults)
+    if (!clipIds.length) return
+    await onCapture(async () => {
+      await saveEditorProject(project)
+      setEditorProject(project)
+      setEditorOpened(true)
+      setView('editor')
+    }, 'Studio could not save the montage.')
   }
 
   async function importMedia(file: File | undefined) {
@@ -438,6 +466,25 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
         <ResizeGrip axis="horizontal" label="Resize recording control dock" onResize={(delta) => resize('inspector', -delta)} />
         <Dock title="Recording" collapsed={closedDocks.includes('recording')} onToggle={() => toggleDock('recording')}>
           <div className="apx-capture-dock-scroll space-y-3 p-3.5">
+            {recap && <section aria-label="Recording recap" className="grid gap-2 rounded-lg border border-line bg-background/70 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div><h3 className="font-semibold">Recording saved</h3><p className="break-all text-muted">{recap.name}</p></div>
+                <button type="button" className={compactButton} aria-label="Dismiss recording recap" onClick={() => setDismissedRecap(recapSession)}><X size={13} /></button>
+              </div>
+              <dl className="grid grid-cols-2 gap-2">
+                <div><dt className="text-muted">Duration</dt><dd>{recap.durationSeconds !== null ? formatDuration(recap.durationSeconds) : 'Unavailable'}</dd></div>
+                <div><dt className="text-muted">File size</dt><dd>{formatBytes(recap.sizeBytes)}</dd></div>
+                <div><dt className="text-muted">Highlights</dt><dd>{recap.highlights.length}</dd></div>
+                <div><dt className="text-muted">Replays saved</dt><dd>{savedReplays}</dd></div>
+              </dl>
+              <p className="break-all text-muted">{recap.destinationFolder ?? 'Studio Library'}</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className="apx-studio-tool-button" onClick={() => setProjectRecording(recap)}>{recap.highlights.length ? 'Review in Editor' : 'Open in Editor'}</button>
+                {!!recap.highlights.length && <button type="button" className="apx-studio-tool-button" onClick={() => void createRecapMontage(recap)}>Create montage</button>}
+                {recap.destinationFolder && <button type="button" className="apx-studio-tool-button"
+                  onClick={() => void onCapture(() => desktopBridge.studio.revealLocalRecording(recap.id), 'The recording location is unavailable.')}>Show saved file</button>}
+              </div>
+            </section>}
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 font-medium"><span className={`h-2 w-2 rounded-full ${captureActive ? 'bg-accent' : 'bg-muted'}`} />
                 {snapshot.runtime.nativeStarting ? 'Starting' : status === 'stopping' ? 'Finalizing' : status === 'paused' ? 'Paused' : status === 'buffering' ? 'Replay active' : status === 'recording' ? 'Recording' : snapshot.runtime.sourceSelected ? 'Source connected' : 'No source'}
@@ -455,12 +502,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
               <Video size={14} />{status === 'stopping' ? 'Finalizing' : !native && snapshot.settings.capturePreference === 'moments' ? 'Start replay buffer' : 'Start recording'}
             </button>}
             {native ? <div className="space-y-2">
-              <label className="block text-muted">Native audio
-                <select className="apx-studio-select mt-1 w-full" disabled={saving || captureBusy} value={snapshot.settings.nativeAudio}
-                  onChange={(event) => onSave({ nativeAudio: event.target.value as StudioSettings['nativeAudio'] })}>
-                  <option value="none">No audio</option><option value="system">Default system audio</option><option value="mic">Default microphone</option><option value="system+mic">System + microphone</option>
-                </select>
-              </label>
+              <StudioNativeAudioControls settings={snapshot.settings} disabled={saving || captureBusy} onChange={onSave}
+                selectClass="apx-studio-select mt-1 block w-full" />
               <label className="flex items-center gap-2 text-muted">
                 <input type="checkbox" checked={snapshot.settings.nativeRemux} disabled={saving || captureBusy}
                   onChange={(event) => onSave({ nativeRemux: event.target.checked })} /> Remux to standard MP4 after recording
@@ -581,7 +624,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
       onCreate={(name, thumbnail) => createRecordingProject(projectRecording, name, thumbnail)}
       onClose={() => setProjectRecording(null)} /> : null}
     {editorOpened ? <section hidden={view !== 'editor'} aria-label="Studio editor" className="apx-studio-view-enter min-h-0 flex-1 overflow-hidden">
-      <StudioVideoEditor key={editorProject?.id ?? 'projects'} active={active && view === 'editor'} initialProject={editorProject} recordings={snapshot.recordings} onBack={() => setView('library')} getRecordingBlob={getRecordingBlob} />
+      <StudioVideoEditor key={editorProject?.id ?? 'projects'} active={active && view === 'editor'} initialProject={editorProject} recordings={snapshot.recordings}
+        onBack={() => setView('library')} getRecordingBlob={getRecordingBlob} highlightDefaults={highlightDefaults} />
     </section> : null}
 
     <footer className="apx-studio-statusbar flex min-h-8 shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line bg-surface/70 px-3 py-1 text-[0.6875rem] text-muted">

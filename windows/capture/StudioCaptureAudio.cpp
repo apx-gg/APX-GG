@@ -27,6 +27,15 @@ std::wstring EndpointId(IMMDevice* device) {
     CoTaskMemFree(id);
     return result;
 }
+
+std::string ToUtf8(const std::wstring& value) {
+    const auto length = static_cast<int>(value.size());
+    if (length == 0) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, value.data(), length, nullptr, 0, nullptr, nullptr);
+    std::string utf8(static_cast<size_t>(size), '\0');
+    if (size > 0) WideCharToMultiByte(CP_UTF8, 0, value.data(), length, utf8.data(), size, nullptr, nullptr);
+    return utf8;
+}
 }
 
 void PrintAudioEndpoints() {
@@ -57,12 +66,8 @@ void PrintAudioEndpoints() {
             PropVariantClear(&label);
             if (name.empty()) name = flow == eRender ? L"Audio output" : L"Audio input";
             for (auto& character : name) if (character == L'\n' || character == L'\r' || character == L'\t') character = L' ';
-            const auto length = static_cast<int>(name.size());
-            const int bytes = WideCharToMultiByte(CP_UTF8, 0, name.data(), length, nullptr, 0, nullptr, nullptr);
-            std::string utf8(static_cast<size_t>(bytes), '\0');
-            if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, name.data(), length, utf8.data(), bytes, nullptr, nullptr);
             std::cout << (flow == eRender ? "output" : "input") << '\t' << (!id.empty() && multimediaId == id)
-                << '\t' << (!id.empty() && communicationsId == id) << '\t' << utf8 << '\n';
+                << '\t' << (!id.empty() && communicationsId == id) << '\t' << ToUtf8(id) << '\t' << ToUtf8(name) << '\n';
         }
     }
 }

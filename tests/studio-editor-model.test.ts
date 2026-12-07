@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, fitMediaInFrame, moveClips, normalizeOutputDimension, projectDuration, rearrangeClips, removeClip, removeClips, splitClip, toggleClipLink, trimClips } from '../src/studio/editorModel.ts'
 import type { EditorAsset } from '../src/studio/editorTypes.ts'
-import { relinkEditorAsset } from '../src/studio/editorModel.ts'
+import { appendHighlightRanges, relinkEditorAsset } from '../src/studio/editorModel.ts'
 import { activeClipAt, canReuseVideoAudio, crossfadeProgress, timelineCrossfade } from '../src/studio/editorRender.ts'
 
 const asset: EditorAsset = {
@@ -21,6 +21,18 @@ test('relinking retains stable clip references and highlights, and rejects files
   assert.equal(project.assets[0].source, 'studio-recording')
   assert.throws(() => relinkEditorAsset(project, asset.id, { ...replacement, durationSeconds: 35 }), /duration differs/)
   assert.throws(() => relinkEditorAsset(project, asset.id, { ...replacement, sizeBytes: 2 }), /media type, size, or dimensions differ/)
+})
+
+test('highlight montages merge overlap from the same recording and trim linked audio with video', () => {
+  const source = { ...asset, highlightEdits: { '8': { before: 4, after: 4 }, '10': { before: 4, after: 4 }, '40': { before: 2, after: 3 } } }
+  const original = { ...createEditorProject('Montage'), assets: [source] }
+  const result = appendHighlightRanges(original, [40, 10, 8].map((time) => ({ assetId: asset.id, time })))
+  assert.equal(result.clipIds.length, 2)
+  const [video, audio] = ['video', 'clip-audio'].map((kind) => result.project.tracks.find((track) => track.kind === kind)!.clips)
+  assert.deepEqual(video.map((clip) => [clip.positionSeconds, clip.sourceStartSeconds, clip.sourceEndSeconds]), [[0, 4, 14], [10, 38, 43]])
+  assert.deepEqual(audio.map((clip) => clip.linkId), video.map((clip) => clip.linkId))
+  assert.deepEqual(audio.map((clip) => clip.sourceEndSeconds), [14, 43])
+  assert.equal(original.tracks.flatMap(({ clips }) => clips).length, 0)
 })
 
 test('inserted video can carry linked source audio through edits without copying media', () => {

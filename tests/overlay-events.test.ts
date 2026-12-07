@@ -84,6 +84,9 @@ test('highlight ranges remain source-relative and exclude recovered-out timestam
   assert.deepEqual(highlightClipRange(asset, 35), { sourceStartSeconds: 30, sourceEndSeconds: 38 })
   assert.equal(highlightClipRange(asset, 38), null)
   assert.equal(highlightClipRange(asset, -1), null)
+  assert.deepEqual(highlightClipRange({ ...asset, highlightEdits: {} }, 6, { before: 2, after: 4 }),
+    { sourceStartSeconds: 4, sourceEndSeconds: 10 })
+  assert.deepEqual(highlightClipRange(asset, 35, { before: 1, after: 1 }), { sourceStartSeconds: 30, sourceEndSeconds: 38 })
 })
 
 test('overlay placement uses monitor device-independent coordinates even at negative origins', () => {

@@ -23,6 +23,8 @@ async function announceSavedMedia(id: string, replay = false) {
   try {
     const video = await measureEditorMedia(await desktopRecorder.getRecordingBlob(id), 'video')
     if (!video.width || !video.height) throw new Error('Studio could not identify the saved video.')
+    await updateStoredRecording(id, (recording) => ({ ...recording, verifiedPlayable: true }))
+    notifyStudioChanged()
     studioOverlayEvent({ key: `saved:${id}`, category: replay ? 'replay' : 'recording', severity: 'info',
       title: replay ? 'Replay saved' : 'Recording saved', detail: 'Find it later in Studio.' })
   } catch {
@@ -704,6 +706,7 @@ export const desktopRecorder = {
     }
     const replay: StoredRecording = {
       id,
+      replayOfSessionId: capture.id,
       name: recordingName('Replay'),
       extension: extensionFor(capture.mimeType),
       sizeBytes: sourceChunks.reduce((total, chunk) => total + chunk.blob.size, 0),

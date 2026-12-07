@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronLeft, Clapperboard, Copy, Film, FileAudio2, FileImage, FileVideo2, Grid2X2, ImagePlus, Link2, Lock, MousePointer2, Music2, Pause, Pin, Play, Plus, Redo2, Scissors, Search, Trash2, Type, Undo2, Unlock, Volume2, VolumeX } from 'lucide-react'
-import type { StudioRecordingFile } from './types.ts'
+import { DEFAULT_HIGHLIGHT_RANGE, type StudioRecordingFile } from './types.ts'
 import { readEditorShortcuts } from './editorShortcuts.ts'
 import { desktopBridge } from '../platform/desktop.ts'
 import type { EditorAsset, EditorClip, EditorFade, EditorFadeCurve, EditorFadeEdge, EditorMedia, EditorProject, EditorProjectSummary, EditorTrack } from './editorTypes.ts'
-import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, highlightClipRange, linkedClipIds, normalizeOutputDimension, projectDuration, rearrangeClips, relinkEditorAsset, removeClips, setClipFade, splitClips, timelineFrame, toggleClipLink, trimClips, updateClip, updateTrack, withProjectName } from './editorModel.ts'
+import { addAssetClip, addTextClip, appendHighlightRanges, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, highlightClipRange, linkedClipIds, normalizeOutputDimension, projectDuration, rearrangeClips, relinkEditorAsset, removeClips, setClipFade, splitClips, timelineFrame, toggleClipLink, trimClips, updateClip, updateTrack, withProjectName } from './editorModel.ts'
 import { activeClipAt, canReuseVideoAudio, clipGainAt, crossfadeProgress, drawEditorTitle, drawTimelineFrame, outgoingVideoAudio, sourceTimeAt, timelineCrossfade } from './editorRender.ts'
 import { publishWorkspaceActivity } from '../layout/workspaceActivity.ts'
 import { renderEditorExport } from './editorExport.ts'
@@ -35,6 +35,7 @@ type Props = {
   recordings: StudioRecordingFile[]
   onBack: () => void
   getRecordingBlob: (id: string) => Promise<Blob>
+  highlightDefaults?: { before: number; after: number }
 }
 
 const exportPreferencesKey = 'apx.studio.export.preferences'
@@ -328,7 +329,7 @@ function MediaAssetCard({ asset, getBlob, onAdd, draggable = true }: { asset: Ed
   </div>
 }
 
-export function StudioVideoEditor({ active = true, initialProject, recordings, onBack, getRecordingBlob }: Props) {
+export function StudioVideoEditor({ active = true, initialProject, recordings, onBack, getRecordingBlob, highlightDefaults = DEFAULT_HIGHLIGHT_RANGE }: Props) {
   const [initialView] = useState(() => readEditorProjectView(initialProject?.id))
   const [projects, setProjects] = useState<EditorProjectSummary[]>([])
   const [project, setProject] = useState<EditorProject | null>(initialProject)
@@ -376,7 +377,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   const [mobilePanel, setMobilePanel] = useState<'media' | 'properties' | null>(null)
   const [timelineHeight, setTimelineHeight] = useState(() => readPanel('timeline', 0))
   const [selectedHighlights, setSelectedHighlights] = useState<string[]>([])
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(initialView.selectedAssetId)
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(initialView.selectedAssetId ?? initialProject?.assets[0]?.id ?? null)
   const [relinking, setRelinking] = useState(false)
   const [relinkStatus, setRelinkStatus] = useState('')
   const [previewSource, setPreviewSource] = useState<{ assetId: string; url: string } | null>(null)
@@ -1204,26 +1205,12 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   function addHighlights() {
     const current = projectRef.current
     if (!current || !selectedHighlights.length) return
-    let next = current
-    let nextPosition = projectDuration(current)
-    const createdIds: string[] = []
-    for (const selection of selectedHighlights) {
+    const selection = selectedHighlights.map((selection) => {
       const [assetId, rawTime] = selection.split('|')
-      const marker = Number(rawTime)
-      const asset = next.assets.find((item) => item.id === assetId)
-      const range = asset && highlightClipRange(asset, marker)
-      if (!asset || !range) continue
-      const before = next
-      next = addAssetClip(next, assetId, nextPosition, true)
-      const created = next.tracks.flatMap((track) => track.clips).find((clip) => !before.tracks.some((track) => track.clips.some((old) => old.id === clip.id)))
-      if (!created) continue
-      for (const id of linkedClipIds(next, [created.id])) {
-        next = updateClip(next, id, range)
-      }
-      createdIds.push(created.id)
-      nextPosition += range.sourceEndSeconds - range.sourceStartSeconds
-    }
-    if (next !== current) { setCurrent(next, true); setSelectedClipIds(createdIds); setSelectedHighlights([]) }
+      return { assetId, time: Number(rawTime) }
+    })
+    const { project: next, clipIds } = appendHighlightRanges(current, selection, highlightDefaults)
+    if (next !== current) { setCurrent(next, true); setSelectedClipIds(clipIds); setSelectedHighlights([]) }
   }
 
   function updateHighlight(asset: EditorAsset, time: number, patch: NonNullable<EditorAsset['highlightEdits']>[string] | null) {
@@ -1239,7 +1226,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   }
 
   async function exportHighlight(asset: EditorAsset, time: number) {
-    const range = highlightClipRange(asset, time)
+    const range = highlightClipRange(asset, time, highlightDefaults)
     const current = projectRef.current
     if (!range || !current || exportCancelRef.current) return
     const name = asset.highlightEdits?.[String(time)]?.name || `${asset.name} highlight`
@@ -1676,11 +1663,12 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
                     onBlur={(event) => { const name = event.target.value.trim(); if (name !== (changes?.name ?? label)) updateHighlight(asset, time, { name }) }} />
                   <div className="grid grid-cols-2 gap-1 text-muted">{(['before', 'after'] as const).map((edge) => <label key={edge}>
                     {edge === 'before' ? 'Seconds before' : 'Seconds after'}
-                    <input type="number" min={edge === 'before' ? 0 : 0.1} max={300} className="w-full" defaultValue={changes?.[edge] ?? (edge === 'before' ? 30 : 10)}
+                    <input key={changes?.[edge] ?? highlightDefaults[edge]} type="number" min={edge === 'before' ? 0 : 0.1} max={300} className="w-full"
+                      defaultValue={changes?.[edge] ?? highlightDefaults[edge]}
                       onBlur={(event) => {
                         if (!event.target.value.trim()) return
                         const value = Math.min(300, Math.max(edge === 'before' ? 0 : .1, Number(event.target.value)))
-                        if (Number.isFinite(value)) updateHighlight(asset, time, { [edge]: value })
+                        if (Number.isFinite(value) && value !== (changes?.[edge] ?? highlightDefaults[edge])) updateHighlight(asset, time, { [edge]: value })
                       }} />
                   </label>)}</div>
                 </div>
