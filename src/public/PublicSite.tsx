@@ -421,7 +421,7 @@ function PlatformLinks() {
   const [preferredPlatform] = useState<Platform | null>(detectPreferredPlatform)
 
   const options: { name: string; detail: string; href: string; icon: LucideIcon; priority: Platform | 'Web'; available: boolean }[] = [
-    { name: 'Windows', detail: 'Verified desktop releases · x64', href: '/download', icon: Monitor, priority: 'Windows', available: true },
+    { name: 'Windows', detail: 'Desktop beta · x64', href: '/download', icon: Monitor, priority: 'Windows', available: true },
     { name: 'macOS', detail: 'Desktop installers in progress', href: '/download', icon: Apple, priority: 'macOS', available: false },
     { name: 'APX Web', detail: 'Available in your browser', href: '/app', icon: Globe, priority: 'Web', available: true },
   ]
@@ -538,7 +538,7 @@ function WindowsDownloadFeature({ release, loading }: { release: VerifiedWindows
       <div className="public-windows-download-copy">
         <p className="public-eyebrow">APX DESKTOP <span>·</span> WINDOWS X64</p>
         <span className={`public-windows-download-status${currentRelease ? ' is-verified' : ''}`}>
-          {currentRelease ? 'VERIFIED RELEASE' : loading ? 'CHECKING RELEASE' : 'BETA · BUILD PENDING'}
+          {currentRelease ? 'VERIFIED RELEASE' : loading ? 'CHECKING SIGNED RELEASE' : 'SIGNED RELEASE PENDING'}
         </span>
         <h2 id="public-windows-download-title">Download APX Desktop</h2>
         <p className="public-windows-download-description">
@@ -619,6 +619,17 @@ function DownloadPage() {
           : 'The APX Desktop betas are ready for Windows and macOS. You can also start now in your browser.'}</p>
       </section>
       <WindowsDownloadFeature release={windowsRelease ?? null} loading={windowsRelease === undefined} />
+      <section className="public-download-security" aria-labelledby="public-windows-beta-heading">
+        <span className="public-download-security-icon"><ShieldAlert size={19} aria-hidden="true" /></span>
+        <div>
+          <p className="public-eyebrow">UNSIGNED · BETA TESTING ONLY · WINDOWS X64</p>
+          <h2 id="public-windows-beta-heading">APX Studio Editor {APX_DESKTOP_DOWNLOADS.windowsBeta.version}</h2>
+          <p>This installer uses Compatibility capture. Native Experimental capture is available in development builds only.</p>
+          <p>Sign in to GitHub with an account that has access to the APX repository. Keep Windows security protections enabled.</p>
+          <a className="public-button public-button-secondary" href={APX_DESKTOP_DOWNLOADS.windowsBeta.installerUrl} rel="noreferrer">Download unsigned Windows beta <ArrowDownToLine size={16} aria-hidden="true" /></a>
+          <p><a href={APX_DESKTOP_DOWNLOADS.windowsBeta.releaseUrl} rel="noreferrer">Beta release notes and SHA-256</a></p>
+        </div>
+      </section>
       <section className="public-download-options" aria-labelledby="public-download-options-heading">
         <header className="public-download-options-heading">
           <div><p className="public-eyebrow">MORE WAYS TO PLAY</p><h2 id="public-download-options-heading">Choose your setup</h2></div>
