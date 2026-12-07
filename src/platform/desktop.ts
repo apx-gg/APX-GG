@@ -64,6 +64,7 @@ type DesktopWindow = Window & {
       audioStreams: (id: string) => Promise<StudioAudioStream[] | null>
       waveform: (id: string, start: number, duration: number, peaks: number, stream?: number) => Promise<number[] | null>
       nativeState: () => Promise<StudioNativeState>
+      nativeStatus?: () => Promise<StudioNativeState>
       nativePreviewFrame: (quality: 'low' | 'standard') => Promise<Uint8Array | null>
       pauseNativeRecording: (paused: boolean) => Promise<boolean>
       markNativeHighlight: () => Promise<number>
@@ -91,6 +92,7 @@ type DesktopWindow = Window & {
       getSnapshot: () => Promise<StudioSnapshot>
       updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
       chooseRecordingsDirectory: () => Promise<StudioSettings | null>
+      checkCompatibilityStorage?: () => Promise<void>
       openRecordingsDirectory: () => Promise<void>
       revealLocalRecording: (id: string) => Promise<void>
     }
@@ -174,6 +176,10 @@ export const desktopBridge = {
 
   studio: {
     ...desktopRecorder,
+    nativeStatus() {
+      const studio = requireStudioDesktop()
+      return studio.nativeStatus?.() ?? studio.nativeState()
+    },
     getRig(force = false) { return requireStudioDesktop().getRig(force) },
     audioEndpoints(force = false) { return requireStudioDesktop().audioEndpoints(force) },
     calibrateEncoder() { return requireStudioDesktop().calibrateEncoder() },
@@ -302,6 +308,7 @@ export const desktopBridge = {
         await desktopRecorder.releaseSource()
         return requireStudioDesktop().startNativeRecording()
       }
+      await requireStudioDesktop().checkCompatibilityStorage?.()
       const directory = settings.recordingsDirectory
       const overlay = await desktopWindowBridge()?.overlay.getSettings().catch(() => null)
       const voiceLabels = overlay?.includeVoiceInRecordings ? () => {

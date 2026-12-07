@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
-import { access, lstat, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdtemp, readFile, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
 import { OverlayManager } from './OverlayManager.js'
 import { ScreenCaptureManager } from './capture/ScreenCaptureManager.js'
 import { StudioManager } from './studio/StudioManager.js'
@@ -493,6 +493,10 @@ function registerStudioIpc() {
     requireMain(event)
     return studioNativeRecording.snapshot()
   })
+  ipcMain.handle('studio:native-status', (event) => {
+    requireMain(event)
+    return studioNativeRecording.snapshot(false)
+  })
   ipcMain.handle('studio:native-select', async (event) => {
     requireMain(event)
     if (!mainWindow || (await studioManager.getSnapshot()).settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
@@ -508,7 +512,7 @@ function registerStudioIpc() {
     if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
     return studioNativeRecording.start(mainWindow, {
       audio: settings.nativeAudio, inputDevice: settings.nativeInputDevice, outputDevice: settings.nativeOutputDevice,
-      directory: settings.recordingsDirectory, remux: settings.nativeRemux,
+      directory: settings.recordingsDirectory, remux: settings.nativeRemux, useConfiguredFolder: Boolean(settings.recordingsDirectory),
       replaySeconds: settings.capturePreference === 'both' ? settings.replayDurationSeconds : undefined,
     })
   })
@@ -611,7 +615,15 @@ function registerStudioIpc() {
   })
   ipcMain.handle('studio:choose-recordings-directory', (event) => {
     requireMain(event)
+    if (studioNativeRecording.settingsLocked || overlayManager.isRecording) throw new Error('Stop recording before changing its folder.')
     return studioManager.chooseRecordingsDirectory()
+  })
+  ipcMain.handle('studio:check-compatibility-storage', async (event) => {
+    requireMain(event)
+    const storage = await statfs(app.getPath('userData')).catch(() => null)
+    if (storage && storage.bavail * storage.bsize < 128 * 1024 ** 2) {
+      throw new Error('Compatibility needs at least 128 MiB free on the APX profile drive to start recording. Free space, or choose Native and set a recording folder on a drive with space.')
+    }
   })
   ipcMain.handle('studio:open-recordings-directory', (event) => {
     requireMain(event)

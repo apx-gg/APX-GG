@@ -69,9 +69,35 @@ function DesktopStudioPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (!nativeActive) return
-    const interval = window.setInterval(() => { void refresh().catch(() => undefined) }, 750)
-    return () => window.clearInterval(interval)
-  }, [nativeActive, refresh])
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const native = await desktopBridge.studio.nativeStatus()
+        if (stopped) return
+        if (native.phase === 'idle') { await refresh(); return }
+        setSnapshot((current) => current?.runtime.activeRecordingId === native.id ? {
+          ...current,
+          runtime: {
+            ...current.runtime,
+            nativeStarting: native.phase === 'starting',
+            recordingState: native.phase === 'starting' ? 'idle' : native.phase,
+            activeElapsedSeconds: native.elapsed,
+            nativeTelemetry: native.telemetry,
+            bytesWritten: native.telemetry?.outputBytes ?? 0,
+            audioTrackCount: native.telemetry?.audioTracks ?? 0,
+            canSaveReplay: native.canSaveReplay,
+            nativeReplayShortcut: native.replayShortcut,
+            captureError: native.error,
+            reason: native.health ?? 'Windows Graphics Capture · H.264 MP4',
+          },
+        } : current)
+      } catch { /* Keep the last good status while the worker responds. */ }
+      if (!stopped) timer = setTimeout(poll, active && !document.hidden ? 750 : 1500)
+    }
+    timer = setTimeout(poll, 750)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [active, nativeActive, refresh])
 
   useEffect(() => {
     if (active && onboardingVisible) document.documentElement.dataset.apxStudioOnboarding = 'true'

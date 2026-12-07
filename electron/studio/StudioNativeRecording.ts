@@ -304,7 +304,7 @@ export class StudioNativeRecording {
 
   private journal() { return path.join(app.getPath('userData'), 'studio-native-recordings') }
 
-  async snapshot(): Promise<StudioNativeState> {
+  async snapshot(includeRecordings = true): Promise<StudioNativeState> {
     this.loaded ??= this.loadRecordings()
     await this.loaded
     const session = this.session
@@ -313,7 +313,7 @@ export class StudioNativeRecording {
       phase: session ? session.stopping || session.exited ? 'stopping' : !session.started ? 'starting' : session.paused ? 'paused' : 'recording' : 'idle',
       id: session?.id ?? null, elapsed: (session?.mediaTicks ?? 0) / 10_000_000,
       health: session?.replay?.error ? `Replay unavailable. ${session.replay.error}` : this.health,
-      error: this.error, recordings: this.recordings, telemetry: session?.telemetry ?? null,
+      error: this.error, recordings: includeRecordings ? this.recordings : [], telemetry: session?.telemetry ?? null,
       canSaveReplay: Boolean(session?.replay?.available && !session.stopping && !session.exited),
       replayShortcut: session?.replay ? this.managedReplayShortcut?.() ?? session.shortcut : null,
     }

@@ -138,7 +138,7 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const [layout, setLayout] = useState(readLayout)
   const [favorites, setFavorites] = useState(readFavorites)
   const [previewEnabled, setPreviewEnabled] = useState(true)
-  const [nativePreviewQuality, setNativePreviewQuality] = useState<'low' | 'standard'>('standard')
+  const [nativePreviewQuality, setNativePreviewQuality] = useState<'low' | 'standard'>('low')
   const nativeCanvas = useRef<HTMLCanvasElement>(null)
   const [previewScale, setPreviewScale] = useState(1)
   const [query, setQuery] = useState('')
@@ -199,27 +199,27 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
 
   useEffect(() => {
     if (!showNativePreview) return
+    const canvas = nativeCanvas.current
+    const context = canvas?.getContext('2d', { alpha: false })
+    if (!canvas || !context) return
+    const image = context.createImageData(canvas.width, canvas.height)
+    const draw = () => context.putImageData(image, 0, 0)
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       if (!document.hidden) {
         const pixels = await desktopBridge.studio.nativePreviewFrame(nativePreviewQuality).catch(() => null)
-        const canvas = nativeCanvas.current
-        if (!canceled && canvas && pixels) {
-          const context = canvas.getContext('2d', { alpha: false })
-          const image = context?.createImageData(canvas.width, canvas.height)
-          if (image) {
-            for (let index = 0; index < pixels.length; index += 4) {
-              image.data[index] = pixels[index + 2]
-              image.data[index + 1] = pixels[index + 1]
-              image.data[index + 2] = pixels[index]
-              image.data[index + 3] = 255
-            }
-            context?.putImageData(image, 0, 0)
+        if (!canceled && pixels?.length === image.data.length) {
+          for (let index = 0; index < pixels.length; index += 4) {
+            image.data[index] = pixels[index + 2]
+            image.data[index + 1] = pixels[index + 1]
+            image.data[index + 2] = pixels[index]
+            image.data[index + 3] = 255
           }
+          draw()
         }
       }
-      if (!canceled) timer = setTimeout(refresh, 250)
+      if (!canceled) timer = setTimeout(refresh, nativePreviewQuality === 'low' ? 350 : 250)
     }
     void refresh()
     return () => { canceled = true; clearTimeout(timer) }
@@ -491,6 +491,16 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
               </span>
               <span className="font-mono tabular-nums text-muted">{captureBusy ? formatDuration(activeSeconds) : '0:00'}</span>
             </div>
+            {!captureBusy && <div className="space-y-1 border-t border-line pt-2">
+              <p className="font-semibold">Recording folder</p>
+              <p className="break-all text-muted">{snapshot.settings.recordingsDirectory ||
+                (native ? 'Studio asks where to save when you start.' : 'Recordings stay in the local Studio Library.')}</p>
+              {snapshot.settings.recordingsDirectory && !native && <p className="text-muted">Studio also saves a copy here when the recording finishes.</p>}
+              <button type="button" className="apx-studio-tool-button" disabled={saving}
+                onClick={() => void onCapture(() => desktopBridge.studio.chooseRecordingsDirectory(), 'The recording folder picker could not be opened.')}>
+                <HardDrive size={13} />Choose recording folder
+              </button>
+            </div>}
             {captureActive || snapshot.runtime.nativeStarting ? <div className="grid grid-cols-2 gap-2">
               <button type="button" className="apx-studio-stop-button" disabled={saving} onClick={() => void onCapture(() => desktopBridge.studio.stopRecording(backend), 'Capture could not stop.')}><Square size={13} />Stop</button>
               <button type="button" className="apx-studio-tool-button" disabled={saving || Boolean(snapshot.runtime.nativeStarting)} onClick={() => void onCapture(
@@ -561,12 +571,6 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
                 {guardHistory.map((warning) => <p key={`${warning.key}:${warning.at}`} className="mt-1 text-muted"><strong className="text-ink">{warning.title}</strong> {warning.detail}</p>)}
                 {!guardHistory.length && <p className="text-muted">No recent warnings.</p>}
               </details>
-            </div>
-            <div className="space-y-1 border-t border-line pt-2">
-              <p className="font-semibold">Destination</p>
-              <p className="break-all text-muted">{snapshot.settings.recordingsDirectory || (native ? 'Choose a file before recording' : 'Local Studio Library')}</p>
-              <button type="button" className="apx-studio-tool-button" disabled={saving || captureBusy}
-                onClick={() => void onCapture(() => desktopBridge.studio.chooseRecordingsDirectory(), 'The recording folder picker could not be opened.')}>{native ? 'Choose default folder' : 'Choose copy folder'}</button>
             </div>
           </div>
         </Dock>

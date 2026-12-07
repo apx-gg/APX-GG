@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, readFile, readdir, rename, stat, statfs, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rename, rmdir, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { DEFAULT_STUDIO_SETTINGS, STUDIO_OUTPUT_CODECS, STUDIO_OUTPUT_HEIGHTS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioOutput, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from '../../src/studio/types.js'
@@ -236,9 +236,14 @@ export class StudioManager {
     })
     if (result.canceled || !result.filePaths[0]) return null
     const directory = path.resolve(result.filePaths[0])
-    const details = await stat(directory)
-    if (!details.isDirectory()) throw new Error('Choose a folder for your Studio recordings.')
-    await access(directory, 2)
+    const details = await lstat(directory).catch(() => null)
+    if (!details?.isDirectory() || details.isSymbolicLink()) throw new Error('Choose an accessible folder for your Studio recordings.')
+    try {
+      const probe = await mkdtemp(path.join(directory, '.apx-write-test-'))
+      await rmdir(probe)
+    } catch {
+      throw new Error('Studio cannot write to that folder. Choose a writable recording folder.')
+    }
     return this.queueSettingsWrite(async () => {
       const next = { ...this.settings, recordingsDirectory: directory }
       await this.persistSettings(next)

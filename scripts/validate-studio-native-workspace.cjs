@@ -25,7 +25,10 @@ async function pressKeys(keys) {
 }
 
 const directory = mkdtempSync(path.join(process.env.APX_NATIVE_TEST_DIR || tmpdir(), 'apx-native-workspace-'))
+const captureDirectory = path.join(directory, 'recordings')
+mkdirSync(captureDirectory)
 app.setPath('userData', path.join(directory, 'profile'))
+app.setPath('temp', directory)
 mkdirSync(app.getPath('userData'), { recursive: true })
 writeFileSync(path.join(app.getPath('userData'), 'overlay-settings.json'), JSON.stringify({
   shortcuts: {
@@ -93,6 +96,7 @@ const renderer = buildSync({
     const state = () => desktopBridge.studio.getSnapshot()
     window.testNativeWorkspace = async () => {
       await waitFor(() => button('Studio settings'), 'Studio')
+      await window.apxDesktop.studio.checkCompatibilityStorage()
       const overlay = await desktopBridge.overlay.updateSettings({ enabled: true, reducedMotion: true, voiceHudEnabled: false,
         shortcuts: { toggleInteractive: { accelerator: 'Shift+F3' }, markHighlight: { accelerator: 'Control+Shift+F12' } } })
       if (!overlay.shortcuts.toggleInteractive.registered || !overlay.shortcuts.markHighlight.registered) throw new Error('Overlay fixture shortcuts are unavailable')
@@ -122,11 +126,13 @@ const renderer = buildSync({
       await waitFor(async () => (await state()).settings.nativeOutputDevice === output.options[1].value, 'saved playback device')
       click('Choose source')
       await waitFor(async () => (await state()).runtime.sourceSelected && !button('Start recording')?.disabled, 'source')
+      click('Choose recording folder')
+      await waitFor(async () => (await state()).settings.recordingsDirectory, 'chosen capture folder')
       click('Start recording')
       await waitFor(async () => (await state()).runtime.recordingState === 'recording' && button('Pause'), 'recording')
       await waitFor(() => {
         const canvas = document.querySelector('canvas[aria-label="Native live capture preview"]')
-        return canvas?.getContext('2d').getImageData(150, 80, 1, 1).data.some((value, index) => index < 3 && value > 10)
+        return canvas?.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data.some((value, index) => index < 3 && value > 10)
       }, 'painted native preview')
       click('Pause')
       await waitFor(() => button('Resume'), 'pause')
@@ -146,7 +152,7 @@ const renderer = buildSync({
       if (!recap.textContent.includes('Highlights3') || !recap.textContent.includes('Replays saved0') ||
           !recap.textContent.includes('Show saved file') || !recap.textContent.includes('Create montage')) throw new Error('Recording recap omitted verified session details')
       click('Create montage')
-      await waitFor(() => document.querySelector('[aria-label="Project name"]')?.value === 'workspace highlights' &&
+      await waitFor(() => document.querySelector('[aria-label="Project name"]')?.value === item.name + ' highlights' &&
         document.querySelectorAll('[data-clip-id]').length === 2, 'editable montage with linked audio')
       click('Library')
       const open = 'Open ' + item.name + ' in editor'
@@ -272,7 +278,7 @@ const renderer = buildSync({
       if (playhead() !== time) throw new Error('Timeline scrolling changed the playhead')
       return { zoom: zoom(), time, name: document.querySelector('[aria-label="Project name"]').value }
     }
-    window.assertRelinked = () => waitFor(() => document.body.textContent.includes('Relinked workspace.') &&
+    window.assertRelinked = (name) => waitFor(() => document.body.textContent.includes('Relinked ' + name + '.') &&
       document.body.textContent.includes('Saved locally'), 'saved media relink')
     window.restoreFixtureEditorView = async (expected) => {
       root.render(<StudioVideoEditor initialProject={null} recordings={[]} onBack={() => {}} getRecordingBlob={(id) => desktopBridge.studio.getRecordingBlob(id)} />)
@@ -292,8 +298,8 @@ dialog.showMessageBox = async (_window, options) => {
   if (next > 0) return { response: next }
   throw new Error(`Fixture window is missing from the native picker: ${options.buttons.join(', ')}`)
 }
-dialog.showSaveDialog = async () => ({ canceled: false, filePath: path.join(directory, 'workspace.mp4') })
-dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
+dialog.showSaveDialog = async () => { throw new Error('Recording prompted for a filename despite a configured folder') }
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [captureDirectory] })
 
 const fixtureReady = app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ title: 'APX Native Workspace Fixture', width: 720, height: 480, webPreferences: { backgroundThrottling: false } })
@@ -379,11 +385,11 @@ async function verifyLayoutPreview(window, url) {
   return screenshot
 }
 
-async function verifyEditorRestore(window) {
+async function verifyEditorRestore(window, item) {
   const execute = (source) => window.webContents.executeJavaScript(source, true)
   const view = await execute('window.saveFixtureEditorView()')
   const replacement = path.join(directory, 'moved-recording.mp4')
-  copyFileSync(path.join(directory, 'workspace.mp4'), replacement)
+  copyFileSync(path.join(item.destinationFolder, item.name + '.mp4'), replacement)
   const debuggerSession = window.webContents.debugger
   debuggerSession.attach('1.3')
   try {
@@ -393,7 +399,7 @@ async function verifyEditorRestore(window) {
     })
     if (!nodeId) throw new Error('Could not find the relink file picker')
     await debuggerSession.sendCommand('DOM.setFileInputFiles', { nodeId, files: [replacement] })
-    await execute('window.assertRelinked()')
+    await execute(`window.assertRelinked(${JSON.stringify(item.name)})`)
   } finally { debuggerSession.detach() }
   const { registerStudioLocalMedia } = require(path.join(directory, 'studio', 'StudioLocalMedia.cjs'))
   view.mediaId = (await registerStudioLocalMedia(replacement)).id
@@ -403,11 +409,14 @@ async function verifyEditorRestore(window) {
   })
   window.reload()
   await loaded
-  await until(() => execute('typeof window.restoreFixtureEditorView === "function"'), 'reloaded Editor fixture')
+  await until(() => execute('typeof window.restoreFixtureEditorView === "function"').catch((error) => {
+    if (String(error).includes('Render frame was disposed')) return false
+    throw error
+  }), 'reloaded Editor fixture')
   return execute(`window.restoreFixtureEditorView(${JSON.stringify(view)})`)
 }
 
-setTimeout(() => app.exit(2), 65_000).unref()
+setTimeout(() => { console.error('Studio workspace fixture exceeded 120 seconds.'); app.exit(2) }, 120_000).unref()
 server.listen(0, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${server.address().port}`
   process.env.APX_ELECTRON_DEV_SERVER_URL = url
@@ -422,7 +431,11 @@ server.listen(0, '127.0.0.1', () => {
       const [result, overlayScreenshot] = await Promise.all([
         window.webContents.executeJavaScript('window.testNativeWorkspace()', true), verifyOverlay(window, url),
       ])
-      const editorRestoreVerified = await verifyEditorRestore(window)
+      if (result.item.destinationFolder !== captureDirectory || !existsSync(path.join(captureDirectory, result.item.name + '.mp4'))) {
+        throw new Error('Native did not write directly to the selected recording folder')
+      }
+      console.log('Native Capture saved to the selected recording folder without a filename prompt.')
+      const editorRestoreVerified = await verifyEditorRestore(window, result.item)
       const distinctAudio = path.join(directory, 'distinct-audio.mp4')
       await run(process.env.APX_STUDIO_FFMPEG, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000',
         '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-map', '0:a', '-map', '1:a',

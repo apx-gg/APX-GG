@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     waveform: (id: string, start: number, duration: number, peaks: number, stream = 0) =>
       ipcRenderer.invoke('studio:waveform', id, start, duration, peaks, stream),
     nativeState: () => ipcRenderer.invoke('studio:native-state'),
+    nativeStatus: () => ipcRenderer.invoke('studio:native-status'),
     nativePreviewFrame: (quality: string) => ipcRenderer.invoke('studio:native-preview-frame', quality),
     pauseNativeRecording: (paused: boolean) => ipcRenderer.invoke('studio:native-pause', paused),
     markNativeHighlight: () => ipcRenderer.invoke('studio:native-highlight'),
@@ -99,6 +100,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     getSnapshot: () => ipcRenderer.invoke('studio:get-snapshot') as Promise<StudioSnapshot>,
     updateSettings: (patch: Partial<StudioSettings>) => ipcRenderer.invoke('studio:update-settings', patch) as Promise<StudioSettings>,
     chooseRecordingsDirectory: () => ipcRenderer.invoke('studio:choose-recordings-directory') as Promise<StudioSettings | null>,
+    checkCompatibilityStorage: () => ipcRenderer.invoke('studio:check-compatibility-storage') as Promise<void>,
     openRecordingsDirectory: () => ipcRenderer.invoke('studio:open-recordings-directory') as Promise<void>,
     revealLocalRecording: (id: string) => ipcRenderer.invoke('studio:reveal-local-recording', id) as Promise<void>,
   }),
