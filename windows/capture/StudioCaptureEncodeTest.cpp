@@ -343,6 +343,11 @@ void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const 
     }
     Check(MoveFileExW(staging.c_str(), destination, MOVEFILE_WRITE_THROUGH) ? S_OK : HRESULT_FROM_WIN32(GetLastError()),
         "Publish verified capture without replacing a file");
+    if (stopFile) {
+        const auto marker = std::wstring(stopFile) + L".verified";
+        const HANDLE verified = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (verified != INVALID_HANDLE_VALUE) CloseHandle(verified);
+    }
     std::cout << "Captured=" << capture.frames << "; submitted=" << submitted << "; rate_limited=" << throttled
         << "; pool_drops=" << dropped << "; held_frames=" << capture.heldFrames << "; resizes=" << capture.resizes
         << "; source_closed=" << capture.sourceClosed << "; empty_polls=" << capture.emptyPolls << '\n';

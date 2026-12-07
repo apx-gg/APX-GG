@@ -42,6 +42,8 @@ function normalizeSettings(input: unknown): StudioSettings {
     recordingsDirectory: typeof input.recordingsDirectory === 'string' && input.recordingsDirectory.length <= 1024
       ? path.resolve(input.recordingsDirectory) : null,
     output: isStudioOutput(input.output) ? input.output : null,
+    recordingBackend: input.recordingBackend === 'native' || input.recordingBackend === 'chromium' ? input.recordingBackend : 'auto',
+    nativeAudio: input.nativeAudio === 'system' || input.nativeAudio === 'mic' || input.nativeAudio === 'system+mic' ? input.nativeAudio : 'none',
   }
 }
 
@@ -119,7 +121,7 @@ export class StudioManager {
 
   private async applySettings(input: unknown): Promise<StudioSettings> {
     await this.loadSettings()
-    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output'])
+    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio'])
     if (!isRecord(input) || Object.keys(input).length > allowedKeys.size || Object.keys(input).some((key) => !allowedKeys.has(key))) {
       throw new TypeError('Invalid Studio settings update.')
     }
@@ -152,6 +154,14 @@ export class StudioManager {
     if ('output' in input) {
       if (input.output !== null && !isStudioOutput(input.output)) throw new TypeError('Invalid Studio recording output.')
       next.output = input.output
+    }
+    if ('recordingBackend' in input) {
+      if (input.recordingBackend !== 'auto' && input.recordingBackend !== 'native' && input.recordingBackend !== 'chromium') throw new TypeError('Invalid recording engine.')
+      next.recordingBackend = input.recordingBackend
+    }
+    if ('nativeAudio' in input) {
+      if (input.nativeAudio !== 'none' && input.nativeAudio !== 'system' && input.nativeAudio !== 'mic' && input.nativeAudio !== 'system+mic') throw new TypeError('Invalid native audio inputs.')
+      next.nativeAudio = input.nativeAudio
     }
     await this.persistSettings(next)
     this.settings = next

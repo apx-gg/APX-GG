@@ -42,6 +42,12 @@ void StudioCaptureAudio::Input::Open(IMMDeviceEnumerator* enumerator) {
     const auto endpoint = !id.empty() ? enumerator->GetDevice(id.c_str(), &device)
         : enumerator->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eMultimedia, &device);
     Check(endpoint, loopback ? "Open system playback endpoint" : "Open microphone endpoint");
+    if (id.empty()) {
+        LPWSTR stableId = nullptr;
+        Check(device->GetId(&stableId), "Identify the selected audio endpoint");
+        id.assign(stableId);
+        CoTaskMemFree(stableId);
+    }
     ComPtr<IAudioClient> opened;
     Check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(opened.GetAddressOf())), "Activate WASAPI client");
     WAVEFORMATEX format{WAVE_FORMAT_PCM, channels, rate, rate * sizeof(Frame), sizeof(Frame), 16, 0};

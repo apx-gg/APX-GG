@@ -42,6 +42,10 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => ipcRenderer.invoke('capture:resolve-source-picker', { requestId, sourceId, includeSystemAudio }) as Promise<void>,
   }),
   studio: Object.freeze({
+    nativeState: () => ipcRenderer.invoke('studio:native-state'),
+    selectNativeSource: () => ipcRenderer.invoke('studio:native-select'),
+    releaseNativeSource: () => ipcRenderer.invoke('studio:native-release'),
+    startNativeRecording: () => ipcRenderer.invoke('studio:native-start'),
     nativePreviewAvailable: () => ipcRenderer.invoke('studio:native-preview-available') as Promise<boolean>,
     startNativePreview: () => ipcRenderer.invoke('studio:native-preview-start') as Promise<boolean>,
     stopNativePreview: () => ipcRenderer.invoke('studio:native-preview-stop') as Promise<{ destination: string; counters: string; interrupted: boolean } | null>,

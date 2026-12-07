@@ -3,6 +3,19 @@ import type { APXGameEvent, GameEventPreferences } from './gameEvents.ts'
 export type StudioFoundation = 'simple' | 'custom' | 'advanced'
 export type StudioPerformancePreference = 'gameplay-first' | 'balanced' | 'quality-first'
 export type StudioCapturePreference = 'full-session' | 'moments' | 'both'
+export type StudioRecordingBackend = 'auto' | 'native' | 'chromium'
+export type StudioNativeAudio = 'none' | 'system' | 'mic' | 'system+mic'
+
+export type StudioNativeState = {
+  available: boolean
+  sourceLabel: string | null
+  phase: 'idle' | 'starting' | 'recording' | 'stopping'
+  id: string | null
+  elapsed: number
+  health: string | null
+  error: string | null
+  recordings: StudioRecordingFile[]
+}
 
 export const STUDIO_OUTPUT_HEIGHTS = [720, 1080, 1440, 2160] as const
 export const STUDIO_OUTPUT_CODECS = ['auto', 'h264', 'vp8', 'vp9'] as const
@@ -25,6 +38,8 @@ export type StudioSettings = {
   gameEventPreferences: GameEventPreferences
   recordingsDirectory: string | null
   output: StudioOutput | null
+  recordingBackend: StudioRecordingBackend
+  nativeAudio: StudioNativeAudio
 }
 
 export type StudioDisplay = {
@@ -38,6 +53,7 @@ export type StudioDisplay = {
 }
 
 export type StudioRecordingFile = {
+  backend?: 'native'
   id: string
   name: string
   extension: string
@@ -73,6 +89,9 @@ export type StudioStorageInfo = {
 }
 
 export type StudioRuntime = {
+  backend?: 'native' | 'chromium'
+  nativeAvailable?: boolean
+  nativeStarting?: boolean
   engineAvailable: boolean
   captureMethod: 'desktop' | 'unavailable'
   recordingState: 'idle' | 'recording' | 'buffering' | 'paused' | 'stopping'
@@ -115,6 +134,8 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   gameEventPreferences: {},
   recordingsDirectory: null,
   output: null,
+  recordingBackend: 'auto',
+  nativeAudio: 'none',
 }
 
 export const STUDIO_REPLAY_DURATIONS = [15, 30, 45, 60, 90, 120, 180, 300, 600] as const

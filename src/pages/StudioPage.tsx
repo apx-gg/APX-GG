@@ -52,18 +52,26 @@ function DesktopStudioPage({ active }: { active: boolean }) {
   const captureActive = recordingState === 'recording' || recordingState === 'buffering' || recordingState === 'paused'
   const activeRecordingId = snapshot?.runtime.activeRecordingId ?? null
   const runtimeElapsedSeconds = snapshot?.runtime.activeElapsedSeconds ?? 0
-  const activeSeconds = captureActive
+  const nativeBackend = snapshot?.runtime.backend === 'native'
+  const nativeActive = nativeBackend && (Boolean(activeRecordingId) || Boolean(snapshot?.runtime.nativeStarting))
+  const activeSeconds = captureActive && !nativeBackend
     ? Math.max(runtimeElapsedSeconds, activeClock.recordingId === activeRecordingId ? activeClock.seconds : runtimeElapsedSeconds)
     : runtimeElapsedSeconds
 
   useEffect(() => {
-    if (!captureActive || recordingState === 'paused') return
+    if (!captureActive || nativeBackend || recordingState === 'paused') return
     const startedAt = Date.now()
     const timer = window.setInterval(() => {
       setActiveClock({ recordingId: activeRecordingId, seconds: runtimeElapsedSeconds + Math.floor((Date.now() - startedAt) / 1000) })
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [activeRecordingId, captureActive, recordingState, runtimeElapsedSeconds])
+  }, [activeRecordingId, captureActive, nativeBackend, recordingState, runtimeElapsedSeconds])
+
+  useEffect(() => {
+    if (!nativeActive) return
+    const interval = window.setInterval(() => { void refresh().catch(() => undefined) }, 750)
+    return () => window.clearInterval(interval)
+  }, [nativeActive, refresh])
 
   useEffect(() => {
     if (active && onboardingVisible) document.documentElement.dataset.apxStudioOnboarding = 'true'

@@ -390,12 +390,35 @@ function registerStudioIpc() {
     requireMain(event)
     return studioNativeRecording.stop()
   })
+  ipcMain.handle('studio:native-state', (event) => {
+    requireMain(event)
+    return studioNativeRecording.snapshot()
+  })
+  ipcMain.handle('studio:native-select', async (event) => {
+    requireMain(event)
+    if (!mainWindow || (await studioManager.getSnapshot()).settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
+    await studioNativeRecording.select(mainWindow)
+  })
+  ipcMain.handle('studio:native-release', (event) => {
+    requireMain(event)
+    studioNativeRecording.release()
+  })
+  ipcMain.handle('studio:native-start', async (event) => {
+    requireMain(event)
+    const { settings } = await studioManager.getSnapshot()
+    if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
+    return studioNativeRecording.start(mainWindow, { audio: settings.nativeAudio, directory: settings.recordingsDirectory })
+  })
   ipcMain.handle('studio:get-snapshot', (event) => {
     requireMain(event)
     return studioManager.getSnapshot()
   })
-  ipcMain.handle('studio:update-settings', (event, value: unknown) => {
+  ipcMain.handle('studio:update-settings', async (event, value: unknown) => {
     requireMain(event)
+    if (value && typeof value === 'object' && ('recordingBackend' in value || 'nativeAudio' in value)
+      && (await studioNativeRecording.snapshot()).phase !== 'idle') {
+      throw new Error('Stop the native recording before changing engines or audio inputs.')
+    }
     return studioManager.updateSettings(value)
   })
   ipcMain.handle('studio:choose-recordings-directory', (event) => {

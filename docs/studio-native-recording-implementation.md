@@ -63,3 +63,31 @@ The worker still stages an ordinary MP4. A recoverable source shutdown can be fi
 Build the worker with scripts/build-studio-capture-probe.ps1. Set APX_STUDIO_FFMPEG and APX_STUDIO_FFPROBE to locally installed tools. On a visible Windows desktop, run node_modules/electron/dist/electron.exe scripts/validate-studio-native-recording.cjs. The default fixture records a brief test tone via the system playback endpoint. Set APX_NATIVE_TEST_AUDIO=system+mic to include the default microphone, APX_NATIVE_TEST_CLOSE=1 to exercise source termination, and APX_NATIVE_TEST_EXTRA_MS to add time. The fixture saves to an isolated test folder and prints the output path.
 
 The installed Studio controls continue to use Chromium. Before enabling native capture for players, validate actual game-window and display selection, device changes, long-running A/V sync and frame delivery, and add crash-resilient muxing. Replay, simultaneous video sources, independent routing controls, Editor track ingestion, live telemetry and Studio Guard integration remain outstanding.
+
+## Studio integration and release validation
+
+In the Windows development build, open Studio settings and select **Native — Experimental** under **Recording engine**. The option requires an absolute path to the compiled worker in APX_STUDIO_NATIVE_RECORDING_WORKER and local FFmpeg and FFprobe paths. Automatic and Compatibility both continue using the Chromium recorder. The native selection persists in desktop Studio settings. Native settings cannot be changed during an active native session. The feature is available through the normal Capture controls in all three foundations.
+
+In Capture, choose an open window, set Native audio, and press Start recording. Choose a new MP4 filename before the worker starts. A Windows save dialog makes the output destination explicit. Stop verifies H.264 metadata and decodes a frame, then registers a local media reference in Library. Use Open in editor and create a project to edit the clip. The development UI offers window capture only. Compatibility remains the choice for live preview, webcam/display capture, per-input controls, replay, highlights and pause.
+
+The worker reports initialization, window transitions and audio interruption/reconnect events. The timer starts with the worker's first submitted frame. Audio endpoints chosen as the default are pinned by stable Windows endpoint ID for that session, so recovery does not select another default endpoint. Actual encoder name, queue depth, GPU utilization and detailed live counters are not exposed in Studio.
+
+The journal records the planned destination. The worker writes a completion marker after publishing its verified MP4. On restart, Studio can revalidate and register marked files that it did not index before shutdown. Unfinished recordings without this marker are flagged and their staging files are preserved. Hard termination during ordinary MP4 writing can leave an unrecoverable file. An incremental crash-resilient muxer remains a production gate.
+
+### Physical and long-session procedure
+
+1. Launch the development build with the configured worker and tools. Confirm Automatic uses Compatibility. Switch explicitly to Native, choose a game window, opt into system and microphone audio, and capture the same scene with OBS using H.264, 1080p, a 60 fps target and comparable bitrate and audio routing.
+2. Log game frame times and 1% lows, APX worker CPU and memory, GPU VideoEncode counters and capture statistics throughout the session. Use FFprobe packet timestamps and frames to calculate delivered FPS and gaps. Compare repeated frames against the visual reference and check file integrity after seeking. Run both Rainbow Six Siege and Call of Duty in borderless and supported fullscreen modes. Alt-tab, change resolution, minimize APX and switch workspaces while recording. Use normal Windows capture APIs through Studio.
+3. Run separate 15-minute, 30-minute, one-hour, three-hour and six-hour sessions. Generate a synchronized tone and screen flash at the start, midpoint and end using a test scene. Measure the frame and waveform onsets in each resulting file. Record absolute A/V offset and drift, track durations and memory. Use the same capture source and audio endpoint throughout the drift tests. The target is within 50 ms.
+4. Run separate physical device tests. Record both audio endpoints, disconnect and reconnect the selected microphone, then change the OS default. Verify the original endpoint remains pinned and the unaffected track continues. Repeat with supported video devices after native webcam capture is available.
+5. Use a dedicated output folder and disposable source window. Test ending the source, closing APX, terminating only the test worker, and filling a disposable volume. Reopen Studio and audit its journal, staging files and Library. Confirm verified completed segments are discoverable and unfinished footage is clearly flagged. Keep the original files.
+
+Do not promote Native to Automatic until the extended measurements, crash recovery, physical device behavior and matched gameplay benchmarks pass.
+
+### Integration checks on Windows
+
+- The isolated Electron UI run selected Native through Studio settings, selected a separate animated fixture window, started through Capture, checked the active timer while viewing Library, stopped in Capture, opened the verified file from Library, and created a project that rendered the Editor timeline. Automatic resolved to Chromium before the switch. The first run produced a 2.817-second 1080p MP4.
+- The same UI flow with system audio enabled produced a 2.837-second 1080p MP4 with audio. Earlier worker-level WASAPI tests covered independently captured microphone audio and A/V fixture cues.
+- An interrupted fixture with a verified file and no Library index was reopened in a new Electron process. Studio registered its 2.583-second MP4 as Interrupted, and the original file hash matched.
+- The Windows worker compiled, the production renderer built, desktop TypeScript passed and all 57 regression tests passed.
+- Hard worker termination during active muxing, disk-write failure, physical device recovery, the full long-session matrix, sustained 60 fps in gameplay, exact encoder identity and matched OBS results still need verification. Native remains experimental.

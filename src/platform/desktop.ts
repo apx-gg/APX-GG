@@ -1,6 +1,6 @@
 import type { OverlayAction, OverlayDisplay, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../overlay/types.ts'
 import type { ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
-import type { StudioRecordingFile, StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { StudioNativeState, StudioRecordingFile, StudioSettings, StudioSnapshot } from '../studio/types.ts'
 import type { OfflineExportPlan } from '../studio/offlineExportPlan.ts'
 import type { GameId } from '../types/index.ts'
 import { desktopRecorder } from '../studio/desktopRecorder.ts'
@@ -43,6 +43,11 @@ type DesktopWindow = Window & {
       resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => Promise<void>
     }
     studio: {
+      nativeState: () => Promise<StudioNativeState>
+      selectNativeSource: () => Promise<void>
+      releaseNativeSource: () => Promise<void>
+      startNativeRecording: () => Promise<boolean>
+      stopNativePreview: () => Promise<unknown>
       findLegacyVideoSource: (assetId: string, name: string, size: number, modified: number) => Promise<{ id: string; mimeType: string; verified: boolean } | null>
       rememberLegacyVideoSource: (assetId: string, name: string, size: number, modified: number, localId: string) => Promise<void>
       offlineExportAvailable: () => Promise<boolean>
@@ -170,10 +175,25 @@ export const desktopBridge = {
     },
     async getSnapshot() {
       const desktop = requireStudioDesktop()
-      const [host, recorder] = await Promise.all([desktop.getSnapshot(), desktopRecorder.getSnapshot()])
-      return { ...recorder, settings: host.settings, system: host.system }
+      const [host, recorder, native] = await Promise.all([desktop.getSnapshot(), desktopRecorder.getSnapshot(), desktop.nativeState()])
+      const nativeSelected = native.phase !== 'idle' || (recorder.runtime.recordingState === 'idle' && host.settings.recordingBackend === 'native')
+      const runtime: StudioSnapshot['runtime'] = nativeSelected ? {
+        ...recorder.runtime, backend: 'native', nativeAvailable: native.available, nativeStarting: native.phase === 'starting',
+        engineAvailable: native.available, sourceSelected: Boolean(native.sourceLabel), sourceLabel: native.sourceLabel,
+        sourceWidth: null, sourceHeight: null, recordingState: native.phase === 'starting' ? 'idle' : native.phase,
+        activeRecordingId: native.id, activeElapsedSeconds: native.elapsed, activeCaptureMode: native.id ? 'full-session' : null,
+        bytesWritten: 0, audioTrackCount: 0, canSaveReplay: false, microphoneActive: false,
+        captureError: native.error, mimeType: native.id ? 'video/mp4' : null,
+        reason: native.health ?? 'Windows Graphics Capture · H.264 MP4',
+      } : { ...recorder.runtime, backend: 'chromium', nativeAvailable: native.available }
+      const recordings = [...native.recordings, ...recorder.recordings]
+      return { ...recorder, recordings, runtime, settings: host.settings, system: host.system }
     },
-    updateSettings(patch: Partial<StudioSettings>) {
+    async updateSettings(patch: Partial<StudioSettings>) {
+      if (patch.recordingBackend === 'native') {
+        if (desktopRecorder.getRecordingState() !== 'idle') throw new Error('Stop the Compatibility recording before changing engines.')
+        await desktopRecorder.releaseSource()
+      }
       return requireStudioDesktop().updateSettings(patch)
     },
     chooseRecordingsDirectory() {
@@ -182,7 +202,23 @@ export const desktopBridge = {
     openRecordingsDirectory() {
       return requireStudioDesktop().openRecordingsDirectory()
     },
-    startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system']) {
+    async selectSource(input: 'display' | 'camera' = 'display', backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().selectNativeSource()
+      return desktopRecorder.selectSource(input)
+    },
+    async releaseSource(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().releaseNativeSource()
+      return desktopRecorder.releaseSource()
+    },
+    async stopRecording(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().stopNativePreview()
+      return desktopRecorder.stopRecording()
+    },
+    async startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system']) {
+      if (settings.recordingBackend === 'native') {
+        await desktopRecorder.releaseSource()
+        return requireStudioDesktop().startNativeRecording()
+      }
       const directory = settings.recordingsDirectory
       return desktopRecorder.startRecording(input, settings, system, directory
         ? (recording, chunks) => saveRecordingCopy(directory, recording, chunks) : undefined)
