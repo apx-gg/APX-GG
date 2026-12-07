@@ -147,7 +147,7 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 18, 20–21 | Not implemented | Simultaneous cameras, live scene switching and dual preview/program mode require additional capture-session and compositor support. |
 | 27–32 | Partial | Native uses WGC and D3D11 for single-source capture. Compatibility canvas feeds preview and recording when composition is required. Native composition, validated live updates and multi-input frame timing remain open. |
 | 33–38 | Partial | Reuse WASAPI, Compatibility mixing, replay, highlights, My Rig and Studio Guard. Multi-input routing, disconnect behavior and compositor-specific telemetry remain open. |
-| 39 | Needs validation | Lightweight Native preview, state polling and background waveform limits exist. Windows verified Compatibility kept its live source after Stop and Native kept the last frame and its source. Matched gameplay/OBS measurements, input-to-display latency instrumentation and long multi-camera tests are outstanding. |
+| 39 | Needs validation | Lightweight Native preview, state polling and background waveform limits exist. Windows verified Compatibility kept its live source after Stop and Native showed changing frames from the same window after the recording finalized. Native idle preview uses a separate capture-only WGC worker capped at four fps. Matched gameplay/OBS measurements, input-to-display latency instrumentation and long multi-camera tests are outstanding. |
 
 - [Windows capture and recovery validation](studio-native-recording-implementation.md)
 - [Overlay and shortcut validation](gaming-overlay-validation.md)

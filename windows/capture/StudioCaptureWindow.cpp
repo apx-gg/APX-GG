@@ -106,7 +106,7 @@ LONGLONG CaptureClock() {
 
 CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
     const std::function<void(ID3D11Texture2D*, LONGLONG, LONGLONG, bool)>& onFrame, HWND selectedWindow,
-    const wchar_t* stopFile, unsigned maximumSeconds, const wchar_t* monitorName) try {
+    const wchar_t* stopFile, unsigned maximumSeconds, const wchar_t* monitorName, unsigned frameRate) try {
     if (!GraphicsCaptureSession::IsSupported()) throw Failure{"Check Windows Graphics Capture availability", E_NOTIMPL};
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW description{};
@@ -280,7 +280,8 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
                 pendingSize = content;
                 retryResizeAt = now;
                 std::cout << "capture_state=recovering_resize; width=" << content.Width << "; height=" << content.Height << std::endl;
-            } else if (content.Width > 0 && content.Height > 0 && frame.SystemRelativeTime().count() > lastTime) {
+            } else if (content.Width > 0 && content.Height > 0 && frame.SystemRelativeTime().count() > lastTime &&
+                (frameRate == 60 || epoch < 0 || CaptureClock() - epoch >= nextTick * 10'000'000 / frameRate)) {
                 const auto surface = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
                 winrt::com_ptr<ID3D11Texture2D> texture;
                 Check(surface->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()), "Get native capture texture");
@@ -311,15 +312,16 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
         if (epoch >= 0) {
             const auto elapsed = CaptureClock() - epoch;
             if (elapsed >= static_cast<LONGLONG>(maximumSeconds) * 10'000'000LL) break;
-            const auto currentTick = elapsed * 60 / 10'000'000;
+            const auto currentTick = elapsed * frameRate / 10'000'000;
             if (currentTick >= nextTick) {
                 if (!fresh) ++result.heldFrames;
-                onFrame(retained.get(), (currentTick * 10'000'000 + 59) / 60, epoch, fresh);
+                onFrame(retained.get(), (currentTick * 10'000'000 + frameRate - 1) / frameRate, epoch, fresh);
                 nextTick = currentTick + 1;
                 fresh = false;
             }
         }
-        timer.Wait();
+        if (frameRate == 60) timer.Wait();
+        else std::this_thread::sleep_for(milliseconds(16));
     }
     if (reconnectUntil == steady_clock::time_point{}) {
         session.Close();

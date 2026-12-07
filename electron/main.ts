@@ -720,6 +720,7 @@ function createWindow() {
     if (isMainFrame && code !== -3) console.error(`[APX Desktop] Renderer failed to load (${code}): ${description} [${url}]`)
   })
   mainWindow.webContents.on('render-process-gone', () => {
+    void studioNativeRecording.stopIdlePreview()
     studioNativeRecording.cancelCalibration()
     overlayManager.setLayoutPreview(null)
     compatibilityHighlightAvailable = false
@@ -733,8 +734,12 @@ function createWindow() {
     compatibilityHighlightAvailable = false
     updateOverlayHighlightAvailability()
   })
-  mainWindow.on('hide', () => overlayManager.setLayoutPreview(null))
-  mainWindow.on('minimize', () => overlayManager.setLayoutPreview(null))
+  const suspendDesktopPreviews = () => {
+    void studioNativeRecording.stopIdlePreview()
+    overlayManager.setLayoutPreview(null)
+  }
+  mainWindow.on('hide', suspendDesktopPreviews)
+  mainWindow.on('minimize', suspendDesktopPreviews)
 
   if (developmentUrl) {
     const applicationUrl = `${developmentUrl.replace(/\/+$/, '')}/app`
@@ -800,6 +805,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  void studioNativeRecording.stopIdlePreview()
   try { studioNativeRecording.requestStop() } catch (error) { console.error('Could not signal native recording to stop', error) }
   if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy()
   splashWindow = null

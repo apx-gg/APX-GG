@@ -98,6 +98,8 @@ Do not promote Native to Automatic until the extended measurements, crash recove
 
 Native remains a Windows development option in **Studio → Settings → Recording engine**. Automatic and Compatibility use Chromium. Rebuild the worker with `scripts/build-studio-capture-probe.ps1`. Set `APX_STUDIO_NATIVE_RECORDING_WORKER`, `APX_STUDIO_FFMPEG`, and `APX_STUDIO_FFPROBE` to absolute executable paths before starting APX Desktop.
 
+With a source selected, Studio uses a capture-only WGC worker for the idle preview. It sends downscaled frames at up to four fps and releases the source when hidden or requests stop. The recording worker supplies the preview during capture. After finalization, the idle preview resumes for the same source without reopening the picker. The Windows workspace fixture verifies that frames keep changing after Stop.
+
 | Capability | Behavior |
 | --- | --- |
 | Recording and recovery | Media Foundation writes fragmented H.264 MP4 with AAC. On worker exit or Studio restart, Studio checks the journal, removes an incomplete trailing fragment, seeks and decodes before publishing the recoverable recording to Library. The optional standard MP4 conversion copies compressed streams. If remuxing fails, Studio attempts to publish the verified fragmented file. |

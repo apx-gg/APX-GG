@@ -13,6 +13,7 @@
 using Microsoft::WRL::ComPtr;
 
 void EncodeTest(const wchar_t* destination);
+void PreviewCaptureSource(HWND window, const wchar_t* stopFile, const wchar_t* monitor);
 void EncodeCaptureWindow(const wchar_t* destination, HWND window, const wchar_t* stopFile, unsigned maximumSeconds,
     const wchar_t* monitor = nullptr);
 void OfflineExport(const wchar_t* source, const wchar_t* destination);
@@ -146,6 +147,12 @@ int wmain(int argc, wchar_t** argv) {
             if (output.size() < 4 || output.substr(output.size() - 4) != L".mp4") return 2;
             const MediaFoundation mediaFoundation;
             EncodeCaptureWindow(argv[2], nullptr, nullptr, 5);
+        } else if ((mode == L"--preview-window" || mode == L"--preview-display") && argc == 4) {
+            wchar_t* end = nullptr;
+            const auto handle = std::wcstoull(argv[2], &end, 10);
+            if (!handle || (mode == L"--preview-window" ? *end != L'\0' : *end != L':')) return 2;
+            const MediaFoundation mediaFoundation;
+            PreviewCaptureSource(reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)), argv[3], mode == L"--preview-display" ? end + 1 : nullptr);
         } else if ((mode == L"--record-window" || mode == L"--record-display") && argc == 6) {
             wchar_t* end = nullptr;
             const auto handle = std::wcstoull(argv[2], &end, 10);

@@ -114,9 +114,12 @@ public:
         const UINT pixelsWide = previewWidth / stride;
         const UINT pixelsHigh = previewHeight / stride;
         try {
-            if (!staging) {
-                converter.Initialize(device, context, width, height, previewWidth, previewHeight,
-                    DXGI_FORMAT_NV12, DXGI_FORMAT_B8G8R8A8_UNORM);
+            D3D11_TEXTURE2D_DESC input{};
+            encoded->GetDesc(&input);
+            if (!staging || converter.inputWidth != input.Width || converter.inputHeight != input.Height) {
+                converter.Initialize(device, context, input.Width, input.Height, previewWidth, previewHeight,
+                    input.Format, DXGI_FORMAT_B8G8R8A8_UNORM);
+                pending = false;
                 surface.Reset();
                 staging.Reset();
                 D3D11_TEXTURE2D_DESC description{};
@@ -308,6 +311,17 @@ void EncodeTest(const wchar_t* destination) {
     std::cout << "Frames submitted=" << frames << "; sequence_ms=" << frames * 1000 / fps
         << "; max_WriteSample_us=" << maximumSubmitUs
         << "; wall_ms=" << duration_cast<milliseconds>(steady_clock::now() - started).count() << '\n';
+}
+
+void PreviewCaptureSource(HWND window, const wchar_t* stopFile, const wchar_t* monitor) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CreateCaptureDevice(device, context);
+    CapturePreview preview(stopFile);
+    CaptureDiagnosticWindow(device.Get(), [&](ID3D11Texture2D* frame, LONGLONG, LONGLONG, bool) {
+        preview.Update(device.Get(), context.Get(), frame);
+    }, window, stopFile, 24 * 3600, monitor, 4);
 }
 
 void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const wchar_t* stopFile, unsigned maximumSeconds,

@@ -139,6 +139,11 @@ const renderer = buildSync({
       await waitFor(async () => (await state()).settings.nativeOutputDevice === output.options[1].value, 'saved playback device')
       click('Choose source')
       await waitFor(async () => (await state()).runtime.sourceSelected && !button('Start recording')?.disabled, 'source')
+      await waitFor(() => {
+        const canvas = document.querySelector('canvas[aria-label="Native live capture preview"]')
+        return canvas?.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data
+          .some((value, index) => index < 3 && value > 10)
+      }, 'live preview before recording')
       click('Choose recording folder')
       await waitFor(async () => (await state()).settings.recordingsDirectory, 'chosen capture folder')
       click('Start recording')
@@ -160,11 +165,13 @@ const renderer = buildSync({
       await waitFor(() => window.overlayReady === 'recording', 'click and hotkey highlight verification')
       click('Stop')
       const item = await waitFor(async () => (await state()).recordings.find((entry) => entry.backend === 'native' && entry.status === 'ready'), 'Library registration')
-      await waitFor(() => {
-        const canvas = document.querySelector('canvas[aria-label="Last captured preview frame"]')
-        return canvas && !canvas.hidden && canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1)
-          .data.some((value, index) => index < 3 && value > 10)
-      }, 'last native frame after stopping')
+      const idlePixel = () => {
+        const canvas = document.querySelector('canvas[aria-label="Native live capture preview"]')
+        const pixel = canvas?.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data
+        return pixel?.some((value, index) => index < 3 && value > 10) ? String(pixel) : null
+      }
+      const firstPixel = await waitFor(idlePixel, 'native preview after stopping')
+      await waitFor(() => idlePixel() && idlePixel() !== firstPixel, 'live frames after recording stopped')
       if (item.highlights.length !== 3 || !item.hasAudio) throw new Error('The three highlight actions or audio were not saved: ' + JSON.stringify(item.highlights))
       const recap = await waitFor(() => document.querySelector('[aria-label="Recording recap"]'), 'verified recording recap')
       if (!recap.textContent.includes('Highlights3') || !recap.textContent.includes('Replays saved0') ||

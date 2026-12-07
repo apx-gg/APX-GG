@@ -142,6 +142,7 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const nativeCanvas = useRef<HTMLCanvasElement>(null)
   const nativeFrame = useRef<{ source: string; image: ImageData } | null>(null)
   const [previewFrameSource, setPreviewFrameSource] = useState<string | null>(null)
+  const [nativePreviewFresh, setNativePreviewFresh] = useState(false)
   const [previewScale, setPreviewScale] = useState(1)
   const [query, setQuery] = useState('')
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'favorites' | 'ready' | 'incomplete'>('all')
@@ -182,7 +183,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const selectedOutput = snapshot.settings.output ?? recommendStudioOutput(snapshot.system, snapshot.settings.performancePreference,
     sourceWidth && sourceHeight ? { width: sourceWidth, height: sourceHeight } : undefined)
   const displayStream = native ? null : desktopBridge.studio.getPreviewStream()
-  const showNativePreview = native && active && view === 'capture' && captureActive && previewEnabled
+  const showNativePreview = native && snapshot.runtime.sourceSelected && active && view === 'capture' && previewEnabled &&
+    (!captureBusy || snapshot.runtime.recordingState === 'recording')
   const nativePreviewSource = native ? snapshot.runtime.nativeSourceId ?? snapshot.runtime.sourceLabel : null
   const retainNativePreview = Boolean(nativePreviewSource && previewFrameSource === nativePreviewSource)
 
@@ -222,10 +224,12 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     }
     if (nativeFrame.current?.source === nativePreviewSource) draw(nativeFrame.current.image)
     if (!showNativePreview) return
+    setNativePreviewFresh(false)
     const width = nativePreviewQuality === 'low' ? 160 : 320
     const frameSource = nativePreviewSource
     const image = context.createImageData(width, width * 9 / 16)
     let canceled = false
+    let lastFrameAt = performance.now()
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       if (!document.hidden) {
@@ -239,8 +243,10 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
           }
           nativeFrame.current = { source: frameSource, image }
           setPreviewFrameSource(frameSource)
+          setNativePreviewFresh(true)
+          lastFrameAt = performance.now()
           draw(image)
-        }
+        } else if (!canceled && performance.now() - lastFrameAt > 1500) setNativePreviewFresh(false)
       }
       if (!canceled) timer = setTimeout(refresh, nativePreviewQuality === 'low' ? 350 : 250)
     }
@@ -506,12 +512,12 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
             onLostPointerCapture={() => finishLayerDrag(false)}>
             {native && nativePreviewSource && previewEnabled && <canvas ref={nativeCanvas}
               className={`h-full w-full object-contain ${showNativePreview || retainNativePreview ? '' : 'hidden'}`}
-              aria-label={showNativePreview ? 'Native live capture preview' : 'Last captured preview frame'} />}
-            {native && !showNativePreview && retainNativePreview && previewEnabled &&
+              aria-label={showNativePreview && nativePreviewFresh ? 'Native live capture preview' : 'Last captured preview frame'} />}
+            {native && (!showNativePreview || !nativePreviewFresh) && retainNativePreview && previewEnabled &&
               <span className="absolute bottom-2 right-2 rounded bg-black/80 px-2 py-1 text-xs text-white">Last captured frame</span>}
             {native ? !showNativePreview && (!retainNativePreview || !previewEnabled) && <div className="space-y-3 px-4 text-center">
               <p className="text-sm text-ink">{snapshot.runtime.sourceLabel ?? 'Choose a display or window'}</p>
-              <p className="text-xs text-muted">Native Experimental · 1080p · up to 60 fps · {previewEnabled ? 'Preview starts with recording' : 'Preview disabled'}</p>
+              <p className="text-xs text-muted">Native Experimental · 1080p · up to 60 fps · {previewEnabled ? 'Live preview when a source is available' : 'Preview disabled'}</p>
               <button type="button" className="apx-studio-tool-button" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable} onClick={() => void chooseSource()}>Choose source</button>
             </div> : snapshot.runtime.sourceSelected && previewEnabled ? <video ref={videoRef} autoPlay muted playsInline className="max-h-full max-w-full object-contain" style={{ transform: `scale(${previewScale})` }} aria-label="Live capture preview" />
               : snapshot.runtime.sourceSelected ? <div className="space-y-2 text-center"><p className="text-sm text-muted">Preview disabled</p><button type="button" className="apx-studio-tool-button" onClick={() => setPreviewEnabled(true)}>Enable preview</button></div>

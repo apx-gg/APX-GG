@@ -39,6 +39,7 @@ async function finalizeMatroska(tools: NonNullable<ReturnType<typeof offlineTool
 type RecordingResult = { destination: string; counters: string; interrupted: boolean }
 type PendingRecording = { path: string; fragmented?: boolean; remux?: boolean; replay?: boolean; replayOfSessionId?: string }
 type CaptureSource = { kind: 'window' | 'display'; target: string; id: string; label: string }
+type IdlePreview = { child: ReturnType<typeof spawn>; stopFile: string; closed: Promise<void>; stopping: boolean }
 
 function capturePath(destination: string, id: string) {
   return path.join(path.dirname(destination), `.apx-native-${id}.mp4`)
@@ -132,6 +133,9 @@ export class StudioNativeRecording {
   private session: RecordingSession | null = null
   private choosing = false
   private selection: CaptureSource | null = null
+  private idlePreview?: Promise<IdlePreview>
+  private idlePreviewTimer?: ReturnType<typeof setTimeout>
+  private unavailablePreviewSource?: string
   private health: string | null = null
   private error: string | null = null
   private recordings: StudioRecordingFile[] = []
@@ -257,6 +261,7 @@ export class StudioNativeRecording {
     if (!this.available() || this.session || this.choosing) throw new Error('Native source selection is unavailable.')
     this.choosing = true
     try {
+      await this.stopIdlePreview()
       await this.chooseSource(window)
     } finally {
       this.choosing = false
@@ -278,6 +283,7 @@ export class StudioNativeRecording {
       if (response === 0) return
       if (more && response === buttons.length - 1) continue
       this.selection = page[response - 1] ?? null
+      this.unavailablePreviewSource = undefined
       this.error = null
       return
     }
@@ -286,14 +292,63 @@ export class StudioNativeRecording {
   release() {
     if (this.session || this.choosing) throw new Error('Stop the native recording first.')
     this.selection = null
+    void this.stopIdlePreview()
+  }
+
+  async stopIdlePreview() {
+    clearTimeout(this.idlePreviewTimer)
+    const pending = this.idlePreview
+    if (!pending) return
+    const preview = await pending.catch(() => null)
+    if (!preview) return
+    if (!preview.stopping) {
+      preview.stopping = true
+      preview.child.kill()
+    }
+    await preview.closed
+  }
+
+  private async startIdlePreview(source: CaptureSource) {
+    const worker = this.worker!
+    const directory = await mkdtemp(path.join(app.getPath('temp'), 'apx-live-preview-'))
+    const stopFile = path.join(directory, 'preview')
+    const child = spawn(worker, [`--preview-${source.kind}`, source.target, stopFile], {
+      windowsHide: true, stdio: 'ignore', env: { ...process.env, APX_NATIVE_OWNER_PID: String(process.pid) },
+    })
+    child.once('error', () => undefined)
+    const closed = new Promise<void>((resolve) => {
+      child.once('close', () => {
+        if (!preview.stopping) this.unavailablePreviewSource = source.id
+        void rm(directory, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined).then(resolve)
+      })
+    })
+    const preview = { child, stopFile, closed, stopping: false }
+    return preview
   }
 
   async preview(quality: 'low' | 'standard') {
     const session = this.session
-    if (!session?.started || session.paused || session.stopping || session.exited) return null
+    let stopFile = session?.stopFile
+    if (session && (!session.started || session.paused || session.stopping || session.exited)) return null
+    if (!session) {
+      const source = this.selection
+      if (!source || this.choosing || !this.available() || this.unavailablePreviewSource === source.id) return null
+      if (!this.idlePreview) {
+        const pending = this.startIdlePreview(source)
+        this.idlePreview = pending
+        void pending.then((preview) => preview.closed).catch(() => {
+          this.unavailablePreviewSource = source.id
+        }).finally(() => { if (this.idlePreview === pending) this.idlePreview = undefined })
+      }
+      clearTimeout(this.idlePreviewTimer)
+      this.idlePreviewTimer = setTimeout(() => { void this.stopIdlePreview() }, 2000)
+      const preview = await this.idlePreview.catch(() => null)
+      if (!preview || preview.stopping || this.choosing || this.selection !== source) return null
+      stopFile = preview.stopFile
+    }
     try {
-      await writeFile(`${session.stopFile}.preview-request`, quality === 'low' ? '1' : '22')
-      const frame = await readFile(`${session.stopFile}.preview${quality === 'low' ? '.low' : ''}`)
+      await writeFile(`${stopFile}.preview-request`, quality === 'low' ? '1' : '22')
+      const frame = await readFile(`${stopFile}.preview${quality === 'low' ? '.low' : ''}`)
       const width = quality === 'low' ? 160 : 320
       return frame.length === width * (width * 9 / 16) * 4 ? new Uint8Array(frame) : null
     } catch (error) {
@@ -446,6 +501,8 @@ export class StudioNativeRecording {
     this.cancelCalibration()
     this.choosing = true
     try {
+      await this.stopIdlePreview()
+      this.unavailablePreviewSource = undefined
       if (configuration) await this.snapshot()
       const tools = this.tools()
       const chosen = this.selection
