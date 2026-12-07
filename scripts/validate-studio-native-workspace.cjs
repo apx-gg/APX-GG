@@ -29,6 +29,7 @@ const captureDirectory = path.join(directory, 'recordings')
 mkdirSync(captureDirectory)
 app.setPath('userData', path.join(directory, 'profile'))
 app.setPath('temp', directory)
+app.commandLine.appendSwitch('use-fake-device-for-media-stream')
 mkdirSync(app.getPath('userData'), { recursive: true })
 writeFileSync(path.join(app.getPath('userData'), 'overlay-settings.json'), JSON.stringify({
   shortcuts: {
@@ -97,6 +98,18 @@ const renderer = buildSync({
     window.testNativeWorkspace = async () => {
       await waitFor(() => button('Studio settings'), 'Studio')
       await window.apxDesktop.studio.checkCompatibilityStorage()
+      const compatibility = await state()
+      await desktopBridge.studio.selectSource('camera', 'chromium')
+      const preview = desktopBridge.studio.getPreviewStream()
+      if (!preview?.active) throw new Error('Compatibility fixture has no live camera preview')
+      const input = { gameId: 'cs2', playerId: 'smoke' }
+      await desktopBridge.studio.startRecording(input, compatibility.settings, compatibility.system)
+      await new Promise((done) => setTimeout(done, 1200))
+      await desktopBridge.studio.stopRecording('chromium')
+      if (desktopBridge.studio.getPreviewStream() !== preview || !preview.active || !(await state()).runtime.sourceSelected) {
+        throw new Error('Compatibility reset the selected source after recording')
+      }
+      await desktopBridge.studio.releaseSource('chromium')
       const overlay = await desktopBridge.overlay.updateSettings({ enabled: true, reducedMotion: true, voiceHudEnabled: false,
         shortcuts: { toggleInteractive: { accelerator: 'Shift+F3' }, markHighlight: { accelerator: 'Control+Shift+F12' } } })
       if (!overlay.shortcuts.toggleInteractive.registered || !overlay.shortcuts.markHighlight.registered) throw new Error('Overlay fixture shortcuts are unavailable')
@@ -147,6 +160,11 @@ const renderer = buildSync({
       await waitFor(() => window.overlayReady === 'recording', 'click and hotkey highlight verification')
       click('Stop')
       const item = await waitFor(async () => (await state()).recordings.find((entry) => entry.backend === 'native' && entry.status === 'ready'), 'Library registration')
+      await waitFor(() => {
+        const canvas = document.querySelector('canvas[aria-label="Last captured preview frame"]')
+        return canvas && !canvas.hidden && canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1)
+          .data.some((value, index) => index < 3 && value > 10)
+      }, 'last native frame after stopping')
       if (item.highlights.length !== 3 || !item.hasAudio) throw new Error('The three highlight actions or audio were not saved: ' + JSON.stringify(item.highlights))
       const recap = await waitFor(() => document.querySelector('[aria-label="Recording recap"]'), 'verified recording recap')
       if (!recap.textContent.includes('Highlights3') || !recap.textContent.includes('Replays saved0') ||

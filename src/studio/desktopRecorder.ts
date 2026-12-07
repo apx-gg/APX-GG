@@ -73,6 +73,7 @@ type ActiveCapture = {
   pausedDurationMs: number
   recorder: MediaRecorder
   sourceStream: MediaStream
+  previewConstraints: MediaTrackConstraints
   recordingStream: MediaStream
   mimeType: string
   sequence: number
@@ -267,13 +268,17 @@ async function saveChunk(capture: ActiveCapture, blob: Blob) {
 
 async function finishCapture(capture: ActiveCapture, endedAt: number, interrupted = false) {
   await capture.writeQueue
-  capture.sourceStream.getTracks().forEach((track) => track.stop())
-  if (selectedStream?.id === capture.sourceStream.id) {
-    selectedStream = null
+  if (selectedStream === capture.sourceStream && !interrupted && capture.sourceStream.active &&
+      capture.sourceStream.getVideoTracks()[0]?.readyState === 'live') {
+    await capture.sourceStream.getVideoTracks()[0].applyConstraints(capture.previewConstraints).catch(() => undefined)
+    if (selectedComposition) {
+      selectedComposition.configure(capture.sourceStream.getVideoTracks()[0].getSettings(), 30)
+      selectedComposition.setActive(previewVisible)
+    }
+  } else if (selectedStream === capture.sourceStream) {
+    await stopSelectedSource()
+    await mixer.close()
   }
-  selectedComposition?.close()
-  selectedComposition = null
-  await mixer.close()
   if (capture.mode === 'moments') {
     if (!capture.failure) await deleteRecordingData(capture.id)
     else await updateStoredRecording(capture.id, (recording) => ({ ...recording, status: 'failed' }))
@@ -321,6 +326,7 @@ function supportsDesktopCapture() {
 export const desktopRecorder = {
   getRecordingState(): StudioSnapshot['runtime']['recordingState'] {
     if (!activeCapture) return 'idle'
+    if (activeCapture.recorder.state === 'inactive') return 'stopping'
     if (activeCapture.recorder.state === 'paused') return 'paused'
     return activeCapture.mode === 'moments' ? 'buffering' : 'recording'
   },
@@ -408,6 +414,7 @@ export const desktopRecorder = {
     const stream = selectedStream
     if (!stream?.active) throw new Error('Choose a display or window before recording.')
     const videoTrack = stream.getVideoTracks()[0]
+    const previewConstraints = videoTrack.getConstraints()
     const { width = 1920, height = 1080 } = videoTrack.getSettings()
     const output = settings.output ?? recommendStudioOutput(system, settings.performancePreference, { width, height })
     const scale = Math.min(1, output.height / Math.min(width, height))
@@ -473,6 +480,7 @@ export const desktopRecorder = {
       pausedDurationMs: 0,
       recorder,
       sourceStream: stream,
+      previewConstraints,
       recordingStream,
       mimeType: actualMimeType,
       sequence: 0,

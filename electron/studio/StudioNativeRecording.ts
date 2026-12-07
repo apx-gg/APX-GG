@@ -309,7 +309,7 @@ export class StudioNativeRecording {
     await this.loaded
     const session = this.session
     return {
-      available: this.available() && Boolean(this.tools()), sourceLabel: this.selection?.label ?? null,
+      available: this.available() && Boolean(this.tools()), sourceLabel: this.selection?.label ?? null, sourceId: this.selection?.id ?? null,
       phase: session ? session.stopping || session.exited ? 'stopping' : !session.started ? 'starting' : session.paused ? 'paused' : 'recording' : 'idle',
       id: session?.id ?? null, elapsed: (session?.mediaTicks ?? 0) / 10_000_000,
       health: session?.replay?.error ? `Replay unavailable. ${session.replay.error}` : this.health,

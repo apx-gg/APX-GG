@@ -21,6 +21,7 @@ export type StudioNativeTelemetry = {
 export type StudioNativeState = {
   available: boolean
   sourceLabel: string | null
+  sourceId?: string | null
   phase: 'idle' | 'starting' | 'recording' | 'paused' | 'stopping'
   id: string | null
   elapsed: number
@@ -165,6 +166,7 @@ export type StudioRuntime = {
   activeElapsedSeconds: number
   audioTrackCount: number
   sourceSelected: boolean
+  nativeSourceId?: string | null
   sourceLabel: string | null
   sourceWidth: number | null
   sourceHeight: number | null

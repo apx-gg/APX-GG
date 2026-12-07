@@ -140,6 +140,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const [previewEnabled, setPreviewEnabled] = useState(true)
   const [nativePreviewQuality, setNativePreviewQuality] = useState<'low' | 'standard'>('low')
   const nativeCanvas = useRef<HTMLCanvasElement>(null)
+  const nativeFrame = useRef<{ source: string; image: ImageData } | null>(null)
+  const [previewFrameSource, setPreviewFrameSource] = useState<string | null>(null)
   const [previewScale, setPreviewScale] = useState(1)
   const [query, setQuery] = useState('')
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'favorites' | 'ready' | 'incomplete'>('all')
@@ -154,7 +156,10 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
       return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === 'string') : []
     } catch { return [] }
   })
-  const layerDrag = useRef<{ id: string; x: number; y: number; clientX: number; clientY: number } | null>(null)
+  const layerDrag = useRef<{
+    id: string; x: number; y: number; clientX: number; clientY: number; width: number; height: number; frame: number
+    layers: typeof arrangement.scenes[number]['layers']
+  } | null>(null)
   const [fullscreenError, setFullscreenError] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
@@ -178,6 +183,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     sourceWidth && sourceHeight ? { width: sourceWidth, height: sourceHeight } : undefined)
   const displayStream = native ? null : desktopBridge.studio.getPreviewStream()
   const showNativePreview = native && active && view === 'capture' && captureActive && previewEnabled
+  const nativePreviewSource = native ? snapshot.runtime.nativeSourceId ?? snapshot.runtime.sourceLabel : null
+  const retainNativePreview = Boolean(nativePreviewSource && previewFrameSource === nativePreviewSource)
 
   useEffect(() => {
     if (captureActive && snapshot.runtime.activeRecordingId && snapshot.runtime.activeCaptureMode !== 'moments') {
@@ -198,12 +205,26 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   }, [])
 
   useEffect(() => {
-    if (!showNativePreview) return
+    if (nativeFrame.current?.source !== nativePreviewSource) {
+      nativeFrame.current = null
+      setPreviewFrameSource(null)
+    }
+  }, [nativePreviewSource])
+
+  useEffect(() => {
     const canvas = nativeCanvas.current
     const context = canvas?.getContext('2d', { alpha: false })
-    if (!canvas || !context) return
-    const image = context.createImageData(canvas.width, canvas.height)
-    const draw = () => context.putImageData(image, 0, 0)
+    if (!canvas || !context || !nativePreviewSource || !previewEnabled || view !== 'capture') return
+    const draw = (image: ImageData) => {
+      if (canvas.width !== image.width) canvas.width = image.width
+      if (canvas.height !== image.height) canvas.height = image.height
+      context.putImageData(image, 0, 0)
+    }
+    if (nativeFrame.current?.source === nativePreviewSource) draw(nativeFrame.current.image)
+    if (!showNativePreview) return
+    const width = nativePreviewQuality === 'low' ? 160 : 320
+    const frameSource = nativePreviewSource
+    const image = context.createImageData(width, width * 9 / 16)
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
@@ -216,14 +237,16 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
             image.data[index + 2] = pixels[index]
             image.data[index + 3] = 255
           }
-          draw()
+          nativeFrame.current = { source: frameSource, image }
+          setPreviewFrameSource(frameSource)
+          draw(image)
         }
       }
       if (!canceled) timer = setTimeout(refresh, nativePreviewQuality === 'low' ? 350 : 250)
     }
     void refresh()
     return () => { canceled = true; clearTimeout(timer) }
-  }, [showNativePreview, nativePreviewQuality])
+  }, [showNativePreview, nativePreviewQuality, nativePreviewSource, previewEnabled, view])
   const activeGame = gameById(gameId)
 
   useEffect(() => {
@@ -235,8 +258,13 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     if (!captureBusy) desktopBridge.studio.setSceneLayers(scene.layers)
   }, [scene.layers, captureBusy])
   useEffect(() => {
-    desktopBridge.studio.setCapturePreviewVisible(active && view === 'capture' && previewEnabled)
-    return () => desktopBridge.studio.setCapturePreviewVisible(false)
+    const syncVisibility = () => desktopBridge.studio.setCapturePreviewVisible(active && view === 'capture' && previewEnabled && !document.hidden)
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility)
+      desktopBridge.studio.setCapturePreviewVisible(false)
+    }
   }, [active, view, previewEnabled])
   useEffect(() => {
     localStorage.setItem(tabOrderKey, JSON.stringify(tabOrder))
@@ -248,8 +276,13 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     const video = videoRef.current
     if (!video) return
     if (video.srcObject !== displayStream) video.srcObject = displayStream
-    if (active && displayStream && previewEnabled) void video.play().catch(() => undefined)
-    else video.pause()
+    const syncPlayback = () => {
+      if (active && displayStream && previewEnabled && !document.hidden) void video.play().catch(() => undefined)
+      else video.pause()
+    }
+    syncPlayback()
+    document.addEventListener('visibilitychange', syncPlayback)
+    return () => document.removeEventListener('visibilitychange', syncPlayback)
   }, [active, displayStream, previewEnabled, view])
   useEffect(() => {
     if (!fullscreenError) return
@@ -339,6 +372,17 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
 
   function updateScene(next: Partial<typeof scene>) {
     setArrangement((current) => ({ ...current, scenes: current.scenes.map((item) => item.id === scene.id ? { ...item, ...next } : item) }))
+  }
+
+  function finishLayerDrag(commit: boolean) {
+    const drag = layerDrag.current
+    if (!drag) return
+    layerDrag.current = null
+    cancelAnimationFrame(drag.frame)
+    if (commit) {
+      desktopBridge.studio.setSceneLayers(drag.layers)
+      if (drag.layers !== scene.layers) updateScene({ layers: drag.layers })
+    } else desktopBridge.studio.setSceneLayers(scene.layers)
   }
 
   async function selectScene(id: string) {
@@ -436,25 +480,36 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
               <button type="button" className={compactButton} aria-label="Fullscreen preview" onClick={() => void toggleFullscreen()}><Maximize2 size={14} /></button>
             </div>}
           </div>
-          <div ref={previewRef} className="apx-studio-preview-canvas flex min-h-0 flex-1 items-center justify-center overflow-hidden border-x border-b border-line bg-[#050506]"
+          <div ref={previewRef} className="apx-studio-preview-canvas relative flex min-h-0 flex-1 items-center justify-center overflow-hidden border-x border-b border-line bg-[#050506]"
             onPointerDown={(event) => {
               const layer = scene.layers.find((item) => item.id === selectedLayer)
               if (!showDocks || captureBusy || !snapshot.runtime.sourceSelected || !previewEnabled || !layer || layer.locked || !layer.visible || event.button !== 0) return
-              layerDrag.current = { id: layer.id, x: layer.x, y: layer.y, clientX: event.clientX, clientY: event.clientY }
+              const bounds = videoRef.current?.getBoundingClientRect()
+              if (!bounds?.width || !bounds.height) return
+              layerDrag.current = { id: layer.id, x: layer.x, y: layer.y, clientX: event.clientX, clientY: event.clientY,
+                width: bounds.width, height: bounds.height, frame: 0, layers: scene.layers }
               event.currentTarget.setPointerCapture(event.pointerId)
             }}
             onPointerMove={(event) => {
               const drag = layerDrag.current
-              const rect = videoRef.current?.getBoundingClientRect()
-              if (!drag || !rect?.width || !rect.height) return
-              const x = Math.max(0, Math.min(100, drag.x + (event.clientX - drag.clientX) / rect.width * 100))
-              const y = Math.max(0, Math.min(100, drag.y + (event.clientY - drag.clientY) / rect.height * 100))
-              updateScene({ layers: scene.layers.map((layer) => layer.id === drag.id ? { ...layer, x, y } : layer) })
+              if (!drag) return
+              const x = Math.max(0, Math.min(100, drag.x + (event.clientX - drag.clientX) / drag.width * 100))
+              const y = Math.max(0, Math.min(100, drag.y + (event.clientY - drag.clientY) / drag.height * 100))
+              drag.layers = scene.layers.map((layer) => layer.id === drag.id ? { ...layer, x, y } : layer)
+              if (!drag.frame) drag.frame = requestAnimationFrame(() => {
+                drag.frame = 0
+                if (layerDrag.current === drag) desktopBridge.studio.setSceneLayers(drag.layers)
+              })
             }}
-            onLostPointerCapture={() => { layerDrag.current = null }}>
-            {showNativePreview ? <canvas ref={nativeCanvas} width={nativePreviewQuality === 'low' ? 160 : 320}
-              height={nativePreviewQuality === 'low' ? 90 : 180} className="h-full w-full object-contain" aria-label="Native live capture preview" />
-            : native ? <div className="space-y-3 px-4 text-center">
+            onPointerUp={() => finishLayerDrag(true)}
+            onPointerCancel={() => finishLayerDrag(false)}
+            onLostPointerCapture={() => finishLayerDrag(false)}>
+            {native && nativePreviewSource && previewEnabled && <canvas ref={nativeCanvas}
+              className={`h-full w-full object-contain ${showNativePreview || retainNativePreview ? '' : 'hidden'}`}
+              aria-label={showNativePreview ? 'Native live capture preview' : 'Last captured preview frame'} />}
+            {native && !showNativePreview && retainNativePreview && previewEnabled &&
+              <span className="absolute bottom-2 right-2 rounded bg-black/80 px-2 py-1 text-xs text-white">Last captured frame</span>}
+            {native ? !showNativePreview && (!retainNativePreview || !previewEnabled) && <div className="space-y-3 px-4 text-center">
               <p className="text-sm text-ink">{snapshot.runtime.sourceLabel ?? 'Choose a display or window'}</p>
               <p className="text-xs text-muted">Native Experimental · 1080p · up to 60 fps · {previewEnabled ? 'Preview starts with recording' : 'Preview disabled'}</p>
               <button type="button" className="apx-studio-tool-button" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable} onClick={() => void chooseSource()}>Choose source</button>

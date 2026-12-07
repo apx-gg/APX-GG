@@ -245,6 +245,7 @@ export const desktopBridge = {
       const runtime: StudioSnapshot['runtime'] = nativeSelected ? {
         ...recorder.runtime, backend: 'native', nativeAvailable: native.available, nativeStarting: native.phase === 'starting',
         engineAvailable: native.available, sourceSelected: Boolean(native.sourceLabel), sourceLabel: native.sourceLabel,
+        nativeSourceId: native.sourceId,
         sourceWidth: null, sourceHeight: null, recordingState: native.phase === 'starting' ? 'idle' : native.phase,
         activeRecordingId: native.id, activeElapsedSeconds: native.elapsed, activeCaptureMode: native.id ? 'full-session' : null,
         bytesWritten: native.telemetry?.outputBytes ?? 0, audioTrackCount: native.telemetry?.audioTracks ?? 0, nativeTelemetry: native.telemetry,
