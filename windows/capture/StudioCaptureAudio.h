@@ -10,12 +10,16 @@
 #include <string>
 #include <vector>
 
+void PrintAudioEndpoints();
+
 class StudioCaptureAudio {
 public:
     StudioCaptureAudio();
     unsigned TrackCount() const;
     void Configure(IMFSinkWriter* writer);
     void Poll(IMFSinkWriter* writer, LONGLONG epoch, LONGLONG videoEnd, bool finishing);
+    void Pause();
+    void Resume(LONGLONG videoEnd);
 
 private:
     static constexpr int rate = 48'000;
@@ -32,7 +36,6 @@ private:
         Microsoft::WRL::ComPtr<IAudioCaptureClient> capture;
         std::vector<Slot> slots;
         DWORD stream = 0;
-        unsigned retries = 0;
         LONGLONG nextRetry = 0;
         LONGLONG nextPosition = -1;
         void Open(IMMDeviceEnumerator* enumerator);

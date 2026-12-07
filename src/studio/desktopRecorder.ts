@@ -6,6 +6,30 @@ import { StudioCaptureMixer } from './studioCaptureMixer.ts'
 import { StudioCaptureComposition } from './studioCaptureComposition.ts'
 import { baseVideoLayer, needsComposition, type CaptureLayer } from './studioScenes.ts'
 import { withRecordedWebmDuration } from './webmDuration.ts'
+import type { ApxDesktopBridge } from '../../electron/preload.js'
+import type { OverlayEvent } from '../overlay/events.ts'
+import { measureEditorMedia } from './editorStore.ts'
+
+function studioOverlayEvent(event: OverlayEvent) {
+  if (typeof window !== 'undefined') (window as Window & { apxDesktop?: ApxDesktopBridge }).apxDesktop?.overlay.studioEvent(event)
+}
+
+function publishHighlightAvailability() {
+  (window as Window & { apxDesktop?: ApxDesktopBridge }).apxDesktop?.overlay
+    .setCompatibilityHighlightAvailable(desktopRecorder.getRecordingState() === 'recording')
+}
+
+async function announceSavedMedia(id: string, replay = false) {
+  try {
+    const video = await measureEditorMedia(await desktopRecorder.getRecordingBlob(id), 'video')
+    if (!video.width || !video.height) throw new Error('Studio could not identify the saved video.')
+    studioOverlayEvent({ key: `saved:${id}`, category: replay ? 'replay' : 'recording', severity: 'info',
+      title: replay ? 'Replay saved' : 'Recording saved', detail: 'Find it later in Studio.' })
+  } catch {
+    studioOverlayEvent({ key: `verify:${id}`, category: 'safety', severity: 'important', title: 'Studio could not verify the saved video',
+      detail: 'Check playback in Studio Library.' })
+  }
+}
 
 const databaseName = 'apx-studio-local-v1'
 const databaseVersion = 1
@@ -42,6 +66,7 @@ type ActiveCapture = {
   mode: StudioCapturePreference
   replayDurationSeconds: number
   startedAt: number
+  mediaStartedAt: number
   pausedAt: number | null
   pausedDurationMs: number
   recorder: MediaRecorder
@@ -154,9 +179,9 @@ function extensionFor(mimeType: string) {
   return mimeType.toLowerCase().includes('mp4') ? 'MP4' : 'WEBM'
 }
 
-async function updateStoredRecording(id: string, mutate: (recording: StoredRecording) => StoredRecording) {
+async function updateStoredRecording(id: string, mutate: (recording: StoredRecording) => StoredRecording, strict = false) {
   const database = await openDatabase()
-  const transaction = database.transaction(recordingsStore, 'readwrite')
+  const transaction = database.transaction(recordingsStore, 'readwrite', strict ? { durability: 'strict' } : undefined)
   const complete = transactionComplete(transaction)
   const store = transaction.objectStore(recordingsStore)
   const current = await requestValue(store.get(id)) as StoredRecording | undefined
@@ -253,7 +278,7 @@ async function finishCapture(capture: ActiveCapture, endedAt: number, interrupte
   } else {
     if (!capture.failure && !capture.chunkCount) capture.failure = 'No recording data was produced.'
     const status: StudioRecordingFile['status'] = capture.failure ? 'failed' : interrupted ? 'interrupted' : 'ready'
-    const durationSeconds = Math.max(0, (endedAt - capture.startedAt - capture.pausedDurationMs - (capture.pausedAt ? endedAt - capture.pausedAt : 0)) / 1000)
+    const durationSeconds = activeMediaTime(capture, endedAt)
     const recording = await updateStoredRecording(capture.id, (recording) => ({
       ...recording,
       status,
@@ -270,7 +295,18 @@ async function finishCapture(capture: ActiveCapture, endedAt: number, interrupte
     }
   }
   if (activeCapture?.id === capture.id) activeCapture = null
+  if (capture.failure || interrupted) studioOverlayEvent({ key: 'compatibility-end', category: 'safety',
+    severity: 'critical', title: capture.failure ? 'Recording failed' : 'Recording ended unexpectedly',
+    detail: capture.failure ?? 'Check the recovered footage in Studio Library.' })
+  else {
+    studioOverlayEvent({ key: 'compatibility-stopped', category: 'recording', severity: 'info', title: 'Capture ended' })
+    if (capture.mode !== 'moments') void announceSavedMedia(capture.id)
+  }
   notifyStudioChanged()
+}
+
+function activeMediaTime(capture: ActiveCapture, now = performance.now()) {
+  return Math.max(0, ((capture.pausedAt ?? now) - capture.mediaStartedAt - capture.pausedDurationMs) / 1000)
 }
 
 function supportsDesktopCapture() {
@@ -311,7 +347,7 @@ export const desktopRecorder = {
 
     const captureSupported = supportsDesktopCapture()
     const elapsed = activeCapture
-      ? Math.max(0, Math.floor((Date.now() - activeCapture.startedAt - activeCapture.pausedDurationMs - (activeCapture.pausedAt ? Date.now() - activeCapture.pausedAt : 0)) / 1000))
+      ? Math.floor(activeMediaTime(activeCapture))
       : 0
     const recordingState = desktopRecorder.getRecordingState()
     const source = currentSource()
@@ -364,20 +400,22 @@ export const desktopRecorder = {
   },
 
   async startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system'],
-    saveCopy?: ActiveCapture['saveCopy']): Promise<void> {
+    saveCopy?: ActiveCapture['saveCopy'], voiceLabels?: () => string[]): Promise<void> {
     if (activeCapture) throw new Error('A Studio capture is already active.')
     if (!supportsDesktopCapture()) throw new Error('Studio display capture requires APX Desktop.')
     const stream = selectedStream
     if (!stream?.active) throw new Error('Choose a display or window before recording.')
-    const output = settings.output ?? recommendStudioOutput(system, settings.performancePreference)
     const videoTrack = stream.getVideoTracks()[0]
     const { width = 1920, height = 1080 } = videoTrack.getSettings()
+    const output = settings.output ?? recommendStudioOutput(system, settings.performancePreference, { width, height })
     const scale = Math.min(1, output.height / Math.min(width, height))
     await videoTrack.applyConstraints({
       width: { max: Math.max(2, Math.floor(width * scale / 2) * 2) },
       height: { max: Math.max(2, Math.floor(height * scale / 2) * 2) },
       frameRate: { ideal: output.frameRate, max: output.frameRate },
     })
+    if (voiceLabels && !selectedComposition) selectedComposition = new StudioCaptureComposition(stream, sceneLayers)
+    if (selectedComposition) selectedComposition.voiceLabels = voiceLabels
     selectedComposition?.configure(videoTrack.getSettings(), output.frameRate)
     selectedComposition?.setActive(true)
     const recordingStream = new MediaStream([...(selectedComposition?.stream.getVideoTracks() ?? stream.getVideoTracks()), ...mixer.recordingTracks])
@@ -428,6 +466,7 @@ export const desktopRecorder = {
       mode,
       replayDurationSeconds: settings.replayDurationSeconds,
       startedAt,
+      mediaStartedAt: performance.now(),
       pausedAt: null,
       pausedDurationMs: 0,
       recorder,
@@ -445,6 +484,12 @@ export const desktopRecorder = {
     }
     activeCapture = capture
 
+    recorder.addEventListener('start', () => studioOverlayEvent({ key: 'compatibility-start', category: 'recording',
+      severity: 'info', title: mode === 'moments' ? 'Replay buffer started' : 'Recording started' }), { once: true })
+    recorder.addEventListener('pause', () => studioOverlayEvent({ key: `${id}:pause`, category: 'recording', severity: 'info', title: 'Recording paused' }))
+    recorder.addEventListener('resume', () => studioOverlayEvent({ key: `${id}:resume`, category: 'recording', severity: 'info', title: 'Recording resumed' }))
+    for (const event of ['start', 'pause', 'resume', 'stop']) recorder.addEventListener(event, publishHighlightAvailability)
+
     recorder.addEventListener('dataavailable', (event) => {
       if (!event.data.size) return
       capture.writeQueue = capture.writeQueue.then(() => saveChunk(capture, event.data)).catch((cause) => {
@@ -458,9 +503,10 @@ export const desktopRecorder = {
       if (capture.recorder.state !== 'inactive') capture.recorder.stop()
     })
     recorder.addEventListener('stop', () => {
-      void finishCapture(capture, Date.now(), capture.interrupted).catch((cause) => {
+      void finishCapture(capture, performance.now(), capture.interrupted).catch((cause) => {
         capture.failure = cause instanceof Error ? cause.message : 'Studio could not finish saving the recording.'
         if (activeCapture?.id === capture.id) activeCapture = null
+        studioOverlayEvent({ key: 'compatibility-end', category: 'safety', severity: 'critical', title: 'Recording failed', detail: capture.failure })
         notifyStudioChanged()
       }).finally(() => capture.resolveStopped())
     }, { once: true })
@@ -473,6 +519,7 @@ export const desktopRecorder = {
 
     try {
       capture.startedAt = Date.now()
+      capture.mediaStartedAt = performance.now()
       recorder.start(1000)
       notifyStudioChanged()
     } catch (cause) {
@@ -601,7 +648,7 @@ export const desktopRecorder = {
     const capture = activeCapture
     if (!capture || capture.recorder.state !== 'recording') return
     capture.recorder.pause()
-    capture.pausedAt = Date.now()
+    capture.pausedAt = performance.now()
     await updateStoredRecording(capture.id, (recording) => ({ ...recording, status: 'recording' }))
     notifyStudioChanged()
   },
@@ -609,7 +656,7 @@ export const desktopRecorder = {
   async resumeRecording(): Promise<void> {
     const capture = activeCapture
     if (!capture || capture.recorder.state !== 'paused') return
-    if (capture.pausedAt) capture.pausedDurationMs += Date.now() - capture.pausedAt
+    if (capture.pausedAt !== null) capture.pausedDurationMs += performance.now() - capture.pausedAt
     capture.pausedAt = null
     capture.recorder.resume()
     await updateStoredRecording(capture.id, (recording) => ({ ...recording, status: capture.mode === 'moments' ? 'buffering' : 'recording' }))
@@ -618,8 +665,10 @@ export const desktopRecorder = {
 
   async markHighlight(): Promise<number> {
     const capture = activeCapture
-    if (!capture || capture.mode === 'moments') throw new Error('Highlights need a full-session recording. Choose Capture Everything or The Best of Both.')
-    const timestamp = Math.max(0, Math.floor((Date.now() - capture.startedAt - capture.pausedDurationMs - (capture.pausedAt ? Date.now() - capture.pausedAt : 0)) / 1000))
+    if (!capture || capture.mode === 'moments' || capture.recorder.state !== 'recording') {
+      throw new Error('Highlights need an active full-session recording.')
+    }
+    const timestamp = activeMediaTime(capture)
     const event = createManualHighlightEvent({
       gameId: capture.gameId,
       playerId: capture.playerId,
@@ -631,7 +680,7 @@ export const desktopRecorder = {
       ...recording,
       highlights: [...recording.highlights, timestamp],
       eventMarkers: [...(recording.eventMarkers ?? []), event],
-    }))
+    }), true)
     const ingested = gameEventEngine.ingest(event)
     if (ingested.accepted) gameEventEngine.drain()
     notifyStudioChanged()
@@ -649,8 +698,7 @@ export const desktopRecorder = {
 
     const id = crypto.randomUUID()
     const startedAt = sourceChunks[0].createdAt
-    const endedAt = sourceChunks[sourceChunks.length - 1].createdAt
-    const durationSeconds = Math.max(1, (endedAt - capture.startedAt - capture.pausedDurationMs) / 1000)
+    const durationSeconds = Math.max(1, activeMediaTime(capture))
     if (capture.mimeType.startsWith('video/webm')) {
       sourceChunks[0] = { ...sourceChunks[0], blob: await withRecordedWebmDuration(sourceChunks[0].blob, durationSeconds) }
     }
@@ -682,6 +730,7 @@ export const desktopRecorder = {
       blob: source.blob,
     } satisfies StoredChunk))
     await transactionComplete(transaction)
+    void announceSavedMedia(id, true)
     notifyStudioChanged()
     return replay
   },

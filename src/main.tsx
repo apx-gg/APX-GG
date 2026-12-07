@@ -2,6 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ApxDesktopBridge } from '../electron/preload'
 import './index.css'
+import { readAPXMaterial } from './lib/preferences.ts'
+
+document.documentElement.dataset.apxMaterial = readAPXMaterial()
 
 const setCaptionTheme = (window as Window & { apxDesktop?: ApxDesktopBridge }).apxDesktop?.setCaptionTheme
 if (setCaptionTheme) {
@@ -43,6 +46,20 @@ if (publicPath) {
     )
   })
 } else {
+  void import('./platform/desktop.ts').then(({ desktopBridge }) => {
+    desktopBridge.overlay.onAction((action) => {
+      if (action === 'save-replay' && ['recording', 'buffering', 'paused'].includes(desktopBridge.studio.getRecordingState())) {
+        void desktopBridge.studio.saveReplay().catch((error: Error) => desktopBridge.overlay.studioEvent({
+          key: 'compatibility-replay-error', category: 'replay', severity: 'important', title: 'Replay could not be saved', detail: error.message,
+        }))
+      }
+      if (action === 'mark-highlight' && desktopBridge.studio.getRecordingState() === 'recording') {
+        void desktopBridge.studio.markHighlight().catch((error: Error) => desktopBridge.overlay.studioEvent({
+          key: 'compatibility-highlight-error', category: 'highlight', severity: 'important', title: 'Highlight was not saved', detail: error.message,
+        }))
+      }
+    })
+  })
   void import('./App.tsx').then(({ default: App }) => {
     root.render(
       <StrictMode>

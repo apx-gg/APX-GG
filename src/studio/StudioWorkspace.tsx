@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, EyeOff, FileVideo2, Gauge, HardDrive, Library, Maximize2, Minus, Pause, Play, Plus, Radio, RotateCcw, Search, Settings2, Sparkles, Square, Trash2, Video, X } from 'lucide-react'
 import { desktopBridge } from '../platform/desktop.ts'
 import { glassPanel, quietButton } from '../styles/ui.ts'
-import type { StudioFoundation, StudioRecordingFile, StudioSettings, StudioSnapshot } from './types.ts'
+import { STUDIO_REPLAY_DURATIONS, type StudioFoundation, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from './types.ts'
 import { StudioOutputControls } from './StudioOutputControls.tsx'
 import { StudioSourcePicker } from './StudioSourcePicker.tsx'
 import { StudioVideoEditor } from './StudioVideoEditor.tsx'
@@ -16,6 +16,8 @@ import type { GameId } from '../types/index.ts'
 import { StudioLayersDock, StudioMixerDock, StudioScenesDock } from './StudioCaptureDocks.tsx'
 import { createCaptureScene, moveSceneEntry, readSceneArrangement, sceneStorageKey } from './studioScenes.ts'
 import { recommendStudioOutput } from './recordingProfile.ts'
+import { mediaTimestamp, type QueuedOverlayEvent } from '../overlay/events.ts'
+import type { OverlayShortcutStatus } from '../overlay/types.ts'
 
 type View = 'capture' | 'library' | 'editor'
 type Props = {
@@ -119,6 +121,11 @@ function ResizeGrip({ axis, onResize, label }: { axis: 'horizontal' | 'vertical'
 
 export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, activeSeconds, onSave, onCapture, onError }: Props) {
   const [view, setView] = useState<View>('capture')
+  const [highlightShortcut, setHighlightShortcut] = useState<OverlayShortcutStatus['markHighlight']>()
+  const [replayShortcut, setReplayShortcut] = useState<OverlayShortcutStatus['saveReplay']>()
+  const [markedAt, setMarkedAt] = useState<number | null>(null)
+  const [guardHistory, setGuardHistory] = useState<QueuedOverlayEvent[]>([])
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [tabOrder, setTabOrder] = useState(readTabOrder)
   const [tabDropTarget, setTabDropTarget] = useState<View | null>(null)
   const draggedTab = useRef<View | null>(null)
@@ -128,6 +135,8 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const [layout, setLayout] = useState(readLayout)
   const [favorites, setFavorites] = useState(readFavorites)
   const [previewEnabled, setPreviewEnabled] = useState(true)
+  const [nativePreviewQuality, setNativePreviewQuality] = useState<'low' | 'standard'>('standard')
+  const nativeCanvas = useRef<HTMLCanvasElement>(null)
   const [previewScale, setPreviewScale] = useState(1)
   const [query, setQuery] = useState('')
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'favorites' | 'ready' | 'incomplete'>('all')
@@ -155,8 +164,51 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   const captureActive = snapshot.runtime.recordingState === 'recording' || snapshot.runtime.recordingState === 'buffering' || snapshot.runtime.recordingState === 'paused'
   const captureBusy = captureActive || snapshot.runtime.recordingState === 'stopping' || Boolean(snapshot.runtime.nativeStarting)
   const scene = arrangement.scenes.find((item) => item.id === arrangement.active) ?? arrangement.scenes[0]
-  const selectedOutput = snapshot.settings.output ?? recommendStudioOutput(snapshot.system, snapshot.settings.performancePreference)
+  const { sourceWidth, sourceHeight } = snapshot.runtime
+  const selectedOutput = snapshot.settings.output ?? recommendStudioOutput(snapshot.system, snapshot.settings.performancePreference,
+    sourceWidth && sourceHeight ? { width: sourceWidth, height: sourceHeight } : undefined)
   const displayStream = native ? null : desktopBridge.studio.getPreviewStream()
+  const showNativePreview = native && active && view === 'capture' && captureActive && previewEnabled
+
+  useEffect(() => {
+    let mounted = true
+    const update = (status: OverlayShortcutStatus) => { if (mounted) { setHighlightShortcut(status.markHighlight); setReplayShortcut(status.saveReplay) } }
+    void desktopBridge.overlay.getShortcutStatuses().then(update).catch(() => undefined)
+    const unsubscribe = desktopBridge.overlay.onShortcutStatus(update)
+    return () => {
+      mounted = false
+      unsubscribe()
+      clearTimeout(highlightTimer.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!showNativePreview) return
+    let canceled = false
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      if (!document.hidden) {
+        const pixels = await desktopBridge.studio.nativePreviewFrame(nativePreviewQuality).catch(() => null)
+        const canvas = nativeCanvas.current
+        if (!canceled && canvas && pixels) {
+          const context = canvas.getContext('2d', { alpha: false })
+          const image = context?.createImageData(canvas.width, canvas.height)
+          if (image) {
+            for (let index = 0; index < pixels.length; index += 4) {
+              image.data[index] = pixels[index + 2]
+              image.data[index + 1] = pixels[index + 1]
+              image.data[index + 2] = pixels[index]
+              image.data[index + 3] = 255
+            }
+            context?.putImageData(image, 0, 0)
+          }
+        }
+      }
+      if (!canceled) timer = setTimeout(refresh, 250)
+    }
+    void refresh()
+    return () => { canceled = true; clearTimeout(timer) }
+  }, [showNativePreview, nativePreviewQuality])
   const activeGame = gameById(gameId)
 
   useEffect(() => {
@@ -210,6 +262,15 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
 
   async function releaseSource() {
     await onCapture(() => desktopBridge.studio.releaseSource(backend), 'The source could not be released.')
+  }
+
+  async function markHighlight() {
+    await onCapture(async () => {
+      const seconds = await desktopBridge.studio.markHighlight(backend)
+      clearTimeout(highlightTimer.current)
+      setMarkedAt(seconds)
+      highlightTimer.current = setTimeout(() => setMarkedAt(null), 2500)
+    }, 'The highlight could not be saved.')
   }
 
   async function startRecordingFromWorkspace() {
@@ -333,7 +394,13 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
         <section className="apx-studio-preview-pane flex min-h-0 min-w-0 flex-col" aria-label="Capture preview">
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border border-line bg-card/75 px-3">
             <span className="truncate text-xs">{snapshot.runtime.sourceLabel || (native ? 'Recording source' : 'Live preview')}</span>
-            {!native && <div className="flex shrink-0 items-center gap-1">
+            {native ? <div className="flex shrink-0 items-center gap-1">
+              <select aria-label="Native preview quality" className="apx-studio-select" value={nativePreviewQuality}
+                onChange={(event) => setNativePreviewQuality(event.target.value === 'low' ? 'low' : 'standard')}>
+                <option value="standard">320 × 180</option><option value="low">160 × 90</option>
+              </select>
+              <button type="button" className={compactButton} aria-label={previewEnabled ? 'Disable preview' : 'Enable preview'} onClick={() => setPreviewEnabled((value) => !value)}>{previewEnabled ? <Eye size={14} /> : <EyeOff size={14} />}</button>
+            </div> : <div className="flex shrink-0 items-center gap-1">
               <button type="button" className="apx-studio-tool-button" aria-label="Zoom preview out" onClick={() => setPreviewScale((value) => Math.max(.5, value - .1))}><Minus size={12} /></button>
               <button type="button" className="apx-studio-tool-button" onClick={() => setPreviewScale(1)}>Fit</button>
               <button type="button" className="apx-studio-tool-button" aria-label="Zoom preview in" onClick={() => setPreviewScale((value) => Math.min(1.5, value + .1))}><Plus size={12} /></button>
@@ -357,10 +424,12 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
               updateScene({ layers: scene.layers.map((layer) => layer.id === drag.id ? { ...layer, x, y } : layer) })
             }}
             onLostPointerCapture={() => { layerDrag.current = null }}>
-            {native ? <div className="space-y-3 px-4 text-center">
-              <p className="text-sm text-ink">{snapshot.runtime.sourceLabel ?? 'Choose a native recording window'}</p>
-              <p className="text-xs text-muted">Native Experimental · 1080p · up to 60 fps · live preview unavailable</p>
-              <button type="button" className="apx-studio-tool-button" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable} onClick={() => void chooseSource()}>Choose window</button>
+            {showNativePreview ? <canvas ref={nativeCanvas} width={nativePreviewQuality === 'low' ? 160 : 320}
+              height={nativePreviewQuality === 'low' ? 90 : 180} className="h-full w-full object-contain" aria-label="Native live capture preview" />
+            : native ? <div className="space-y-3 px-4 text-center">
+              <p className="text-sm text-ink">{snapshot.runtime.sourceLabel ?? 'Choose a display or window'}</p>
+              <p className="text-xs text-muted">Native Experimental · 1080p · up to 60 fps · {previewEnabled ? 'Preview starts with recording' : 'Preview disabled'}</p>
+              <button type="button" className="apx-studio-tool-button" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable} onClick={() => void chooseSource()}>Choose source</button>
             </div> : snapshot.runtime.sourceSelected && previewEnabled ? <video ref={videoRef} autoPlay muted playsInline className="max-h-full max-w-full object-contain" style={{ transform: `scale(${previewScale})` }} aria-label="Live capture preview" />
               : snapshot.runtime.sourceSelected ? <div className="space-y-2 text-center"><p className="text-sm text-muted">Preview disabled</p><button type="button" className="apx-studio-tool-button" onClick={() => setPreviewEnabled(true)}>Enable preview</button></div>
                 : <div className="space-y-3 text-center"><p className="text-sm text-ink">No capture source selected</p><button type="button" className="apx-studio-primary-button" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable} onClick={() => void chooseSource()}>{scene.input === 'camera' ? 'Select camera' : 'Select display or window'}</button></div>}
@@ -377,10 +446,10 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
             </div>
             {captureActive || snapshot.runtime.nativeStarting ? <div className="grid grid-cols-2 gap-2">
               <button type="button" className="apx-studio-stop-button" disabled={saving} onClick={() => void onCapture(() => desktopBridge.studio.stopRecording(backend), 'Capture could not stop.')}><Square size={13} />Stop</button>
-              {!native ? <button type="button" className="apx-studio-tool-button" disabled={saving} onClick={() => void onCapture(
-                () => status === 'paused' ? desktopBridge.studio.resumeRecording() : desktopBridge.studio.pauseRecording(), 'Could not change the capture state.')}>
+              <button type="button" className="apx-studio-tool-button" disabled={saving || Boolean(snapshot.runtime.nativeStarting)} onClick={() => void onCapture(
+                () => status === 'paused' ? desktopBridge.studio.resumeRecording(backend) : desktopBridge.studio.pauseRecording(backend), 'Could not change the capture state.')}>
                 {status === 'paused' ? <Play size={13} /> : <Pause size={13} />}{status === 'paused' ? 'Resume' : 'Pause'}
-              </button> : null}
+              </button>
             </div> : <button type="button" className="apx-studio-primary-button w-full" disabled={saving || captureBusy || !snapshot.runtime.engineAvailable || !snapshot.runtime.sourceSelected}
               title={!snapshot.runtime.sourceSelected ? 'Select a source before starting capture.' : undefined} onClick={() => void startRecordingFromWorkspace()}>
               <Video size={14} />{status === 'stopping' ? 'Finalizing' : !native && snapshot.settings.capturePreference === 'moments' ? 'Start replay buffer' : 'Start recording'}
@@ -392,7 +461,29 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
                   <option value="none">No audio</option><option value="system">Default system audio</option><option value="mic">Default microphone</option><option value="system+mic">System + microphone</option>
                 </select>
               </label>
+              <label className="flex items-center gap-2 text-muted">
+                <input type="checkbox" checked={snapshot.settings.nativeRemux} disabled={saving || captureBusy}
+                  onChange={(event) => onSave({ nativeRemux: event.target.checked })} /> Remux to standard MP4 after recording
+              </label>
               <p className="text-muted">{snapshot.runtime.reason.replace(/_/g, ' ')}</p>
+              <label className="flex items-center gap-2 text-muted">
+                <input type="checkbox" checked={snapshot.settings.capturePreference === 'both'} disabled={saving || captureBusy}
+                  onChange={(event) => onSave({ capturePreference: event.target.checked ? 'both' : 'full-session' })} /> Enable replay while recording
+              </label>
+              {snapshot.settings.capturePreference === 'both' && <div className="grid grid-cols-2 gap-2">
+                <select aria-label="Native replay duration" className="apx-studio-select" value={snapshot.settings.replayDurationSeconds} disabled={saving || captureBusy}
+                  onChange={(event) => onSave({ replayDurationSeconds: Number(event.target.value) })}>
+                  {STUDIO_REPLAY_DURATIONS.map((seconds) => <option key={seconds} value={seconds}>{seconds < 60 ? `${seconds}s` : `${seconds / 60}m`}</option>)}
+                </select>
+                <button type="button" className="apx-studio-tool-button" disabled={saving || !snapshot.runtime.canSaveReplay}
+                  onClick={() => void onCapture(() => desktopBridge.studio.saveReplay(backend), 'The replay could not be saved.')}><Radio size={13} />Save replay</button>
+                {snapshot.runtime.nativeReplayShortcut !== null && snapshot.runtime.nativeReplayShortcut !== undefined && <p className="col-span-2 text-muted">
+                  {snapshot.runtime.nativeReplayShortcut && replayShortcut?.registered ? `Replay shortcut: ${replayShortcut.accelerator}` : 'Replay shortcut is inactive.'}
+                </p>}
+              </div>}
+              {snapshot.runtime.nativeTelemetry && <p className="text-muted">
+                {snapshot.runtime.nativeTelemetry.encodedSamples} encoded · {snapshot.runtime.nativeTelemetry.repeatedFrames} repeated · {snapshot.runtime.nativeTelemetry.poolDrops} pool drops · {snapshot.runtime.nativeTelemetry.queueBytes.toLocaleString()} B queued · Hardware encoder {snapshot.runtime.nativeTelemetry.hardware}
+              </p>}
               {!captureBusy && <button type="button" className="apx-studio-tool-button" disabled={saving} onClick={() => onSave({ recordingBackend: 'chromium' })}>Use Compatibility</button>}
             </div> : <><label className="flex items-center gap-2">
               <input type="checkbox" checked={snapshot.settings.capturePreference === 'both' || snapshot.settings.capturePreference === 'moments'} disabled={saving || captureBusy}
@@ -404,18 +495,30 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
                   ? 'This recorder cannot save a replay after the first segment expires.'
                   : 'Start a replay-enabled capture and wait for a playable segment.'}
                 onClick={() => void onCapture(() => desktopBridge.studio.saveReplay(), 'The replay could not be saved.')}><Radio size={13} />Save replay</button>
-              <button type="button" className="apx-studio-tool-button" disabled={saving || status !== 'recording' || snapshot.runtime.activeCaptureMode === 'moments'} title="Mark a moment in an active full recording"
-                onClick={() => void onCapture(() => desktopBridge.studio.markHighlight(), 'The highlight could not be marked.')}><Sparkles size={13} />Highlight</button>
             </div>
             </>}
-            {!native ? <div className="space-y-1 border-t border-line pt-2">
+            <div className="space-y-1">
+              <button type="button" className="apx-studio-tool-button" disabled={saving || status !== 'recording' || snapshot.runtime.activeCaptureMode === 'moments'}
+                title={`Save a timestamp on this recording${highlightShortcut?.registered ? ` · ${highlightShortcut.accelerator}` : ''}`}
+                onClick={() => void markHighlight()}><Sparkles size={13} />Mark Highlight</button>
+              {markedAt !== null && <p role="status" className="flex items-center gap-2 text-ink"><Sparkles size={14} aria-hidden="true" />Highlight marked. {mediaTimestamp(markedAt)} · Find it later in Studio.</p>}
+            </div>
+            <div className="space-y-1 border-t border-line pt-2">
               <p className="font-semibold">Studio Guard</p>
               <p className="text-muted">{snapshot.runtime.captureError || (!snapshot.runtime.engineAvailable ? 'Desktop capture is unavailable.'
                 : !snapshot.runtime.sourceSelected ? 'Select a display, window, or camera.'
                   : snapshot.storage.availableBytes === 0 ? 'Recording storage is full.'
                     : captureActive ? (snapshot.runtime.bytesWritten ? 'Receiving and saving recording data.' : 'Waiting for recording data…')
                       : 'Source connected. Studio checks the encoder at startup.')}</p>
-            </div> : null}
+              <details onToggle={(event) => {
+                if (event.currentTarget.open) void desktopBridge.overlay.getHistory().then((items) => setGuardHistory(items.filter((item) =>
+                  item.category === 'safety' || item.category === 'performance').slice(0, 8))).catch(() => setGuardHistory([]))
+              }}>
+                <summary>Recent warnings</summary>
+                {guardHistory.map((warning) => <p key={`${warning.key}:${warning.at}`} className="mt-1 text-muted"><strong className="text-ink">{warning.title}</strong> {warning.detail}</p>)}
+                {!guardHistory.length && <p className="text-muted">No recent warnings.</p>}
+              </details>
+            </div>
             <div className="space-y-1 border-t border-line pt-2">
               <p className="font-semibold">Destination</p>
               <p className="break-all text-muted">{snapshot.settings.recordingsDirectory || (native ? 'Choose a file before recording' : 'Local Studio Library')}</p>
@@ -453,10 +556,10 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
           <ResizeGrip axis="horizontal" label="Resize audio mixer dock" onResize={(delta) => resize('mixer', delta)} />
           <Dock title="Output Summary" collapsed={closedDocks.includes('output')} onToggle={() => toggleDock('output')}>
             <div className="apx-capture-dock-scroll space-y-2 p-3">
-              <p className="font-medium">{selectedOutput.height}p cap · {selectedOutput.frameRate} fps</p>
-              <p className="text-muted">{selectedOutput.bitrateMbps} Mbps target · {selectedOutput.codec === 'auto' ? 'Automatic codec' : selectedOutput.codec.toUpperCase()}</p>
+              <p className="font-medium">{native ? '1080p · up to 60 fps' : `${selectedOutput.height}p cap · ${selectedOutput.frameRate} fps`}</p>
+              <p className="text-muted">{native ? 'H.264 · fragmented MP4' : `${selectedOutput.bitrateMbps} Mbps target · ${selectedOutput.codec === 'auto' ? 'Automatic codec' : selectedOutput.codec.toUpperCase()}`}</p>
               <p className="text-muted">Chromium recorder · isolated tracks and encoder selection unavailable</p>
-              <button type="button" className="apx-studio-tool-button" onClick={() => setOutputOpen(true)}>Configure output</button>
+              {!native && <button type="button" className="apx-studio-tool-button" onClick={() => setOutputOpen(true)}>Configure output</button>}
             </div>
           </Dock>
         </div>
@@ -484,7 +587,7 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
     <footer className="apx-studio-statusbar flex min-h-8 shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line bg-surface/70 px-3 py-1 text-[0.6875rem] text-muted">
       <span className="flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${captureActive ? 'bg-accent' : 'bg-muted'}`} />{status === 'idle' ? snapshot.runtime.sourceSelected ? 'Source connected' : 'No source' : status === 'stopping' ? 'Finalizing' : status === 'buffering' ? 'Replay active' : status === 'paused' ? 'Paused' : 'Recording'}</span>
       <span>{native ? 'Native — Experimental' : 'Compatibility — Chromium'}</span>
-      {captureBusy ? <><span className="font-mono tabular-nums">{formatDuration(activeSeconds)}</span>{!native && <span>{formatBytes(snapshot.runtime.bytesWritten)} written</span>}</> : null}
+      {captureBusy ? <><span className="font-mono tabular-nums">{formatDuration(activeSeconds)}</span><span>{formatBytes(snapshot.runtime.bytesWritten)} written</span></> : null}
       <span>Library free · {formatBytes(snapshot.storage.availableBytes)} est.</span>
       {isAdvanced ? <>
         {snapshot.runtime.mimeType ? <span title="Chromium does not identify the hardware backend">Format · {snapshot.runtime.mimeType}</span> : null}
@@ -518,7 +621,7 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
           <option value="native" disabled={!snapshot.runtime.nativeAvailable}>Native — Experimental{snapshot.runtime.nativeAvailable ? '' : ' (unavailable)'}</option>
           <option value="chromium">Compatibility — Chromium</option>
         </select>
-        <span className="mt-2 block">Automatic uses Compatibility. Native records a selected window and supports optional WASAPI audio.</span>
+        <span className="mt-2 block">Automatic uses Compatibility. Native records a display or window with optional WASAPI audio. Compatibility supports webcam scenes and replay without a full recording.</span>
       </label>
       {!native && <><label className="block text-[0.625rem] font-semibold uppercase tracking-[.13em] text-muted">
         Automatic recording preference

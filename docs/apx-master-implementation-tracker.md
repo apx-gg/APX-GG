@@ -14,10 +14,10 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 2 | Existing baseline | Complete | Audited the integration commit, current files, automated tests and Windows reports. Retained the existing engines, data stores and project model. |
 | 3 | Editor philosophy | Needs validation | Non-destructive model and offline export exist. Verify representative editing, playback and export workloads. |
 | 4 | Workspace architecture | Partial | Full-width timeline, resizable panels and narrow-window panels exist. Persist panel visibility and verify navigation modes and responsive layouts. |
-| 5 | Project management | Partial | IndexedDB autosave, rename, open, duplicate and delete exist. Missing-source relinking, last project restore and per-project viewport restore remain. |
+| 5 | Project management | Needs validation | IndexedDB lifecycle, source relinking, and per-project view restoration are implemented. Electron reloaded the last project at the saved zoom and playhead with the relinked file. Verify full desktop restart and broader media types. |
 | 6 | Media library | Partial | Existing recordings and external video/audio/images can be imported with asynchronous previews. Add deeper metadata, availability and source relinking. |
 | 7 | Multitrack timeline | Partial | Video, linked source mix, music and text lanes exist. Independently editable embedded tracks and general track add, reorder, solo, gain and height controls remain. |
-| 8 | Audio waveforms | Partial | Existing timeline decodes and caches the first stream. Indexed decoding backend in progress. Expose stream inspection, verify separate real waveforms and profile multi-hour sessions. |
+| 8 | Audio waveforms | Partial | Editor lists and independently inspects real embedded streams. Windows verified both streams in a Native recording and separate silence/tone peaks of 0 and 0.128 in a controlled MP4. Timeline lanes still use the current mix. Multi-hour profiling and per-track editing remain. |
 | 9 | Audio editing and mixing | Partial | Clip gain/fades, linked movement and mute are implemented. General independent stream mixing, track gain/solo, crossfade curves and preview/export parity remain. |
 | 10 | Timeline editing | Needs validation | Split, trim, linked selection, drag, duplicate, deletion/ripple and undo/redo exist. Verify frame accuracy and linked operations in the desktop UI. |
 | 11 | Magnetic snapping | Partial | Clip/marker targets, guide, eight-pixel threshold, Alt bypass and magnet toggle exist. Verify all target types and add hysteresis or adjustment where justified. |
@@ -26,7 +26,7 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 14 | Recording highlights in Editor | Partial | Native markers reached Editor. Source-relative mapping, selection, range edits and project-only edits exist. Dedicated versioned IDs for all legacy marks and full flow verification remain. |
 | 15 | Highlight clip creation | Partial | Range clamps and per-highlight ranges exist. Global defaults and preservation of independently editable audio in export remain. |
 | 16 | Montage assembly | Needs validation | Selected highlight ranges can populate the existing sequence. Verify chronological order, overlap policy, edits, audio and export end to end. |
-| 17 | Timeline navigation | Partial | Wheel direction, cursor-centered zoom, ruler and viewport controls exist. Per-project viewport/zoom persistence and track height remain. |
+| 17 | Timeline navigation | Partial | Wheel now pans without seeking. Windows verified zoom and playhead after reload. The viewport offset is saved per project. Further zoom-to-selection, auto-follow and track height checks remain. |
 | 18 | Editor toolbar | Needs refinement | Core edit, zoom and marker controls exist. Review shortcut tips, secondary actions and small layouts. |
 | 19 | Preview and playback | Partial | Playback, frame step, timecode and preview scale controls exist. Adaptive source-quality selection, loops/fullscreen and measured seek responsiveness remain. |
 | 20 | Contextual inspector | Partial | Clip, project and text controls exist. Full crop, transition and marker properties and playback/export agreement remain. |
@@ -57,13 +57,13 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 40 | Crash resilience | Partial | Fragmented MP4, forced worker termination recovery, standard MP4 remux and recovered markers have Windows evidence. Physical disk exhaustion and interrupted remux/restart variants remain. |
 | 41 | Recording storage | Partial | Output mount capacity, low-space warnings, reserve and safe finalization exist. Independent destinations and physical disk-full validation remain. |
 | 42 | Instant replay | Partial | Compressed rolling replay during recording shares the native encoder and is verified in the recovery fixture. Standalone Native replay, all supported durations and long-run validation remain. |
-| 43 | Recording highlight marking | Complete | Windows Native fixture saved three separate media-clock marks from Studio, interactive overlay and global hotkey. Confirmations followed persistence. Earlier tests covered recovered markers. Preview never saves a marker. |
+| 43 | Recording highlight marking | Needs validation | Windows Native fixture saved three separate media-clock marks from Studio, interactive overlay and global hotkey. Confirmations followed persistence. Earlier tests covered recovered markers. Validate the same three entry points across Compatibility sessions. |
 | 44 | Session recap | Not implemented | Save notification and Library metadata exist. A recap with replay count and direct actions is absent. |
 | 45 | APX Overlay | Needs validation | Passive click-through, synthetic foreground behavior, HUD sleep and confirmation rendering have Windows evidence. Validate with a real call, gameplay and more capture paths. |
 | 46 | Overlay customization | Needs validation | Native edit preview opens on demand, updates live and closes on Done or navigation. Existing presets, privacy and example controls remain. Verify secondary displays, scaling and physical drag. |
 | 47 | Do Not Disturb | Needs validation | Manual/timed, recording quiet mode and synthetic automatic gaming DND are tested. Real incoming calls and social delivery duplication need validation. |
 | 48 | Studio Guard | Partial | Source/space checks, live counters, interruption and pressure events are implemented. Per-device preflight, true capture/encoder rate presentation and physical failure drills remain. |
-| 49 | Library integration | Partial | Native finalization produces an editable Library item. Improve stream metadata, folder/relink actions and missing-media decisions. |
+| 49 | Library integration | Partial | Native finalization produces an editable Library item. Editor can relink the original source while retaining clip IDs and highlights. Add direct Library relinking and fuller metadata and folder actions. |
 | 50 | Local and cloud policy | Blocked | Full recordings stay local. Existing clip uploads are distinct. Temporary private synchronization and retention require an approved policy and backend lifecycle. |
 
 ## My Rig and Adaptive Engine
@@ -117,7 +117,7 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 90 | Storage | Partial | Measured capacity, recording folder selection, open-folder action and disconnected states exist. Independent destinations and safe cache management remain. |
 | 91 | Cloud settings | Blocked | Temporary sync, usage and expiration require backend support and an approved policy. |
 | 92 | Desktop, updates and support | Partial | Version, tour and existing support flows exist. Startup/tray/update preferences and applicable support links remain. |
-| 93 | Search | Partial | Category aliases and navigation are verified. Index real controls, focus the matching field and add keyboard result navigation. |
+| 93 | Search | Needs refinement | Category aliases and supported indexed controls have descriptions and deep links. Windows verified that Enter opens and highlights the Recording control and focuses its select. Extend coverage to the rest of Settings. |
 | 94 | Preference ownership | Needs validation | Account-backed preferences and device-local capture/overlay/keybind stores are identified. Verify migrations, restart, account switching and correction of stale state across workspaces. |
 | 95 | Shared design | Needs refinement | Shared tokens and key surfaces are wired. Control density and visual consistency need a full application pass. |
 | 96 | APX Glass | Needs refinement | Original translucent surfaces and previews are implemented. Visual consistency and compositing cost need review. |
@@ -132,7 +132,7 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 |---|---|---|---|
 | 101 | Native release gates | Blocked | Short physical Windows tests, crash recovery and synthetic focus/capture exclusion exist. Requires real sustained gameplay, long A/V sync, physical monitor and microphone reconnect, disposable disk-full testing and fullscreen/multi-monitor coverage. |
 | 102 | Matched benchmarks | Blocked | Requires repeatable game runs with no recorder, OBS and APX under matched settings. No relative FPS/overhead claim has been made. |
-| 103 | Editor acceptance | Partial | Capture → Library → Editor, marker and first-stream waveform tested. Verify project restart, missing-source relink, independent streams and export parity. The supplied text ends during this section. |
+| 103 | Editor acceptance | Partial | Capture → Library → Editor, marker and two distinct stream waveforms tested. Editor relink and renderer reload verified with project, zoom, playhead and relinked playback. Full restart, independently editable streams and export parity remain. The supplied text ends during this section. |
 
 ## Evidence and checkpoint order
 

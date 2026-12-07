@@ -1,5 +1,7 @@
 # APX native recording engine checkpoint
 
+The [capability expansion](#native-capture-capability-expansion) records the current implementation and its validation. The earlier sections describe the checkpoints that led to it.
+
 ## Architecture decision
 
 | Area | libobs | Dedicated engine selected for APX |
@@ -91,3 +93,30 @@ Do not promote Native to Automatic until the extended measurements, crash recove
 - An interrupted fixture with a verified file and no Library index was reopened in a new Electron process. Studio registered its 2.583-second MP4 as Interrupted, and the original file hash matched.
 - The Windows worker compiled, the production renderer built, desktop TypeScript passed and all 57 regression tests passed.
 - Hard worker termination during active muxing, disk-write failure, physical device recovery, the full long-session matrix, sustained 60 fps in gameplay, exact encoder identity and matched OBS results still need verification. Native remains experimental.
+
+## Native capture capability expansion
+
+Native remains a Windows development option in **Studio → Settings → Recording engine**. Automatic and Compatibility use Chromium. Rebuild the worker with `scripts/build-studio-capture-probe.ps1`. Set `APX_STUDIO_NATIVE_RECORDING_WORKER`, `APX_STUDIO_FFMPEG`, and `APX_STUDIO_FFPROBE` to absolute executable paths before starting APX Desktop.
+
+| Capability | Behavior |
+| --- | --- |
+| Recording and recovery | Media Foundation writes fragmented H.264 MP4 with AAC. On worker exit or Studio restart, Studio checks the journal, removes an incomplete trailing fragment, seeks and decodes before publishing the recoverable recording to Library. The optional standard MP4 conversion copies compressed streams. If remuxing fails, Studio attempts to publish the verified fragmented file. |
+| Storage | The worker checks for 128 MiB of free space at startup and during capture. It also reserves room to finalize below FAT32's 4 GiB limit. The journal retains unpublished footage if publication fails. |
+| Display and window capture | The picker lists individual attached monitors with their resolution and reported refresh rate, plus windows supported by Windows Graphics Capture. On monitor removal, Studio holds the last frame while trying to reopen the same monitor for up to eight seconds. Otherwise it finalizes the available recording as interrupted. |
+| Preview | During capture, the worker downsizes the encoder's NV12 surface on the GPU. A short-lived binary frame transfers the 320 × 180 or 160 × 90 preview at up to four frames per second. The request expires when Capture is hidden, the app is minimized, or preview is disabled. Both settings preserve 1080p recording output. |
+| Controls | Pause stops video and audio submission. Resume rebases both to the worker's media clock and excludes audio-device restart time. Each video sample covers the interval to its successor so scheduling gaps preserve A/V timing. Highlights use the worker clock, survive publication and are available in the Editor. |
+| Replay | Enable replay in Capture before recording and choose a duration from 15 seconds through 10 minutes. A segmenter copies the active encoder's compressed stream into a rolling disk buffer. Save Replay and **Ctrl+Shift+F10** copy completed segments while recording continues. The clip can differ by a segment from the configured duration. |
+| Audio and telemetry | WASAPI records a playback mix and independent tracks for enabled endpoints. An interrupted input contributes silence while WASAPI retries the pinned endpoint. Studio shows encoder output, repeated frames, pool drops, queue size and hardware status when reported by the initialized transform. |
+
+Compatibility is available for webcam scenes, preview before recording and replay without a full recording. Native retains fixed 1080p H.264 output with a 60 fps cap.
+
+### Validation and release gates
+
+- The 39 original Studio tests and three new fragment and replay tests passed. The Windows worker, renderer build and desktop TypeScript check passed.
+- Windows fixtures killed the active worker and recovered 4.523 seconds of seekable MP4 with system and microphone tracks. Recovery also passed at startup without the original Electron recording session. Lossless standard MP4 remux, both preview sizes, highlight persistence and replay saves while recording were exercised. A four-second replay setting yielded 4.029 seconds from window capture and 4.012 seconds from display capture. Pause and resume left audio and video track lengths within 12 ms for the window and 4 ms for the display. The initialized Media Foundation transform reported hardware encoding on the RTX 5060.
+- The workspace fixture switched through Simple, Custom and Advanced, recorded through Capture, and decoded the fragmented MP4 in Editor after opening it from Library.
+- The available monitor was detected at 1920 × 1080 and 240 Hz and successfully recorded. A second physical monitor and physical disconnect/reconnect still need validation.
+- A 42.453-second window recording contained 2,547 H.264 frames and three independently decoded AAC tracks of matching length. The HyperX QuadCast 2 peaked at −21.1 dBFS. System-audio/visual cue offsets across the run were 17, 26, 13 and 23 ms. An attempted 15-minute run ended when the source closed, and the resulting 53.867 seconds decoded successfully. Long-session drift remains unmeasured.
+- Physical microphone unplug/replug, disk-full behavior during active writes, sustained 60 fps gameplay, extended synchronization and matched OBS benchmarks remain release gates.
+
+Run the Windows tests from a visible desktop with Electron and the worker/tools configured. `scripts/validate-studio-native-workspace.cjs` exercises Capture, Library and Editor. `scripts/validate-studio-native-recovery.cjs` exercises worker termination, replay, pause and remux. Set `APX_NATIVE_TEST_DISPLAY=1` to select a monitor and `APX_NATIVE_TEST_REPLAY=1` to exercise the rolling buffer. The original `scripts/validate-studio-native-recording.cjs` fixture exercises WASAPI signals, resize and minimization and can run longer with `APX_NATIVE_TEST_EXTRA_MS`.

@@ -2,12 +2,26 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, fitMediaInFrame, moveClips, normalizeOutputDimension, projectDuration, rearrangeClips, removeClip, removeClips, splitClip, toggleClipLink, trimClips } from '../src/studio/editorModel.ts'
 import type { EditorAsset } from '../src/studio/editorTypes.ts'
+import { relinkEditorAsset } from '../src/studio/editorModel.ts'
 import { activeClipAt, canReuseVideoAudio, crossfadeProgress, timelineCrossfade } from '../src/studio/editorRender.ts'
 
 const asset: EditorAsset = {
   id: 'recording-1', source: 'studio-recording', recordingId: 'recording-1', name: 'round.webm', kind: 'video', mimeType: 'video/webm',
   sizeBytes: 1024, durationSeconds: 60, width: 1920, height: 1080, modifiedAt: '2026-12-05T00:00:00.000Z', highlights: [34],
 }
+
+test('relinking retains stable clip references and highlights, and rejects files with different media metadata', () => {
+  const project = createEditorProject('Relink', asset, true)
+  const replacement = { localId: 'new-source', mimeType: asset.mimeType, sizeBytes: asset.sizeBytes,
+    durationSeconds: asset.durationSeconds, width: asset.width, height: asset.height }
+  const relinked = relinkEditorAsset(project, asset.id, replacement)
+  assert.equal(relinked.assets[0].offlineLocalMedia?.id, replacement.localId)
+  assert.deepEqual(relinked.assets[0].highlights, asset.highlights)
+  assert.equal(relinked.tracks, project.tracks)
+  assert.equal(project.assets[0].source, 'studio-recording')
+  assert.throws(() => relinkEditorAsset(project, asset.id, { ...replacement, durationSeconds: 35 }), /duration differs/)
+  assert.throws(() => relinkEditorAsset(project, asset.id, { ...replacement, sizeBytes: 2 }), /media type, size, or dimensions differ/)
+})
 
 test('inserted video can carry linked source audio through edits without copying media', () => {
   const project = createEditorProject('Linked source audio', asset, true)

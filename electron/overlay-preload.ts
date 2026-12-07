@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { OverlayAction, OverlayRuntimeSnapshot } from '../src/overlay/types.js'
 
-const isAction = (value: unknown): value is OverlayAction => value === 'toggle-microphone' || value === 'toggle-deafen' || value === 'leave-voice'
+const isAction = (value: unknown): value is OverlayAction => value === 'toggle-microphone' || value === 'toggle-deafen' ||
+  value === 'leave-voice' || value === 'mark-highlight'
 
 contextBridge.exposeInMainWorld('apxOverlay', Object.freeze({
   getSnapshot: () => ipcRenderer.invoke('overlay:get-snapshot') as Promise<OverlayRuntimeSnapshot>,

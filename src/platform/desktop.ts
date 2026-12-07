@@ -1,11 +1,15 @@
-import type { OverlayAction, OverlayDisplay, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../overlay/types.ts'
+import { normalizeOverlaySettings, type OverlayAction, type OverlayDisplay, type OverlayLayoutDraft, type OverlayPreviewSample, type OverlaySettings, type OverlaySettingsPatch, type OverlayShortcutStatus, type OverlayVoiceSnapshot } from '../overlay/types.ts'
 import type { ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
-import type { StudioNativeState, StudioRecordingFile, StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { StudioEncoderVerification, StudioNativeState, StudioRecordingFile, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../studio/types.ts'
 import type { OfflineExportPlan } from '../studio/offlineExportPlan.ts'
 import type { GameId } from '../types/index.ts'
+import type { StudioAudioStream } from '../studio/editorTypes.ts'
 import { desktopRecorder } from '../studio/desktopRecorder.ts'
 import { localEditorMediaUrl, measureEditorMedia } from '../studio/editorStore.ts'
 import { withRecordedWebmDuration } from '../studio/webmDuration.ts'
+import { highlightConfirmationKey, interruptionSuppressed, mediaTimestamp, type OverlayCategory, type OverlayEvent, type QueuedOverlayEvent } from '../overlay/events.ts'
+
+const voiceSnapshots = new Map<string, OverlayVoiceSnapshot>()
 
 /**
  * Desktop shell boundary.
@@ -28,12 +32,20 @@ type DesktopWindow = Window & {
   apxDesktop?: {
     getInfo: () => Promise<{ version: string; platform: string }>
     overlay: {
+      captureShortcut: (active: boolean) => void
+      onCapturedShortcut: (callback: (accelerator: string) => void) => () => void
       getSettings: () => Promise<OverlaySettings>
+      getHistory: () => Promise<QueuedOverlayEvent[]>
+      studioEvent: (event: OverlayEvent) => void
+      offerSocial: (category: string, id: string) => Promise<boolean>
+      onCritical: (callback: (event: OverlayEvent) => void) => () => void
       getDisplays: () => Promise<OverlayDisplay[]>
       getShortcutStatuses: () => Promise<OverlayShortcutStatus>
       updateSettings: (patch: OverlaySettingsPatch) => Promise<{ settings: OverlaySettings; shortcuts: OverlayShortcutStatus }>
       setVisible: (visible: boolean) => Promise<void>
       setInteractive: (interactive: boolean) => Promise<void>
+      setLayoutPreview: (sample: OverlayPreviewSample | null) => void
+      updateLayoutPreview: (patch: Partial<OverlayLayoutDraft>) => void
       publishVoiceSnapshot: (snapshot: OverlayVoiceSnapshot) => void
       onAction: (callback: (action: OverlayAction) => void) => () => void
       onShortcutStatus: (callback: (status: OverlayShortcutStatus) => void) => () => void
@@ -43,7 +55,18 @@ type DesktopWindow = Window & {
       resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => Promise<void>
     }
     studio: {
+      getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      calibrateEncoder: () => Promise<StudioEncoderVerification>
+      cancelCalibration: () => void
+      applyRecommendedProfile: () => Promise<StudioSettings>
+      restorePreviousConfiguration: () => Promise<StudioSettings>
+      audioStreams: (id: string) => Promise<StudioAudioStream[] | null>
+      waveform: (id: string, start: number, duration: number, peaks: number, stream?: number) => Promise<number[] | null>
       nativeState: () => Promise<StudioNativeState>
+      nativePreviewFrame: (quality: 'low' | 'standard') => Promise<Uint8Array | null>
+      pauseNativeRecording: (paused: boolean) => Promise<boolean>
+      markNativeHighlight: () => Promise<number>
+      saveNativeReplay: () => Promise<string>
       selectNativeSource: () => Promise<void>
       releaseNativeSource: () => Promise<void>
       startNativeRecording: () => Promise<boolean>
@@ -83,8 +106,25 @@ export const desktopBridge = {
   },
 
   overlay: {
+    captureShortcut(active: boolean) { desktopWindowBridge()?.overlay.captureShortcut(active) },
+    onCapturedShortcut(callback: (accelerator: string) => void) {
+      return desktopWindowBridge()?.overlay.onCapturedShortcut(callback) ?? (() => undefined)
+    },
+    offerSocial(category: OverlayCategory, id: string) {
+      return desktopWindowBridge()?.overlay.offerSocial(category, id) ??
+        Promise.resolve(!interruptionSuppressed(browserOverlaySettings().policy, category, { now: Date.now() }))
+    },
+    onCritical(callback: (event: OverlayEvent) => void) {
+      return desktopWindowBridge()?.overlay.onCritical(callback) ?? (() => undefined)
+    },
+    studioEvent(event: OverlayEvent) {
+      desktopWindowBridge()?.overlay.studioEvent(event)
+    },
+    getHistory() {
+      return desktopWindowBridge()?.overlay.getHistory() ?? Promise.resolve([])
+    },
     getSettings() {
-      return desktopWindowBridge()?.overlay.getSettings() ?? Promise.reject(new Error('APX Overlay is available in APX Desktop.'))
+      return desktopWindowBridge()?.overlay.getSettings() ?? Promise.resolve(browserOverlaySettings())
     },
     getDisplays() {
       return desktopWindowBridge()?.overlay.getDisplays() ?? Promise.reject(new Error('APX Overlay is available in APX Desktop.'))
@@ -101,7 +141,16 @@ export const desktopBridge = {
     setInteractive(interactive: boolean) {
       return desktopWindowBridge()?.overlay.setInteractive(interactive) ?? Promise.reject(new Error('APX Overlay is available in APX Desktop.'))
     },
+    setLayoutPreview(sample: OverlayPreviewSample | null) {
+      desktopWindowBridge()?.overlay.setLayoutPreview(sample)
+    },
+    updateLayoutPreview(patch: Partial<OverlayLayoutDraft>) {
+      desktopWindowBridge()?.overlay.updateLayoutPreview(patch)
+    },
     publishVoiceSnapshot(snapshot: OverlayVoiceSnapshot) {
+      const identity = snapshot.sourceId ?? 'voice'
+      voiceSnapshots.delete(identity)
+      if (snapshot.status === 'connected') voiceSnapshots.set(identity, snapshot)
       desktopWindowBridge()?.overlay.publishVoiceSnapshot(snapshot)
     },
     onAction(callback: (action: OverlayAction) => void) {
@@ -123,6 +172,13 @@ export const desktopBridge = {
 
   studio: {
     ...desktopRecorder,
+    getRig(force = false) { return requireStudioDesktop().getRig(force) },
+    calibrateEncoder() { return requireStudioDesktop().calibrateEncoder() },
+    cancelCalibration() { return requireStudioDesktop().cancelCalibration() },
+    applyRecommendedProfile() { return requireStudioDesktop().applyRecommendedProfile() },
+    restorePreviousConfiguration() { return requireStudioDesktop().restorePreviousConfiguration() },
+    audioStreams(id: string) { return requireStudioDesktop().audioStreams(id) },
+    waveform(id: string, start: number, duration: number, peaks: number, stream = 0) { return requireStudioDesktop().waveform(id, start, duration, peaks, stream) },
     async findLegacyVideoSource(assetId: string, name: string, size: number, modified: number) {
       return requireStudioDesktop().findLegacyVideoSource(assetId, name, size, modified)
     },
@@ -182,7 +238,8 @@ export const desktopBridge = {
         engineAvailable: native.available, sourceSelected: Boolean(native.sourceLabel), sourceLabel: native.sourceLabel,
         sourceWidth: null, sourceHeight: null, recordingState: native.phase === 'starting' ? 'idle' : native.phase,
         activeRecordingId: native.id, activeElapsedSeconds: native.elapsed, activeCaptureMode: native.id ? 'full-session' : null,
-        bytesWritten: 0, audioTrackCount: 0, canSaveReplay: false, microphoneActive: false,
+        bytesWritten: native.telemetry?.outputBytes ?? 0, audioTrackCount: native.telemetry?.audioTracks ?? 0, nativeTelemetry: native.telemetry,
+        canSaveReplay: native.canSaveReplay, nativeReplayShortcut: native.replayShortcut, microphoneActive: false,
         captureError: native.error, mimeType: native.id ? 'video/mp4' : null,
         reason: native.health ?? 'Windows Graphics Capture · H.264 MP4',
       } : { ...recorder.runtime, backend: 'chromium', nativeAvailable: native.available }
@@ -214,14 +271,43 @@ export const desktopBridge = {
       if (backend === 'native') return requireStudioDesktop().stopNativePreview()
       return desktopRecorder.stopRecording()
     },
+    nativePreviewFrame(quality: 'low' | 'standard') {
+      return requireStudioDesktop().nativePreviewFrame(quality)
+    },
+    async pauseRecording(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().pauseNativeRecording(true)
+      return desktopRecorder.pauseRecording()
+    },
+    async resumeRecording(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().pauseNativeRecording(false)
+      return desktopRecorder.resumeRecording()
+    },
+    async markHighlight(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().markNativeHighlight()
+      const seconds = await desktopRecorder.markHighlight()
+      desktopWindowBridge()?.overlay.studioEvent({ key: highlightConfirmationKey, category: 'highlight', severity: 'info', title: 'Highlight marked.',
+        detail: `${mediaTimestamp(seconds)} · Find it later in Studio.` })
+      return seconds
+    },
+    async saveReplay(backend?: 'chromium' | 'native') {
+      if (backend === 'native') return requireStudioDesktop().saveNativeReplay()
+      return desktopRecorder.saveReplay()
+    },
     async startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system']) {
       if (settings.recordingBackend === 'native') {
         await desktopRecorder.releaseSource()
         return requireStudioDesktop().startNativeRecording()
       }
       const directory = settings.recordingsDirectory
+      const overlay = await desktopWindowBridge()?.overlay.getSettings().catch(() => null)
+      const voiceLabels = overlay?.includeVoiceInRecordings ? () => {
+        const voice = [...voiceSnapshots.values()].at(-1)
+        if (!voice || voice.participants.find((person) => person.id === voice.currentUserId)?.deafened) return []
+        return voice.participants.filter((person) => person.speaking && !person.muted).slice(0, overlay.maxSpeakers)
+          .map((person) => overlay.streamerMode || !overlay.usernames ? 'Speaking' : person.displayName.slice(0, 64))
+      } : undefined
       return desktopRecorder.startRecording(input, settings, system, directory
-        ? (recording, chunks) => saveRecordingCopy(directory, recording, chunks) : undefined)
+        ? (recording, chunks) => saveRecordingCopy(directory, recording, chunks) : undefined, voiceLabels)
     },
   },
 
@@ -242,6 +328,19 @@ export const desktopBridge = {
   subscribeToSystemActivity(_listener: ActivityListener): ReturnType<ActivitySubscription> {
     return () => undefined
   },
+}
+
+const browserSettingsKey = 'apx-notification-policy-v1'
+function browserOverlaySettings() {
+  try {
+    return normalizeOverlaySettings({ policy: JSON.parse(localStorage.getItem(browserSettingsKey) ?? 'null') })
+  } catch {
+    return normalizeOverlaySettings(null)
+  }
+}
+
+export function saveBrowserNotificationPolicy(policy: OverlaySettings['policy']) {
+  localStorage.setItem(browserSettingsKey, JSON.stringify(policy))
 }
 
 async function saveRecordingCopy(directory: string, recording: StudioRecordingFile, chunks: readonly Blob[]) {

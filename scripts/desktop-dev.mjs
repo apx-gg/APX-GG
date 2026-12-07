@@ -1,27 +1,20 @@
 import { spawn } from 'node:child_process'
 import { build } from 'esbuild'
 import { mkdir, copyFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import electronPath from 'electron'
+import { createServer } from 'vite'
 import { buildWindowStyle } from './build-window-style.mjs'
 
 const host = '127.0.0.1'
-const preferredPort = 5173
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-let vite
+// Keep the development origin stable. Electron scopes sign-in and Studio data to it.
+const port = 5175
+const url = `http://${host}:${port}`
+let server
 let desktop
+let stopping = false
 
-async function availablePort(startPort) {
-  for (let port = startPort; port < startPort + 50; port += 1) {
-    const available = await new Promise((resolve) => {
-      const server = createServer()
-      server.once('error', () => resolve(false))
-      server.listen(port, host, () => server.close(() => resolve(true)))
-    })
-    if (available) return port
-  }
-  throw new Error('Could not find an available Vite development port.')
-}
+process.once('SIGINT', stopDesktop)
+process.once('SIGTERM', stopDesktop)
 
 try {
   await mkdir('electron-dist', { recursive: true })
@@ -35,33 +28,31 @@ try {
   }
   await copyFile('src/assets/apx-mark.png', 'electron-dist/apx-mark.png')
 
-  const port = await availablePort(preferredPort)
-  const url = `http://${host}:${port}`
-  vite = spawn(npm, ['run', 'dev', '--', '--host', host, '--port', String(port), '--bypass-lock'], { stdio: 'inherit', shell: process.platform === 'win32' })
-  const deadline = Date.now() + 30000
-  while (Date.now() < deadline) {
-    if (vite.exitCode !== null) throw new Error('Vite exited before the development server became ready.')
-    try {
-      const response = await fetch(url)
-      if (response.ok) break
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  if (Date.now() >= deadline) throw new Error(`Vite did not become ready at ${url}.`)
+  server = await createServer({ server: { host, port, strictPort: true } })
+  await server.listen()
+  server.printUrls()
 
-  desktop = spawn(electronPath, ['.'], {
-    stdio: 'inherit',
-    env: { ...process.env, APX_ELECTRON_DEV_SERVER_URL: url },
-  })
-  desktop.on('exit', (code) => { process.exitCode = code ?? 0; vite?.kill() })
-  vite.on('exit', (code) => { if (desktop && desktop.exitCode === null) { process.exitCode = code ?? 1; desktop.kill() } })
+  if (!stopping) {
+    desktop = spawn(electronPath, ['.'], {
+      stdio: 'inherit',
+      env: { ...process.env, APX_ELECTRON_DEV_SERVER_URL: url },
+    })
+    process.exitCode = await new Promise((resolve, reject) => {
+      desktop.once('error', reject)
+      desktop.once('exit', (status) => resolve(status ?? (stopping ? 0 : 1)))
+    })
+  }
 } catch (error) {
-  vite?.kill()
-  desktop?.kill()
-  console.error(error instanceof Error ? error.message : 'Desktop development launch failed.')
+  const message = error instanceof Error ? error.message : 'Desktop development launch failed.'
+  console.error(error?.code === 'EADDRINUSE' || message === `Port ${port} is already in use`
+    ? `APX Desktop uses ${url} to preserve your local session. Close the app or dev server already using that port.`
+    : message)
   process.exitCode = 1
+} finally {
+  await server?.close()
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => { vite?.kill(signal); desktop?.kill(signal) })
+function stopDesktop() {
+  stopping = true
+  desktop?.kill()
 }

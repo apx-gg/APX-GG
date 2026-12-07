@@ -1,6 +1,7 @@
 #include "StudioCaptureAudio.h"
 #include "StudioCaptureCheck.h"
 #include <mfapi.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <algorithm>
 #include <iostream>
 
@@ -18,6 +19,52 @@ std::wstring ReadSetting(const wchar_t* name) {
     value.resize(written);
     return value;
 }
+
+std::wstring EndpointId(IMMDevice* device) {
+    LPWSTR id = nullptr;
+    if (!device || FAILED(device->GetId(&id))) return {};
+    const std::wstring result(id);
+    CoTaskMemFree(id);
+    return result;
+}
+}
+
+void PrintAudioEndpoints() {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    Check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)), "Enumerate WASAPI endpoints");
+    for (const auto flow : {eRender, eCapture}) {
+        ComPtr<IMMDevice> multimedia;
+        ComPtr<IMMDevice> communications;
+        enumerator->GetDefaultAudioEndpoint(flow, eMultimedia, &multimedia);
+        enumerator->GetDefaultAudioEndpoint(flow, eCommunications, &communications);
+        const auto multimediaId = EndpointId(multimedia.Get());
+        const auto communicationsId = EndpointId(communications.Get());
+        ComPtr<IMMDeviceCollection> endpoints;
+        Check(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &endpoints), "List active WASAPI endpoints");
+        UINT count = 0;
+        Check(endpoints->GetCount(&count), "Count WASAPI endpoints");
+        for (UINT index = 0; index < count; ++index) {
+            ComPtr<IMMDevice> endpoint;
+            if (FAILED(endpoints->Item(index, &endpoint))) continue;
+            const auto id = EndpointId(endpoint.Get());
+            ComPtr<IPropertyStore> properties;
+            PROPVARIANT label{};
+            std::wstring name;
+            if (SUCCEEDED(endpoint->OpenPropertyStore(STGM_READ, &properties)) &&
+                SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &label)) && label.vt == VT_LPWSTR && label.pwszVal) {
+                name = label.pwszVal;
+            }
+            PropVariantClear(&label);
+            if (name.empty()) name = flow == eRender ? L"Audio output" : L"Audio input";
+            for (auto& character : name) if (character == L'\n' || character == L'\r' || character == L'\t') character = L' ';
+            const auto length = static_cast<int>(name.size());
+            const int bytes = WideCharToMultiByte(CP_UTF8, 0, name.data(), length, nullptr, 0, nullptr, nullptr);
+            std::string utf8(static_cast<size_t>(bytes), '\0');
+            if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, name.data(), length, utf8.data(), bytes, nullptr, nullptr);
+            std::cout << (flow == eRender ? "output" : "input") << '\t' << (!id.empty() && multimediaId == id)
+                << '\t' << (!id.empty() && communicationsId == id) << '\t' << utf8 << '\n';
+        }
+    }
 }
 
 StudioCaptureAudio::StudioCaptureAudio() {
@@ -134,6 +181,29 @@ unsigned StudioCaptureAudio::TrackCount() const {
     return enabled ? 1u + static_cast<unsigned>(inputs[0].enabled) + static_cast<unsigned>(inputs[1].enabled) : 0u;
 }
 
+void StudioCaptureAudio::Pause() {
+    for (auto& input : inputs) {
+        if (!input.enabled) continue;
+        if (input.client) input.client->Stop();
+        input.capture.Reset();
+        input.client.Reset();
+        input.nextPosition = -1;
+        std::fill(input.slots.begin(), input.slots.end(), Slot{});
+    }
+}
+
+void StudioCaptureAudio::Resume(LONGLONG videoEnd) {
+    for (auto& input : inputs) {
+        if (!input.enabled) continue;
+        input.nextRetry = videoEnd + units;
+        try {
+            input.Open(enumerator.Get());
+        } catch (const Failure&) {
+            std::cout << "audio_state=interrupted; input=" << (input.loopback ? "system" : "microphone") << std::endl;
+        }
+    }
+}
+
 void StudioCaptureAudio::Write(IMFSinkWriter* writer, DWORD stream, const Frame* frames, LONGLONG position, DWORD count) {
     ComPtr<IMFMediaBuffer> buffer;
     const DWORD bytes = count * sizeof(Frame);
@@ -156,8 +226,7 @@ void StudioCaptureAudio::Poll(IMFSinkWriter* writer, LONGLONG epoch, LONGLONG vi
     if (!enabled) return;
     for (auto& input : inputs) {
         if (!input.enabled) continue;
-        if (!input.capture && !finishing && input.retries < 3 && videoEnd >= input.nextRetry) {
-            ++input.retries;
+        if (!input.capture && !finishing && videoEnd >= input.nextRetry) {
             input.nextRetry = videoEnd + units;
             try {
                 input.Open(enumerator.Get());

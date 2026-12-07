@@ -8,6 +8,7 @@ export type EditorAspectRatio = '16:9' | '9:16' | '1:1' | 'custom'
 export type EditorFadeCurve = 'linear' | 'fast' | 'slow' | 'smooth'
 export type EditorFade = { durationSeconds: number; curve: EditorFadeCurve }
 export type EditorFadeEdge = 'fadeIn' | 'fadeOut'
+export type StudioAudioStream = { index: number; codec: string; label: string; channels: number | null }
 
 export type EditorAsset = {
   id: string
@@ -24,6 +25,8 @@ export type EditorAsset = {
   hasAudio?: boolean
   modifiedAt: string
   highlights: number[]
+  unavailableHighlights?: number[]
+  highlightEdits?: Record<string, { name?: string; before?: number; after?: number }>
   eventMarkers?: APXGameEvent[]
 }
 
@@ -83,6 +86,7 @@ export type EditorProject = {
   modifiedAt: string
   assets: EditorAsset[]
   thumbnail?: string
+  sequenceMarkers?: { id: string; time: number; name: string; color: string }[]
   tracks: EditorTrack[]
   output: {
     aspectRatio: EditorAspectRatio

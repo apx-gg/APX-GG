@@ -8,9 +8,11 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <mftransform.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -32,36 +34,39 @@ struct GpuVideoConverter {
     UINT inputWidth = 0;
     UINT inputHeight = 0;
 
-    void Initialize(ID3D11Device* device, ID3D11DeviceContext* context, UINT sourceWidth, UINT sourceHeight);
+    void Initialize(ID3D11Device* device, ID3D11DeviceContext* context, UINT sourceWidth, UINT sourceHeight,
+        UINT outputWidth = width, UINT outputHeight = height, DXGI_FORMAT inputFormat = DXGI_FORMAT_B8G8R8A8_UNORM,
+        DXGI_FORMAT outputFormat = DXGI_FORMAT_NV12);
     void Convert(ID3D11Texture2D* bgra, ID3D11Texture2D* nv12, UINT subresource = 0);
 };
 
-void GpuVideoConverter::Initialize(ID3D11Device* device, ID3D11DeviceContext* context, UINT sourceWidth, UINT sourceHeight) {
+void GpuVideoConverter::Initialize(ID3D11Device* device, ID3D11DeviceContext* context, UINT sourceWidth, UINT sourceHeight,
+    UINT outputWidth, UINT outputHeight, DXGI_FORMAT inputFormat, DXGI_FORMAT outputFormat) {
     Check(device->QueryInterface(IID_PPV_ARGS(&videoDevice)), "D3D11 video device");
     Check(context->QueryInterface(IID_PPV_ARGS(&videoContext)), "D3D11 video context");
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
     content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
     content.InputWidth = sourceWidth;
     content.InputHeight = sourceHeight;
-    content.OutputWidth = width;
-    content.OutputHeight = height;
+    content.OutputWidth = outputWidth;
+    content.OutputHeight = outputHeight;
     content.InputFrameRate = content.OutputFrameRate = {fps, 1};
     content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
     Check(videoDevice->CreateVideoProcessorEnumerator(&content, &enumerator), "Enumerate GPU video processing formats");
     UINT inputFlags = 0;
     UINT outputFlags = 0;
-    Check(enumerator->CheckVideoProcessorFormat(DXGI_FORMAT_B8G8R8A8_UNORM, &inputFlags), "BGRA format support");
-    Check(enumerator->CheckVideoProcessorFormat(DXGI_FORMAT_NV12, &outputFlags), "NV12 format support");
+    Check(enumerator->CheckVideoProcessorFormat(inputFormat, &inputFlags), "Video processor input format support");
+    Check(enumerator->CheckVideoProcessorFormat(outputFormat, &outputFlags), "Video processor output format support");
     if (!(inputFlags & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) || !(outputFlags & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) {
-        Check(MF_E_INVALIDMEDIATYPE, "GPU BGRA to NV12 conversion");
+        Check(MF_E_INVALIDMEDIATYPE, "GPU video conversion");
     }
     Check(videoDevice->CreateVideoProcessor(enumerator.Get(), 0, &processor), "Create GPU video processor");
     inputWidth = sourceWidth;
     inputHeight = sourceHeight;
-    const LONG fittedWidth = static_cast<LONG>(std::max<UINT64>(1, std::min<UINT64>(width, static_cast<UINT64>(sourceWidth) * height / sourceHeight)));
-    const LONG fittedHeight = static_cast<LONG>(std::max<UINT64>(1, std::min<UINT64>(height, static_cast<UINT64>(sourceHeight) * width / sourceWidth)));
-    const LONG left = (static_cast<LONG>(width) - fittedWidth) / 2;
-    const LONG top = (static_cast<LONG>(height) - fittedHeight) / 2;
+    const LONG fittedWidth = static_cast<LONG>(std::max<UINT64>(1, std::min<UINT64>(outputWidth, static_cast<UINT64>(sourceWidth) * outputHeight / sourceHeight)));
+    const LONG fittedHeight = static_cast<LONG>(std::max<UINT64>(1, std::min<UINT64>(outputHeight, static_cast<UINT64>(sourceHeight) * outputWidth / sourceWidth)));
+    const LONG left = (static_cast<LONG>(outputWidth) - fittedWidth) / 2;
+    const LONG top = (static_cast<LONG>(outputHeight) - fittedHeight) / 2;
     const RECT fit{left, top, left + fittedWidth, top + fittedHeight};
     videoContext->VideoProcessorSetStreamDestRect(processor.Get(), 0, TRUE, &fit);
 }
@@ -86,6 +91,87 @@ void GpuVideoConverter::Convert(ID3D11Texture2D* bgra, ID3D11Texture2D* nv12, UI
     stream.pInputSurface = input.Get();
     Check(videoContext->VideoProcessorBlt(processor.Get(), output.Get(), 0, 1, &stream), "GPU BGRA to NV12 conversion");
 }
+
+class CapturePreview {
+public:
+    explicit CapturePreview(const wchar_t* stopFile)
+        : request(stopFile ? std::wstring(stopFile) + L".preview-request" : L""),
+          frame(stopFile ? std::wstring(stopFile) + L".preview" : L""), temporary(frame + L".next") {}
+
+    void Update(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* encoded) {
+        if (request.empty() || disabled) return;
+        const auto now = steady_clock::now();
+        if (now < next) return;
+        next = now + milliseconds(250);
+        WIN32_FILE_ATTRIBUTE_DATA attributes{};
+        if (!GetFileAttributesExW(request.c_str(), GetFileExInfoStandard, &attributes)) return;
+        FILETIME wall{};
+        GetSystemTimePreciseAsFileTime(&wall);
+        const auto units = [](FILETIME time) { return (static_cast<ULONGLONG>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+        if (units(wall) > units(attributes.ftLastWriteTime) + 10'000'000ULL) return;
+        constexpr UINT previewWidth = 320, previewHeight = 180;
+        const UINT stride = attributes.nFileSizeLow == 1 ? 2 : 1;
+        const UINT pixelsWide = previewWidth / stride;
+        const UINT pixelsHigh = previewHeight / stride;
+        try {
+            if (!staging) {
+                converter.Initialize(device, context, width, height, previewWidth, previewHeight,
+                    DXGI_FORMAT_NV12, DXGI_FORMAT_B8G8R8A8_UNORM);
+                surface.Reset();
+                staging.Reset();
+                D3D11_TEXTURE2D_DESC description{};
+                description.Width = previewWidth;
+                description.Height = previewHeight;
+                description.MipLevels = description.ArraySize = description.SampleDesc.Count = 1;
+                description.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                description.BindFlags = D3D11_BIND_RENDER_TARGET;
+                Check(device->CreateTexture2D(&description, nullptr, &surface), "Allocate preview GPU output");
+                description.BindFlags = 0;
+                description.Usage = D3D11_USAGE_STAGING;
+                description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                Check(device->CreateTexture2D(&description, nullptr, &staging), "Allocate preview readback");
+                pixels.resize(static_cast<size_t>(previewWidth) * previewHeight * 4);
+            }
+            if (pending) {
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                const HRESULT result = context->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+                if (result == DXGI_ERROR_WAS_STILL_DRAWING) return;
+                Check(result, "Read the downscaled preview");
+                const UINT rowBytes = pixelsWide * 4;
+                for (UINT row = 0; row < pixelsHigh; ++row) {
+                    auto* target = pixels.data() + row * rowBytes;
+                    const auto* source = static_cast<const BYTE*>(mapped.pData) + row * stride * mapped.RowPitch;
+                    if (stride == 1) memcpy(target, source, rowBytes);
+                    else for (UINT column = 0; column < pixelsWide; ++column) memcpy(target + column * 4, source + column * stride * 4, 4);
+                }
+                context->Unmap(staging.Get(), 0);
+                const auto file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                if (file != INVALID_HANDLE_VALUE) {
+                    DWORD written = 0;
+                    const DWORD length = rowBytes * pixelsHigh;
+                    const bool complete = WriteFile(file, pixels.data(), length, &written, nullptr) && written == length;
+                    CloseHandle(file);
+                    const auto target = stride == 1 ? frame : frame + L".low";
+                    if (complete) MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+                }
+            }
+            converter.Convert(encoded, surface.Get());
+            context->CopyResource(staging.Get(), surface.Get());
+            pending = true;
+        } catch (const Failure& failure) {
+            disabled = true;
+            std::cout << "preview_state=unavailable; operation=" << failure.operation << std::endl;
+        }
+    }
+
+private:
+    std::wstring request, frame, temporary;
+    steady_clock::time_point next{};
+    GpuVideoConverter converter;
+    ComPtr<ID3D11Texture2D> surface, staging;
+    std::vector<BYTE> pixels;
+    bool pending = false, disabled = false;
+};
 
 ComPtr<ID3D11Texture2D> CreateTestSurface(ID3D11Device* device, ID3D11DeviceContext* context) {
     D3D11_TEXTURE2D_DESC description{};
@@ -152,7 +238,8 @@ CaptureSink OpenCaptureSink(IMFDXGIDeviceManager* manager, const wchar_t* destin
     Check(settings->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager), "Pass GPU device to MP4 writer");
     Check(settings->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE), "Enable driver hardware transforms");
     if (audio) Check(settings->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE), "Use the recording clock to pace sample submission");
-    Check(settings->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4), "Select MP4 container");
+    Check(settings->SetGUID(MF_TRANSCODE_CONTAINERTYPE, audio ? MFTranscodeContainerType_FMPEG4 : MFTranscodeContainerType_MPEG4),
+        "Select MP4 container");
     CaptureSink sink;
     Check(MFCreateFile(MF_ACCESSMODE_WRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE, destination, &sink.bytes), "Create new MP4 test file");
     Check(MFCreateSinkWriterFromURL(nullptr, sink.bytes.Get(), settings.Get(), &sink.writer), "Open MP4 output");
@@ -164,6 +251,21 @@ CaptureSink OpenCaptureSink(IMFDXGIDeviceManager* manager, const wchar_t* destin
     if (audio) audio->Configure(sink.writer.Get());
     Check(sink.writer->BeginWriting(), "Start H.264 encoding");
     return sink;
+}
+
+bool IsHardwareEncoder(const CaptureSink& sink) {
+    ComPtr<IMFSinkWriterEx> writerInfo;
+    if (FAILED(sink.writer.As(&writerInfo))) return false;
+    for (DWORD index = 0;; ++index) {
+        GUID category{};
+        ComPtr<IMFTransform> transform;
+        if (FAILED(writerInfo->GetTransformForStream(sink.index, index, &category, &transform))) return false;
+        if (category != MFT_CATEGORY_VIDEO_ENCODER) continue;
+        ComPtr<IMFAttributes> attributes;
+        UINT32 characters = 0;
+        if (SUCCEEDED(transform->GetAttributes(&attributes)) &&
+            SUCCEEDED(attributes->GetStringLength(MFT_ENUM_HARDWARE_URL_Attribute, &characters)) && characters) return true;
+    }
 }
 
 void SetBufferLength(IMFMediaBuffer* buffer) {
@@ -182,6 +284,7 @@ void EncodeTest(const wchar_t* destination) {
     const auto surface = CreateTestSurface(device.Get(), context.Get());
     const auto manager = CreateDeviceManager(device.Get());
     const auto sink = OpenCaptureSink(manager.Get(), destination);
+    std::cout << "encoder_hardware=" << (IsHardwareEncoder(sink) ? "yes" : "unknown") << std::endl;
     std::cout << "PID=" << GetCurrentProcessId() << "; input=D3D11 GPU NV12; output=H.264 MP4" << std::endl;
     const auto started = steady_clock::now();
     LONGLONG maximumSubmitUs = 0;
@@ -207,12 +310,30 @@ void EncodeTest(const wchar_t* destination) {
         << "; wall_ms=" << duration_cast<milliseconds>(steady_clock::now() - started).count() << '\n';
 }
 
-void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const wchar_t* stopFile, unsigned maximumSeconds) {
+void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const wchar_t* stopFile, unsigned maximumSeconds,
+    const wchar_t* monitorName) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (GetFileAttributesW(destination) != INVALID_FILE_ATTRIBUTES) {
         throw Failure{"Destination already exists", HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)};
     }
-    const std::wstring staging = std::wstring(destination) + L"." + std::to_wstring(GetCurrentProcessId()) + L".partial.mp4";
+    const std::wstring staging = std::wstring(destination) + L".partial.mp4";
+    if (GetFileAttributesW(staging.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        throw Failure{"The recording staging path is already in use", HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)};
+    }
+    const auto folder = std::filesystem::path(destination).parent_path();
+    constexpr ULONGLONG reserve = 128ULL * 1024 * 1024;
+    wchar_t volume[MAX_PATH]{}, fileSystem[32]{};
+    const bool fat32 = GetVolumePathNameW(std::filesystem::absolute(destination).c_str(), volume, ARRAYSIZE(volume))
+        && GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, nullptr, fileSystem, ARRAYSIZE(fileSystem))
+        && std::wstring_view(fileSystem) == L"FAT32";
+    const auto checkSpace = [&] {
+        ULARGE_INTEGER free{};
+        Check(GetDiskFreeSpaceExW(folder.empty() ? L"." : folder.c_str(), &free, nullptr, nullptr)
+            ? S_OK : HRESULT_FROM_WIN32(GetLastError()), "Check recording disk space");
+        Check(free.QuadPart >= reserve ? S_OK : HRESULT_FROM_WIN32(ERROR_DISK_FULL),
+            "Recording drive has less than 128 MiB free");
+    };
+    checkSpace();
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     CreateCaptureDevice(device, context);
@@ -231,17 +352,69 @@ void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const 
     unsigned submitted = 0;
     unsigned throttled = 0;
     unsigned dropped = 0;
+    unsigned repeated = 0;
     LONGLONG previousTick = -1;
     CaptureWindowResult capture{};
+    bool failed = false;
     StudioCaptureAudio audio;
+    CapturePreview preview(stopFile);
+    const auto pauseFile = stopFile ? std::wstring(stopFile) + L".pause" : L"";
+    const auto markFile = stopFile ? std::wstring(stopFile) + L".highlight" : L"";
     {
         const auto sink = OpenCaptureSink(manager.Get(), staging.c_str(), &audio);
         LONGLONG sessionEpoch = 0;
         LONGLONG videoEnd = 0;
-        std::cout << "PID=" << GetCurrentProcessId() << "; source=Windows Graphics Capture window; output=H.264 MP4" << std::endl;
+        LONGLONG removedTicks = 0;
+        LONGLONG lastTelemetry = -1;
+        ComPtr<IMFSample> pendingFrame;
+        LONGLONG pendingTime = 0;
+        auto nextDiskCheck = steady_clock::time_point{};
+        bool paused = false;
+        std::cout << "encoder_hardware=" << (IsHardwareEncoder(sink) ? "yes" : "unknown")
+            << "; audio_tracks=" << audio.TrackCount() << std::endl;
+        std::cout << "PID=" << GetCurrentProcessId() << "; source=Windows Graphics Capture; output=H.264 fragmented MP4" << std::endl;
+        const auto writeFrame = [&](LONGLONG end) {
+            if (!pendingFrame) return;
+            auto ready = std::move(pendingFrame);
+            Check(ready->SetSampleDuration(end - pendingTime), "Set capture frame duration");
+            Check(sink.writer->WriteSample(sink.index, ready.Get()), "Submit native capture frame");
+            if (!submitted++) std::cout << "capture_state=recording" << std::endl;
+        };
         const auto submit = [&](ID3D11Texture2D* texture, LONGLONG relativeTime, LONGLONG epoch, bool fresh) {
             dirty = dirty || fresh;
-            const auto tick = (relativeTime * fps + 5'000'000) / 10'000'000;
+            const auto now = steady_clock::now();
+            if (now >= nextDiskCheck) {
+                checkSpace();
+                if (fat32) {
+                    QWORD length = 0;
+                    Check(sink.bytes->GetLength(&length), "Check recording file size");
+                    Check(length < 4ULL * 1024 * 1024 * 1024 - reserve ? S_OK : HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE),
+                        "The recording is near the FAT32 file size limit");
+                }
+                nextDiskCheck = now + seconds(1);
+            }
+            const bool wantPause = previousTick >= 0 && !pauseFile.empty() && GetFileAttributesW(pauseFile.c_str()) != INVALID_FILE_ATTRIBUTES;
+            auto sourceTick = (relativeTime * fps + 5'000'000) / 10'000'000;
+            if (wantPause != paused) {
+                paused = wantPause;
+                if (paused) {
+                    writeFrame(videoEnd);
+                    audio.Poll(sink.writer.Get(), sessionEpoch, videoEnd, true);
+                    audio.Pause();
+                    std::cout << "capture_state=paused; media_ticks=" << videoEnd << std::endl;
+                } else {
+                    audio.Resume(videoEnd);
+                    // Reopening WASAPI can take several frames. Keep that time in the pause.
+                    sourceTick = std::max<LONGLONG>(sourceTick, (CaptureClock() - epoch) * fps / 10'000'000);
+                    removedTicks = sourceTick - previousTick - 1;
+                    std::cout << "capture_state=resumed; media_ticks=" << videoEnd << std::endl;
+                }
+            }
+            if (submitted && !markFile.empty() && DeleteFileW(markFile.c_str())) {
+                std::cout << "highlight_ticks=" << previousTick * 10'000'000 / fps << std::endl;
+            }
+            if (paused) return;
+            const auto tick = sourceTick - removedTicks;
             if (tick == previousTick || tick >= static_cast<LONGLONG>(maximumSeconds) * fps) {
                 ++throttled;
                 return;
@@ -280,26 +453,46 @@ void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const 
             SetBufferLength(buffer.Get());
             const auto time = tick * 10'000'000 / fps;
             const auto sampleEnd = (tick + 1) * 10'000'000 / fps;
-            sessionEpoch = epoch;
+            sessionEpoch = epoch + removedTicks * 10'000'000 / fps;
+            // Keep a frame until its successor establishes its presentation duration.
+            // This fills capture scheduling gaps on the media clock without encoding duplicate frames.
+            writeFrame(time);
             Check(sample->SetSampleTime(time), "Set capture frame timestamp");
-            Check(sample->SetSampleDuration(sampleEnd - time), "Set capture frame duration");
-            Check(sink.writer->WriteSample(sink.index, sample.Get()), "Submit native window frame");
-            if (!submitted) std::cout << "capture_state=recording" << std::endl;
+            pendingFrame = std::move(sample);
+            pendingTime = time;
             videoEnd = sampleEnd;
             previousTick = tick;
-            ++submitted;
+            if (!fresh) ++repeated;
+            if (submitted && (lastTelemetry < 0 || videoEnd - lastTelemetry >= 2'500'000)) {
+                MF_SINK_WRITER_STATISTICS stats{};
+                stats.cb = sizeof(stats);
+                const bool hasStats = SUCCEEDED(sink.writer->GetStatistics(sink.index, &stats));
+                QWORD bytesWritten = 0;
+                sink.bytes->GetLength(&bytesWritten);
+                std::cout << "media_ticks=" << videoEnd << "; submitted=" << submitted << "; pool_drops=" << dropped
+                    << "; rate_limited=" << throttled << "; queue_bytes=" << (hasStats ? stats.dwByteCountQueued : 0)
+                    << "; encoded_samples=" << (hasStats ? stats.qwNumSamplesEncoded : 0)
+                    << "; repeated=" << repeated << "; output_bytes=" << bytesWritten << std::endl;
+                lastTelemetry = videoEnd;
+            }
             audio.Poll(sink.writer.Get(), sessionEpoch, videoEnd, false);
+            preview.Update(device.Get(), context.Get(), encodedSurface.Get());
         };
         try {
-            capture = CaptureDiagnosticWindow(device.Get(), submit, selectedWindow, stopFile, maximumSeconds);
+            capture = CaptureDiagnosticWindow(device.Get(), submit, selectedWindow, stopFile, maximumSeconds, monitorName);
         } catch (const Failure& failure) {
             if (!submitted) throw;
-            capture.sourceClosed = true;
+            failed = true;
             std::cout << "capture_state=interrupted; operation=" << failure.operation << "; code="
                 << std::hex << static_cast<unsigned long>(failure.code) << std::dec << std::endl;
+            if (!paused && (failure.code == HRESULT_FROM_WIN32(ERROR_DISK_FULL) || failure.code == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE))) {
+                writeFrame(videoEnd);
+                audio.Poll(sink.writer.Get(), sessionEpoch, videoEnd, true);
+            }
         }
+        if (!failed) writeFrame(videoEnd);
         if (!submitted) throw Failure{"No captured video reached the encoder", MF_E_INVALIDMEDIATYPE};
-        audio.Poll(sink.writer.Get(), sessionEpoch, videoEnd, true);
+        if (!failed && !paused) audio.Poll(sink.writer.Get(), sessionEpoch, videoEnd, true);
         Check(sink.writer->Finalize(), "Finalize captured MP4");
     }
     Check(allocator->UninitializeSampleAllocator(), "Release sample pool");
@@ -350,5 +543,6 @@ void EncodeCaptureWindow(const wchar_t* destination, HWND selectedWindow, const 
     }
     std::cout << "Captured=" << capture.frames << "; submitted=" << submitted << "; rate_limited=" << throttled
         << "; pool_drops=" << dropped << "; held_frames=" << capture.heldFrames << "; resizes=" << capture.resizes
-        << "; source_closed=" << capture.sourceClosed << "; empty_polls=" << capture.emptyPolls << '\n';
+        << "; source_closed=" << capture.sourceClosed << "; interrupted=" << failed
+        << "; empty_polls=" << capture.emptyPolls << '\n';
 }

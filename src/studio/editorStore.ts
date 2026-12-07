@@ -4,6 +4,49 @@ const databaseName = 'apx-studio-editor-v1'
 const databaseVersion = 1
 const projectsStore = 'projects'
 const assetsStore = 'assets'
+const lastProjectKey = 'apx-studio-editor-last-project'
+const viewKey = (id: string) => `apx-studio-editor-view:${id}`
+
+export type EditorProjectView = {
+  zoom: number
+  leftSeconds: number
+  playhead: number
+  selectedClipIds: string[]
+  selectedAssetId: string | null
+}
+export const initialEditorView: EditorProjectView = { zoom: 28, leftSeconds: 0, playhead: 0, selectedClipIds: [], selectedAssetId: null }
+
+export function readEditorProjectView(id?: string): EditorProjectView {
+  if (!id) return initialEditorView
+  try {
+    const saved = JSON.parse(localStorage.getItem(viewKey(id)) ?? 'null') as Partial<EditorProjectView> | null
+    if (!saved) return initialEditorView
+    const number = (value: unknown, fallback: number, min = 0, max = 86_400) =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
+    return {
+      zoom: number(saved.zoom, 28, 0.001, 240),
+      leftSeconds: number(saved.leftSeconds, 0),
+      playhead: number(saved.playhead, 0),
+      selectedClipIds: Array.isArray(saved.selectedClipIds) ? saved.selectedClipIds.filter((entry) => typeof entry === 'string').slice(0, 200) : [],
+      selectedAssetId: typeof saved.selectedAssetId === 'string' ? saved.selectedAssetId : null,
+    }
+  } catch { return initialEditorView }
+}
+
+export function saveEditorProjectView(id: string, view: EditorProjectView) {
+  try { localStorage.setItem(viewKey(id), JSON.stringify(view)) } catch { /* Projects remain available through IndexedDB. */ }
+}
+
+export function readLastEditorProject() {
+  try { return localStorage.getItem(lastProjectKey) } catch { return null }
+}
+
+export function rememberEditorProject(id: string | null) {
+  try {
+    if (id) localStorage.setItem(lastProjectKey, id)
+    else localStorage.removeItem(lastProjectKey)
+  } catch { /* This preference is optional. */ }
+}
 
 type StoredProjectAsset = { id: string; blob: Blob }
 
@@ -109,6 +152,8 @@ export async function deleteEditorProject(id: string): Promise<void> {
     for (const asset of project.assets) if (asset.source === 'imported-file' && !sharedAssetIds.has(asset.id)) assets.delete(asset.id)
   }
   await done
+  if (readLastEditorProject() === id) rememberEditorProject(null)
+  try { localStorage.removeItem(viewKey(id)) } catch { /* The project has already been removed. */ }
 }
 
 export function editorMediaUrl(media: EditorMedia) {

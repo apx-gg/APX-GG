@@ -5,7 +5,7 @@ import { setNavigationMode, useNavigationMode, type NavigationMode } from '../la
 const modes = [
   { mode: 'always-visible', title: 'Always visible', description: 'Keep the icon rail within reach at all times.' },
   { mode: 'focus-mode', title: 'Focus mode', description: 'Hide the rail while you work. Hover near the left edge to reveal it.' },
-  { mode: 'normal', title: 'Normal icon rail', description: 'Use the original APX sidebar with icons and labels.' },
+  { mode: 'normal', title: 'Expanded Navigation', description: 'Use the APX sidebar with icons and labels.' },
 ] satisfies { mode: NavigationMode; title: string; description: string }[]
 
 export function WorkspaceNavigationSettings({ name = 'apx-workspace-navigation', setup = false }: { name?: string; setup?: boolean }) {
@@ -31,6 +31,6 @@ export function WorkspaceNavigationSettings({ name = 'apx-workspace-navigation',
         </label>
       ))}
     </div>
-    {setup ? <p className="mt-3 text-xs leading-5 text-muted">You can change this any time in Settings → Appearance → Workspace &amp; Navigation.</p> : null}
+    {setup ? <p className="mt-3 text-xs leading-5 text-muted">You can change this any time in Settings → Navigation.</p> : null}
   </fieldset>
 }

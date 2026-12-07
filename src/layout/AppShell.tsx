@@ -4,6 +4,7 @@ import { AnalysisModal } from '../components/AnalysisModal.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
 import { PresenceProvider } from '../context/PresenceContext.tsx'
 import { FriendNicknameProvider } from '../context/FriendNicknameContext.tsx'
+import { NotificationCenterProvider } from '../context/NotificationCenterContext.tsx'
 import { WorkspaceNavigation } from './WorkspaceNavigation.tsx'
 import { GlobalActivityIndicators } from './GlobalActivityIndicators.tsx'
 import { migrateNavigationMode, useNavigationMode } from './navigationPreference.ts'
@@ -25,7 +26,7 @@ export function AppShell() {
   const { pathname } = location
   const navigationType = useNavigationType()
   const outlet = useOutlet()
-  const { setSidebarOpen, analysisOpen, reportId, notice } = useAppState()
+  const { setSidebarOpen, analysisOpen, reportId, notice, pushNotificationNotice } = useAppState()
   const { user } = useAuth()
   const userId = user?.id
   const workspace = '/' + (pathname.split('/')[1] ?? '')
@@ -48,6 +49,9 @@ export function AppShell() {
     destinations.set(route, page.location.pathname + page.location.search + page.location.hash)
   }
   useEffect(() => { if (userId) migrateNavigationMode(userId) }, [userId])
+  useEffect(() => desktopBridge.overlay.onCritical((event) => {
+    pushNotificationNotice(event.title, event.detail, '/studio')
+  }), [pushNotificationNotice])
 
   useEffect(() => {
     let active = true
@@ -69,6 +73,7 @@ export function AppShell() {
   return (
     <PresenceProvider>
       <FriendNicknameProvider>
+      <NotificationCenterProvider>
       <div className={`flex h-dvh overflow-hidden bg-transparent text-ink ${studioActive ? 'apx-studio-active' : ''}`}>
         <div className="apx-app-ambient" aria-hidden="true" />
         <WorkspaceNavigation mode={mode} destinations={destinations} showRailNotifications={!home} />
@@ -90,7 +95,7 @@ export function AppShell() {
               </div>
             ))}
             {!studioActive && !retain ? <div className="apx-workspace-page">
-              <div className={immersive ? 'apx-workspace-content' : 'mx-auto w-full max-w-[1360px] px-4 py-5 sm:px-6 sm:py-6'}>{outlet}</div>
+              <div className={workspace === '/settings' ? 'h-full min-w-0' : immersive ? 'apx-workspace-content' : 'mx-auto w-full max-w-[1360px] px-4 py-5 sm:px-6 sm:py-6'}>{outlet}</div>
             </div> : null}
           </main>
         </div>
@@ -108,6 +113,7 @@ export function AppShell() {
           </div>
         ) : null}
       </div>
+      </NotificationCenterProvider>
       </FriendNicknameProvider>
     </PresenceProvider>
   )

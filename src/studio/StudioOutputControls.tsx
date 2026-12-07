@@ -3,7 +3,7 @@ import { supportsRecordingCodec } from './desktopRecorder.ts'
 import { STUDIO_OUTPUT_HEIGHTS, type StudioOutput, type StudioSnapshot } from './types.ts'
 
 type Props = {
-  snapshot: StudioSnapshot
+  snapshot: Pick<StudioSnapshot, 'settings' | 'system'>
   disabled: boolean
   onChange: (output: StudioOutput | null) => void
 }

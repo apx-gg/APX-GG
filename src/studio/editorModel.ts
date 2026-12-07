@@ -85,8 +85,40 @@ export function assetFromRecording(recording: StudioRecordingFile, metadata?: { 
     hasAudio: recording.hasAudio ?? recording.localFile?.hasAudio,
     modifiedAt: recording.modifiedAt,
     highlights: [...recording.highlights],
+    unavailableHighlights: recording.unavailableHighlights,
     eventMarkers: [...(recording.eventMarkers ?? [])],
   }
+}
+
+export function relinkEditorAsset(project: EditorProject, id: string, replacement:
+  Pick<EditorAsset, 'mimeType' | 'sizeBytes' | 'durationSeconds' | 'width' | 'height'> & { localId: string }) {
+  const asset = project.assets.find((item) => item.id === id)
+  if (!asset) throw new Error('This source no longer belongs to the project.')
+  if (!replacement.mimeType.startsWith(`${asset.kind}/`) || asset.sizeBytes > 0 && replacement.sizeBytes !== asset.sizeBytes ||
+    asset.width !== null && replacement.width !== asset.width || asset.height !== null && replacement.height !== asset.height) {
+    throw new Error('Choose the original file. Its media type, size, or dimensions differ.')
+  }
+  if (asset.kind !== 'image' && (replacement.durationSeconds === null ||
+    asset.durationSeconds !== null && Math.abs(replacement.durationSeconds - asset.durationSeconds) > 0.15)) {
+    throw new Error('Choose the original file. Its duration differs.')
+  }
+  return touch({
+    ...project,
+    assets: project.assets.map((item): EditorAsset => item.id !== id ? item : {
+      ...item, source: 'local-file', offlineLocalMedia: { id: replacement.localId, mimeType: replacement.mimeType },
+      mimeType: replacement.mimeType, sizeBytes: replacement.sizeBytes,
+      durationSeconds: item.durationSeconds ?? replacement.durationSeconds,
+      width: item.width ?? replacement.width, height: item.height ?? replacement.height,
+    }),
+  })
+}
+
+export function highlightClipRange(asset: EditorAsset, marker: number) {
+  if (!Number.isFinite(marker) || marker < 0 || (asset.durationSeconds !== null && marker >= asset.durationSeconds)) return null
+  const range = asset.highlightEdits?.[String(marker)]
+  const start = Math.max(0, marker - (range?.before ?? 30))
+  const end = Math.min(asset.durationSeconds ?? Infinity, marker + (range?.after ?? 10))
+  return end > start ? { sourceStartSeconds: start, sourceEndSeconds: end } : null
 }
 
 export function projectDuration(project: EditorProject): number {

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { cpus, freemem, platform, release, totalmem } from 'node:os'
 import { access, lstat, mkdir, readFile, readdir, rename, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { app, dialog, screen, shell, type BrowserWindow } from 'electron'
+import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { DEFAULT_STUDIO_SETTINGS, STUDIO_OUTPUT_CODECS, STUDIO_OUTPUT_HEIGHTS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioOutput, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from '../../src/studio/types.js'
 import { normalizeGameEventPreferences } from '../../src/studio/gameEvents.js'
+import { StudioHardware } from './StudioHardware.js'
+import type { StudioConfigurationChange, StudioRigConfiguration } from '../../src/studio/types.js'
 
 const videoExtensions = new Set(['.mkv', '.mp4', '.mov', '.webm', '.m4v'])
 const foundationValues = new Set<StudioFoundation>(['simple', 'custom', 'advanced'])
@@ -44,14 +45,34 @@ function normalizeSettings(input: unknown): StudioSettings {
     output: isStudioOutput(input.output) ? input.output : null,
     recordingBackend: input.recordingBackend === 'native' || input.recordingBackend === 'chromium' ? input.recordingBackend : 'auto',
     nativeAudio: input.nativeAudio === 'system' || input.nativeAudio === 'mic' || input.nativeAudio === 'system+mic' ? input.nativeAudio : 'none',
+    nativeRemux: input.nativeRemux === true,
+    gameplayMode: input.gameplayMode === true,
   }
 }
 
+function rigConfiguration(settings: StudioSettings): StudioRigConfiguration {
+  return { performancePreference: settings.performancePreference, output: settings.output, gameplayMode: settings.gameplayMode }
+}
+
 export class StudioManager {
+  private readonly hardware = new StudioHardware()
+
+  async getRigSnapshot(force = false) {
+    await this.loadSettings()
+    const [storage] = await Promise.all([this.getStorageInfo(), this.hardware.refresh(force)])
+    return { system: this.hardware.systemInfo(), storage, settings: structuredClone(this.settings),
+      configurationHistory: structuredClone(this.configurationHistory) }
+  }
   private readonly getMainWindow: () => BrowserWindow | null
   private settings: StudioSettings = structuredClone(DEFAULT_STUDIO_SETTINGS)
   private loading: Promise<void> | undefined
   private settingsWrites: Promise<unknown> = Promise.resolve()
+  private configurationHistory: StudioConfigurationChange[] = []
+
+  async deviceSettings() {
+    await this.loadSettings()
+    return structuredClone(this.settings)
+  }
 
   constructor(getMainWindow: () => BrowserWindow | null) {
     this.getMainWindow = getMainWindow
@@ -60,29 +81,9 @@ export class StudioManager {
   async getSnapshot(): Promise<StudioSnapshot> {
     await this.loadSettings()
     const [storage, recordings] = await Promise.all([this.getStorageInfo(), this.listRecordings()])
-    const displays = screen.getAllDisplays()
-    const cpu = app.getAppMetrics().map((process) => process.cpu.percentCPUUsage).filter(Number.isFinite)
     return {
       settings: structuredClone(this.settings),
-      system: {
-        platform: platform(),
-        operatingSystem: `${platform()} ${release()}`,
-        cpuModel: cpus()[0]?.model.trim() || 'CPU model unavailable',
-        logicalCores: cpus().length,
-        memoryTotalBytes: totalmem(),
-        memoryAvailableBytes: freemem(),
-        hardwareVideoEncoding: app.getGPUFeatureStatus().video_encode === 'enabled',
-        appCpuPercent: cpu.length ? cpu.reduce((total, percent) => total + percent, 0) : undefined,
-        displays: displays.map((display, index) => ({
-          id: String(display.id),
-          label: `Display ${index + 1}${display.id === screen.getPrimaryDisplay().id ? ' · Primary' : ''}`,
-          width: display.bounds.width,
-          height: display.bounds.height,
-          refreshRate: Math.max(0, Math.round(display.displayFrequency || 0)),
-          scaleFactor: display.scaleFactor,
-          primary: display.id === screen.getPrimaryDisplay().id,
-        })),
-      },
+      system: this.hardware.systemInfo(),
       storage,
       runtime: {
         engineAvailable: false,
@@ -114,14 +115,31 @@ export class StudioManager {
   }
 
   updateSettings(input: unknown): Promise<StudioSettings> {
-    const write = this.settingsWrites.then(() => this.applySettings(input))
+    return this.queueSettingsWrite(() => this.applySettings(input))
+  }
+
+  applyRecommendedProfile() {
+    return this.queueSettingsWrite(() => this.applySettings({ performancePreference: 'balanced', output: null }, 'recommendation'))
+  }
+
+  restorePreviousConfiguration() {
+    return this.queueSettingsWrite(async () => {
+      await this.loadSettings()
+      const latest = this.configurationHistory[0]
+      if (!latest) throw new Error('There is no previous device configuration to restore.')
+      return this.applySettings(latest.before, 'restore')
+    })
+  }
+
+  private queueSettingsWrite(action: () => Promise<StudioSettings>) {
+    const write = this.settingsWrites.then(action)
     this.settingsWrites = write.catch(() => undefined)
     return write
   }
 
-  private async applySettings(input: unknown): Promise<StudioSettings> {
+  private async applySettings(input: unknown, reason: StudioConfigurationChange['reason'] = 'manual'): Promise<StudioSettings> {
     await this.loadSettings()
-    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio'])
+    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio', 'nativeRemux', 'gameplayMode'])
     if (!isRecord(input) || Object.keys(input).length > allowedKeys.size || Object.keys(input).some((key) => !allowedKeys.has(key))) {
       throw new TypeError('Invalid Studio settings update.')
     }
@@ -163,8 +181,21 @@ export class StudioManager {
       if (input.nativeAudio !== 'none' && input.nativeAudio !== 'system' && input.nativeAudio !== 'mic' && input.nativeAudio !== 'system+mic') throw new TypeError('Invalid native audio inputs.')
       next.nativeAudio = input.nativeAudio
     }
-    await this.persistSettings(next)
+    if ('nativeRemux' in input) {
+      if (typeof input.nativeRemux !== 'boolean') throw new TypeError('Invalid native remux preference.')
+      next.nativeRemux = input.nativeRemux
+    }
+    if ('gameplayMode' in input) {
+      if (typeof input.gameplayMode !== 'boolean') throw new TypeError('Invalid Gameplay Mode preference.')
+      next.gameplayMode = input.gameplayMode
+    }
+    const before = rigConfiguration(this.settings)
+    const after = rigConfiguration(next)
+    const history = JSON.stringify(before) === JSON.stringify(after) ? this.configurationHistory
+      : [{ at: Date.now(), reason, before, after }, ...this.configurationHistory].slice(0, 30)
+    await this.persistSettings(next, history)
     this.settings = next
+    this.configurationHistory = history
     return structuredClone(next)
   }
 
@@ -182,10 +213,12 @@ export class StudioManager {
     const details = await stat(directory)
     if (!details.isDirectory()) throw new Error('Choose a folder for your Studio recordings.')
     await access(directory, 2)
-    const next = { ...this.settings, recordingsDirectory: directory }
-    await this.persistSettings(next)
-    this.settings = next
-    return structuredClone(next)
+    return this.queueSettingsWrite(async () => {
+      const next = { ...this.settings, recordingsDirectory: directory }
+      await this.persistSettings(next)
+      this.settings = next
+      return structuredClone(next)
+    })
   }
 
   async openRecordingsDirectory(): Promise<void> {
@@ -200,7 +233,16 @@ export class StudioManager {
 
   private loadSettings(): Promise<void> {
     this.loading ??= readFile(this.settingsPath(), 'utf8').then((contents) => {
-      this.settings = normalizeSettings(JSON.parse(contents) as unknown)
+      const stored: unknown = JSON.parse(contents)
+      this.settings = normalizeSettings(stored)
+      if (isRecord(stored) && Array.isArray(stored.configurationHistory)) {
+        this.configurationHistory = stored.configurationHistory.slice(0, 30).flatMap((entry: unknown) => {
+          if (!isRecord(entry) || typeof entry.at !== 'number' || !Number.isFinite(entry.at) ||
+              (entry.reason !== 'manual' && entry.reason !== 'recommendation' && entry.reason !== 'restore') ||
+              !isRecord(entry.before) || !isRecord(entry.after)) return []
+          return [{ at: entry.at, reason: entry.reason, before: rigConfiguration(normalizeSettings(entry.before)), after: rigConfiguration(normalizeSettings(entry.after)) }]
+        })
+      }
     }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return
       this.loading = undefined
@@ -215,9 +257,16 @@ export class StudioManager {
     try {
       const details = await lstat(directory)
       if (!details.isDirectory() || details.isSymbolicLink()) return { directory, label: path.basename(directory), scope: 'folder' as const, exists: false, writable: false, availableBytes: null }
-      await access(directory, 2)
-      const filesystem = await statfs(directory)
-      return { directory, label: path.basename(directory), scope: 'folder' as const, exists: true, writable: true, availableBytes: Number(filesystem.bavail) * Number(filesystem.bsize) }
+      const [writable, filesystem] = await Promise.all([
+        access(directory, 2).then(() => true, () => false),
+        statfs(directory).catch(() => null),
+      ])
+      return {
+        directory, label: path.basename(directory), scope: 'folder' as const, exists: true, writable,
+        availableBytes: filesystem ? filesystem.bavail * filesystem.bsize : null,
+        totalBytes: filesystem ? filesystem.blocks * filesystem.bsize : null,
+        usedBytes: filesystem ? (filesystem.blocks - filesystem.bfree) * filesystem.bsize : null,
+      }
     } catch {
       return { directory, label: path.basename(directory), scope: 'folder' as const, exists: false, writable: false, availableBytes: null }
     }
@@ -258,11 +307,11 @@ export class StudioManager {
     return path.join(app.getPath('userData'), 'studio-settings.json')
   }
 
-  private async persistSettings(settings: StudioSettings) {
+  private async persistSettings(settings: StudioSettings, history = this.configurationHistory) {
     const target = this.settingsPath()
     await mkdir(path.dirname(target), { recursive: true })
     const temporary = `${target}.tmp`
-    await writeFile(temporary, `${JSON.stringify(settings, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    await writeFile(temporary, `${JSON.stringify({ ...settings, configurationHistory: history }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flush: true })
     await rename(temporary, target)
   }
 }

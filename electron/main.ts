@@ -14,7 +14,10 @@ import { registerAppProtocol } from './protocol.js'
 import { configurePermissions, isTrustedAppUrl } from './permissions.js'
 import { installExternalLinkHandling } from './external-links.js'
 import { createSplashHtml } from './splash.js'
-import type { OverlayAction, OverlaySettingsPatch } from '../src/overlay/types.js'
+import { overlayPreviewSamples, type OverlayAction, type OverlayLayoutDraft, type OverlayPreviewSample, type OverlaySettingsPatch } from '../src/overlay/types.js'
+import { highlightConfirmationKey, mediaTimestamp, type OverlayEvent } from '../src/overlay/events.js'
+import { inspectStudioAudioStreams, readStudioWaveform } from './studio/StudioWaveform.js'
+import { studioBackgroundPolicy } from '../src/studio/recordingProfile.js'
 
 const here = __dirname
 const developmentUrl = process.env.APX_ELECTRON_DEV_SERVER_URL
@@ -27,6 +30,57 @@ const overlayManager = new OverlayManager(here, developmentUrl)
 const screenCaptureManager = new ScreenCaptureManager(() => mainWindow, (url) => isTrustedAppUrl(url, developmentUrl))
 const studioManager = new StudioManager(() => mainWindow)
 const studioNativeRecording = new StudioNativeRecording()
+let compatibilityHighlightAvailable = false
+const updateOverlayHighlightAvailability = () =>
+  overlayManager.setHighlightAvailable(studioNativeRecording.canMarkHighlight || compatibilityHighlightAvailable)
+studioNativeRecording.onHighlightAvailabilityChanged = updateOverlayHighlightAvailability
+studioNativeRecording.managedReplayShortcut = () => overlayManager.getShortcutStatuses().saveReplay.registered
+overlayManager.setReplayHandler(() => {
+  void studioNativeRecording.snapshot().then(async (state) => {
+    if (state.canSaveReplay) await studioNativeRecording.saveReplay()
+    else if (state.phase === 'idle') mainWindow?.webContents.send('overlay:action', { action: 'save-replay' })
+  }).catch((error: Error) => overlayManager.emit({ key: 'replay-shortcut-error', category: 'replay', severity: 'important',
+    title: 'Replay could not be saved', detail: error.message }))
+})
+studioNativeRecording.onEvent = (event) => {
+  if (event.category === 'recording' && event.title === 'Recording started') overlayManager.setRecording(true)
+  if (event.title === 'Recording saved' || event.severity === 'critical' && event.key.endsWith(':failed') || event.key.endsWith(':interrupted')) overlayManager.setRecording(false)
+  overlayManager.emit(event)
+}
+const confirmHighlight = (seconds: number) => overlayManager.emit({
+  key: highlightConfirmationKey, category: 'highlight', severity: 'info', title: 'Highlight marked.',
+  detail: `${mediaTimestamp(seconds)} · Find it later in Studio.`, duration: 2500,
+})
+async function markNativeHighlight() {
+  const seconds = await studioNativeRecording.markHighlight()
+  confirmHighlight(seconds)
+  return seconds
+}
+overlayManager.setHighlightHandler(() => {
+  void studioNativeRecording.snapshot().then(async (state) => {
+    if (state.phase === 'recording') await markNativeHighlight()
+    else if (state.phase === 'idle') mainWindow?.webContents.send('overlay:action', { action: 'mark-highlight' })
+  }).catch((error: Error) => overlayManager.emit({ key: 'studio-highlight-failed', title: 'Highlight was not saved',
+    detail: error.message, category: 'highlight', severity: 'important' }))
+})
+let recordingShortcutPending = false
+overlayManager.setRecordingHandler(() => {
+  if (recordingShortcutPending) return
+  recordingShortcutPending = true
+  void (async () => {
+    const state = await studioNativeRecording.snapshot()
+    if (state.phase === 'stopping' || state.phase === 'starting') return
+    if (state.phase !== 'idle') { await studioNativeRecording.stop(); return }
+    const { settings } = await studioManager.getSnapshot()
+    if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Select Native — Experimental and a capture source in Studio.')
+    if (overlayManager.isRecording) throw new Error('Stop the active Compatibility recording before starting Native.')
+    await studioNativeRecording.start(mainWindow, {
+      audio: settings.nativeAudio, directory: settings.recordingsDirectory, remux: settings.nativeRemux, useConfiguredFolder: true,
+      replaySeconds: settings.capturePreference === 'both' ? settings.replayDurationSeconds : undefined,
+    })
+  })().catch((error: Error) => overlayManager.emit({ key: 'recording-shortcut-error', title: 'Recording shortcut failed',
+    detail: error.message, category: 'safety', severity: 'critical' })).finally(() => { recordingShortcutPending = false })
+})
 let studioExport: Awaited<ReturnType<typeof createStudioExportFile>> | null = null
 let startingExport = false
 let studioExportDestination: string | null = null
@@ -218,6 +272,7 @@ function registerStudioExportIpc() {
     if (!isMainRenderer(event) || !mainWindow || typeof destination !== 'string' || !path.isAbsolute(destination)
       || (format !== 'mp4' && format !== 'webm') || typeof bytes !== 'number') throw new Error('Invalid Studio export settings.')
     if (studioExport || startingExport) throw new Error('A Studio export is already active.')
+    studioNativeRecording.cancelCalibration()
     startingExport = true
     const parent = mainWindow
     try {
@@ -256,8 +311,9 @@ function registerStudioExportIpc() {
     completedStudioExports.set(output.id, { path: destination, fingerprint: identity?.fingerprint ?? '' })
     if (completedStudioExports.size > 20) completedStudioExports.delete(completedStudioExports.keys().next().value!)
     try {
-      if (notify === true && Notification.isSupported()) new Notification({ title: "That's a wrap.", body: path.basename(destination), silent: sound !== true }).show()
-      else if (sound === true) shell.beep()
+      if (notify === true) overlayManager.emit({ key: `export:${output.id}`, title: 'Export completed', category: 'export',
+        severity: 'info', detail: path.basename(destination) })
+      if (sound === true && overlayManager.shouldInterrupt('export')) shell.beep()
       if (openFolder === true) shell.showItemInFolder(destination)
     } catch (error) {
       console.warn('Studio exported the video but could not run a completion action', error)
@@ -311,10 +367,40 @@ function registerOverlayIpc() {
   const requireMain = (event: Electron.IpcMainInvokeEvent) => {
     if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
   }
+  ipcMain.on('overlay:shortcut-capture', (event, active: unknown) => {
+    if (isMainRenderer(event) && typeof active === 'boolean') overlayManager.setShortcutCapture(active)
+  })
 
   ipcMain.handle('overlay:get-settings', (event) => {
     requireMain(event)
     return overlayManager.getSettings()
+  })
+  ipcMain.handle('overlay:history', (event) => {
+    requireMain(event)
+    return overlayManager.getEventHistory()
+  })
+  ipcMain.handle('overlay:social-delivery', (event, category: unknown, id: unknown) => {
+    requireMain(event)
+    if (typeof id !== 'string' || (category !== 'message' && category !== 'friend' && category !== 'community' &&
+      category !== 'team' && category !== 'call')) return false
+    return overlayManager.offerSocial(category, id.slice(0, 100))
+  })
+  ipcMain.on('overlay:studio-event', (event, value: Partial<OverlayEvent> | null) => {
+    if (!isMainRenderer(event) || !value || !['highlight', 'recording', 'replay', 'safety', 'sync'].includes(value.category ?? '') ||
+      !['info', 'important', 'critical'].includes(value.severity ?? '') || typeof value.key !== 'string' || typeof value.title !== 'string') return
+    if (value.key === 'compatibility-start') {
+      studioNativeRecording.cancelCalibration()
+      overlayManager.setRecording(true)
+    }
+    if (value.key === 'compatibility-end') overlayManager.setRecording(false)
+    if (value.key === 'compatibility-stopped') { overlayManager.setRecording(false); return }
+    overlayManager.emit({ category: value.category!, severity: value.severity!, key: value.key.slice(0, 100), title: value.title.slice(0, 100),
+      detail: typeof value.detail === 'string' ? value.detail.slice(0, 200) : undefined, duration: value.category === 'highlight' ? 2500 : undefined })
+  })
+  ipcMain.on('overlay:compatibility-highlight-available', (event, available: unknown) => {
+    if (!isMainRenderer(event) || typeof available !== 'boolean') return
+    compatibilityHighlightAvailable = available
+    updateOverlayHighlightAvailability()
   })
   ipcMain.handle('overlay:get-displays', (event) => {
     requireMain(event)
@@ -339,6 +425,16 @@ function registerOverlayIpc() {
     if (typeof interactive !== 'boolean') throw new TypeError('Invalid overlay interaction state')
     overlayManager.setInteractive(interactive)
   })
+  ipcMain.on('overlay:layout-preview', (event, sample: OverlayPreviewSample | null) => {
+    if (!isMainRenderer(event)) return
+    if (sample === null) overlayManager.setLayoutPreview(null)
+    else if (overlayPreviewSamples.includes(sample) && mainWindow?.isVisible() && !mainWindow.isMinimized()) {
+      overlayManager.setLayoutPreview(sample)
+    }
+  })
+  ipcMain.on('overlay:layout-draft', (event, patch: Partial<OverlayLayoutDraft> | null) => {
+    if (isMainRenderer(event) && patch && typeof patch === 'object') overlayManager.updateLayoutPreview(patch)
+  })
   ipcMain.handle('overlay:get-snapshot', (event) => {
     if (!isOverlayRenderer(event)) throw new Error('Untrusted overlay IPC sender')
     return overlayManager.getSnapshot()
@@ -346,9 +442,11 @@ function registerOverlayIpc() {
   ipcMain.on('overlay:publish-voice', (event, value: unknown) => {
     if (!isMainRenderer(event)) return
     overlayManager.updateVoiceSnapshot(value)
+    if (overlayManager.isVoiceActive) studioNativeRecording.cancelCalibration()
   })
   ipcMain.on('overlay:request-action', (event, value: { action?: OverlayAction } | null) => {
     if (!isOverlayRenderer(event)) return
+    if (value?.action === 'mark-highlight') overlayManager.requestHighlightFromOverlay()
     if (value?.action === 'toggle-microphone' || value?.action === 'toggle-deafen' || value?.action === 'leave-voice') overlayManager.requestVoiceAction(value.action)
   })
   ipcMain.on('overlay:hide', (event) => {
@@ -407,17 +505,99 @@ function registerStudioIpc() {
     requireMain(event)
     const { settings } = await studioManager.getSnapshot()
     if (!mainWindow || settings.recordingBackend !== 'native') throw new Error('Enable Native — Experimental in Studio first.')
-    return studioNativeRecording.start(mainWindow, { audio: settings.nativeAudio, directory: settings.recordingsDirectory })
+    return studioNativeRecording.start(mainWindow, {
+      audio: settings.nativeAudio, directory: settings.recordingsDirectory, remux: settings.nativeRemux,
+      replaySeconds: settings.capturePreference === 'both' ? settings.replayDurationSeconds : undefined,
+    })
+  })
+  ipcMain.handle('studio:native-preview-frame', (event, quality: unknown) => {
+    requireMain(event)
+    if (quality !== 'low' && quality !== 'standard') throw new TypeError('Invalid native preview quality.')
+    if (!mainWindow?.isVisible() || mainWindow.isMinimized()) return null
+    return studioNativeRecording.preview(quality)
+  })
+  ipcMain.handle('studio:native-pause', (event, paused: unknown) => {
+    requireMain(event)
+    if (typeof paused !== 'boolean') throw new TypeError('Invalid native pause state.')
+    return studioNativeRecording.pause(paused)
+  })
+  ipcMain.handle('studio:native-highlight', (event) => {
+    requireMain(event)
+    return markNativeHighlight()
+  })
+  ipcMain.handle('studio:native-replay', (event) => {
+    requireMain(event)
+    return studioNativeRecording.saveReplay()
   })
   ipcMain.handle('studio:get-snapshot', (event) => {
     requireMain(event)
     return studioManager.getSnapshot()
   })
+  ipcMain.handle('studio:get-rig', async (event, force: unknown) => {
+    requireMain(event)
+    if (force !== undefined && typeof force !== 'boolean') throw new TypeError('Invalid hardware refresh request.')
+    const rig = await studioManager.getRigSnapshot(force === true)
+    const [audioEndpoints, nativeEncoder] = await Promise.all([
+      studioNativeRecording.audioEndpoints(force === true),
+      studioNativeRecording.encoderVerification(rig.system),
+    ])
+    const workloads = [
+      studioNativeRecording.activeCapture ? 'Native capture' : overlayManager.isRecording ? 'Compatibility capture' : null,
+      studioNativeRecording.activeReplay ? 'Native replay buffer' : null,
+      overlayManager.isVoiceActive ? 'Voice communication' : null,
+      overlayManager.isOverlayVisible ? 'Overlay' : null,
+      studioExport || startingExport ? 'Studio export' : null,
+      studioNativeRecording.calibrating ? 'Encoder calibration' : null,
+      overlayManager.foregroundGame ?? null,
+    ].filter((workload): workload is string => Boolean(workload))
+    return {
+      ...rig, system: { ...rig.system, audioEndpoints }, nativeEncoder, workloads,
+      canCalibrate: studioNativeRecording.calibrationAvailable,
+      captureBusy: studioNativeRecording.settingsLocked || overlayManager.isRecording,
+      nativeTelemetry: studioNativeRecording.activeTelemetry,
+    }
+  })
+  ipcMain.handle('studio:calibrate-encoder', async (event) => {
+    requireMain(event)
+    const rig = await studioManager.getRigSnapshot()
+    if (rig.settings.gameplayMode || overlayManager.foregroundGame || overlayManager.isRecording ||
+      overlayManager.isVoiceActive || studioExport || startingExport) {
+      throw new Error('Pause gameplay and finish recording, voice, or export before running calibration.')
+    }
+    return studioNativeRecording.calibrateEncoder(rig.system)
+  })
+  ipcMain.on('studio:cancel-calibration', (event) => {
+    if (isMainRenderer(event)) studioNativeRecording.cancelCalibration()
+  })
+  ipcMain.handle('studio:apply-recommended-profile', (event) => {
+    requireMain(event)
+    return studioManager.applyRecommendedProfile()
+  })
+  ipcMain.handle('studio:restore-configuration', (event) => {
+    requireMain(event)
+    return studioManager.restorePreviousConfiguration()
+  })
+  ipcMain.handle('studio:audio-streams', (event, id: unknown) => {
+    requireMain(event)
+    if (typeof id !== 'string') throw new TypeError('Invalid audio source.')
+    return inspectStudioAudioStreams(id)
+  })
+  ipcMain.handle('studio:waveform', async (event, id: unknown, begin: unknown, duration: unknown, buckets: unknown, stream: unknown = 0) => {
+    requireMain(event)
+    if (typeof id !== 'string' || typeof begin !== 'number' || !Number.isFinite(begin) || begin < 0 ||
+      typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || duration > 21610 ||
+      typeof buckets !== 'number' || !Number.isInteger(buckets) || buckets < 8 || buckets > 512 ||
+      typeof stream !== 'number' || !Number.isInteger(stream) || stream < 0 || stream >= 32) throw new TypeError('Invalid waveform range or audio stream.')
+    const settings = await studioManager.deviceSettings()
+    return readStudioWaveform(id, begin, duration, buckets, stream, studioBackgroundPolicy(
+      settings.gameplayMode, settings.performancePreference, Boolean(settings.output),
+      studioNativeRecording.activeCapture || overlayManager.isRecording, Boolean(overlayManager.foregroundGame)))
+  })
   ipcMain.handle('studio:update-settings', async (event, value: unknown) => {
     requireMain(event)
-    if (value && typeof value === 'object' && ('recordingBackend' in value || 'nativeAudio' in value)
-      && (await studioNativeRecording.snapshot()).phase !== 'idle') {
-      throw new Error('Stop the native recording before changing engines or audio inputs.')
+    if (value && typeof value === 'object' && ['recordingBackend', 'nativeAudio', 'nativeRemux', 'capturePreference', 'replayDurationSeconds'].some((key) => key in value)
+      && studioNativeRecording.settingsLocked) {
+      throw new Error('Stop the native recording before changing native recording settings.')
     }
     return studioManager.updateSettings(value)
   })
@@ -515,9 +695,21 @@ function createWindow() {
     if (isMainFrame && code !== -3) console.error(`[APX Desktop] Renderer failed to load (${code}): ${description} [${url}]`)
   })
   mainWindow.webContents.on('render-process-gone', () => {
+    studioNativeRecording.cancelCalibration()
+    overlayManager.setLayoutPreview(null)
+    compatibilityHighlightAvailable = false
+    updateOverlayHighlightAvailability()
     screenCaptureManager.cancelPending()
     void cancelStudioExport()?.catch(console.warn)
   })
+  mainWindow.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (!isMainFrame || isSameDocument) return
+    overlayManager.setLayoutPreview(null)
+    compatibilityHighlightAvailable = false
+    updateOverlayHighlightAvailability()
+  })
+  mainWindow.on('hide', () => overlayManager.setLayoutPreview(null))
+  mainWindow.on('minimize', () => overlayManager.setLayoutPreview(null))
 
   if (developmentUrl) {
     const applicationUrl = `${developmentUrl.replace(/\/+$/, '')}/app`
@@ -530,6 +722,9 @@ function createWindow() {
 
   void overlayManager.initialize(mainWindow)
   mainWindow.on('closed', () => {
+    studioNativeRecording.cancelCalibration()
+    compatibilityHighlightAvailable = false
+    updateOverlayHighlightAvailability()
     screenCaptureManager.cancelPending()
     void cancelStudioExport()?.catch(console.warn)
     mainWindow = null

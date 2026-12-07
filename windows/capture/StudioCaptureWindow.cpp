@@ -7,6 +7,7 @@
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <chrono>
+#include <atomic>
 #include <iostream>
 #include <thread>
 
@@ -55,6 +56,45 @@ struct CaptureTimer {
         else std::this_thread::sleep_for(milliseconds(1));
     }
 };
+
+struct ParentProcess {
+    HANDLE handle = nullptr;
+    ParentProcess() {
+        wchar_t value[16]{};
+        const auto count = GetEnvironmentVariableW(L"APX_NATIVE_OWNER_PID", value, ARRAYSIZE(value));
+        if (!count || count >= ARRAYSIZE(value)) return;
+        wchar_t* end = nullptr;
+        const auto pid = std::wcstoul(value, &end, 10);
+        if (pid && !*end) {
+            handle = OpenProcess(SYNCHRONIZE, FALSE, pid);
+            if (!handle) throw Failure{"Open the recording owner process", HRESULT_FROM_WIN32(GetLastError())};
+        }
+    }
+    ~ParentProcess() { if (handle) CloseHandle(handle); }
+    bool Exited() const { return handle && WaitForSingleObject(handle, 0) == WAIT_OBJECT_0; }
+};
+}
+
+std::vector<CaptureMonitor> CaptureMonitors() {
+    std::vector<CaptureMonitor> monitors;
+    const auto collect = [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        if (!EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode)) return TRUE;
+        DISPLAY_DEVICEW physical{};
+        physical.cb = sizeof(physical);
+        EnumDisplayDevicesW(info.szDevice, 0, &physical, EDD_GET_DEVICE_INTERFACE_NAME);
+        auto& entries = *reinterpret_cast<std::vector<CaptureMonitor>*>(data);
+        entries.push_back({info.szDevice, physical.DeviceID, monitor, mode.dmPelsWidth, mode.dmPelsHeight,
+            mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0});
+        return TRUE;
+    };
+    Check(EnumDisplayMonitors(nullptr, nullptr, collect, reinterpret_cast<LPARAM>(&monitors))
+        ? S_OK : HRESULT_FROM_WIN32(GetLastError()), "Enumerate attached capture monitors");
+    return monitors;
 }
 
 LONGLONG CaptureClock() {
@@ -66,7 +106,7 @@ LONGLONG CaptureClock() {
 
 CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
     const std::function<void(ID3D11Texture2D*, LONGLONG, LONGLONG, bool)>& onFrame, HWND selectedWindow,
-    const wchar_t* stopFile, unsigned maximumSeconds) try {
+    const wchar_t* stopFile, unsigned maximumSeconds, const wchar_t* monitorName) try {
     if (!GraphicsCaptureSession::IsSupported()) throw Failure{"Check Windows Graphics Capture availability", E_NOTIMPL};
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW description{};
@@ -77,11 +117,13 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
     if (!registered && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         throw Failure{"Register diagnostic window", HRESULT_FROM_WIN32(GetLastError())};
     }
-    const Window window{selectedWindow ? nullptr : CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClass,
+    const Window window{selectedWindow || monitorName ? nullptr : CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClass,
         L"APX Studio native capture test", WS_POPUP, 64, 64, width, height,
         nullptr, nullptr, instance, nullptr)};
     const HWND target = selectedWindow ? selectedWindow : window.handle;
-    if (!IsWindow(target) || (selectedWindow && !IsWindowVisible(target))) throw Failure{"Open selected capture window", E_INVALIDARG};
+    if (!monitorName && (!IsWindow(target) || (selectedWindow && !IsWindowVisible(target)))) {
+        throw Failure{"Open selected capture window", E_INVALIDARG};
+    }
     if (window.handle) {
         ShowWindow(window.handle, SW_SHOWNOACTIVATE);
         UpdateWindow(window.handle);
@@ -89,8 +131,26 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
 
     auto factory = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
     GraphicsCaptureItem item{nullptr};
-    Check(factory->CreateForWindow(target, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)),
-        "Select the capture window");
+    HMONITOR monitor = nullptr;
+    std::wstring monitorDevice;
+    std::wstring monitorDisplayName;
+    if (monitorName) {
+        for (const auto& entry : CaptureMonitors()) {
+            if (entry.name == monitorName && entry.handle == reinterpret_cast<HMONITOR>(selectedWindow)) {
+                monitor = entry.handle;
+                monitorDevice = entry.devicePath;
+                monitorDisplayName = entry.name;
+            }
+        }
+        if (!monitor) throw Failure{"The selected display is disconnected", HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED)};
+        Check(factory->CreateForMonitor(monitor, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)),
+            "Select the capture display");
+    } else {
+        Check(factory->CreateForWindow(target, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)),
+            "Select the capture window");
+    }
+    auto closed = std::make_shared<std::atomic_bool>(false);
+    auto closedSubscription = item.Closed(winrt::auto_revoke, [closed](auto&&, auto&&) { closed->store(true); });
     winrt::com_ptr<IInspectable> runtimeDevice;
     winrt::com_ptr<IDXGIDevice> dxgi;
     Check(device->QueryInterface(__uuidof(IDXGIDevice), dxgi.put_void()), "Get DXGI capture device");
@@ -114,22 +174,80 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
     bool fresh = false;
     bool minimized = false;
     const CaptureTimer timer;
+    const ParentProcess owner;
     winrt::Windows::Graphics::SizeInt32 pendingSize{};
     unsigned resizeAttempts = 0;
     auto retryResizeAt = steady_clock::time_point{};
     const auto firstFrameDeadline = steady_clock::now() + seconds(3);
     const auto deadline = steady_clock::now() + seconds(maximumSeconds + 2);
+    auto checkSourceAt = steady_clock::time_point{};
+    auto reconnectUntil = steady_clock::time_point{};
     for (;;) {
         if (stopFile && GetFileAttributesW(stopFile) != INVALID_FILE_ATTRIBUTES) break;
         const auto now = steady_clock::now();
-        if (!IsWindow(target)) {
+        bool disconnected = false;
+        if (monitor && now >= checkSourceAt) {
+            MONITORINFOEXW current{};
+            current.cbSize = sizeof(current);
+            disconnected = !GetMonitorInfoW(monitor, &current) || current.szDevice != monitorDisplayName;
+            checkSourceAt = now + seconds(1);
+        }
+        const bool ownerExited = owner.Exited();
+        if (monitor && !ownerExited && (closed->load() || disconnected) && retained && !monitorDevice.empty()
+            && reconnectUntil == steady_clock::time_point{}) {
+            session.Close();
+            pool.Close();
+            reconnectUntil = now + seconds(8);
+            checkSourceAt = now;
+            std::cout << "capture_state=display_reconnecting" << std::endl;
+        }
+        const bool reconnecting = reconnectUntil != steady_clock::time_point{};
+        if (reconnecting && !ownerExited && now < reconnectUntil && now >= checkSourceAt) {
+            checkSourceAt = now + milliseconds(500);
+            const auto monitors = CaptureMonitors();
+            for (const auto& entry : monitors) {
+                if (entry.devicePath != monitorDevice) continue;
+                GraphicsCaptureItem candidate{nullptr};
+                if (FAILED(factory->CreateForMonitor(entry.handle, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(candidate)))) break;
+                try {
+                    const auto newSize = candidate.Size();
+                    auto newPool = Direct3D11CaptureFramePool::CreateFreeThreaded(deviceForCapture,
+                        DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, newSize);
+                    auto newSession = newPool.CreateCaptureSession(candidate);
+                    auto newClosed = std::make_shared<std::atomic_bool>(false);
+                    auto newSubscription = candidate.Closed(winrt::auto_revoke, [newClosed](auto&&, auto&&) { newClosed->store(true); });
+                    newSession.IsCursorCaptureEnabled(false);
+                    newSession.StartCapture();
+                    monitor = entry.handle;
+                    monitorDisplayName = entry.name;
+                    closedSubscription = std::move(newSubscription);
+                    item = std::move(candidate);
+                    closed = std::move(newClosed);
+                    pool = std::move(newPool);
+                    session = std::move(newSession);
+                    size = newSize;
+                    pendingSize = {};
+                    resizeAttempts = 0;
+                    reconnectUntil = {};
+                    disconnected = false;
+                    std::cout << "capture_state=display_reconnected" << std::endl;
+                } catch (const winrt::hresult_error&) { /* Retry when WGC can reopen this monitor. */ }
+                break;
+            }
+        }
+        const bool awaitingDisplay = reconnectUntil != steady_clock::time_point{} && now < reconnectUntil;
+        const bool reconnectExpired = reconnectUntil != steady_clock::time_point{} && !awaitingDisplay;
+        if (ownerExited || (!awaitingDisplay && (closed->load() || disconnected || reconnectExpired))
+            || (!monitorName && !IsWindow(target))) {
             result.sourceClosed = true;
-            std::cout << "capture_state=source_closed" << std::endl;
+            const char* state = monitorName ? "display_disconnected" : "source_closed";
+            if (ownerExited) state = "owner_exited";
+            std::cout << "capture_state=" << state << std::endl;
             break;
         }
         if (now >= deadline) break;
         if (!retained && now >= firstFrameDeadline) throw Failure{"Wait for the first capture frame", HRESULT_FROM_WIN32(WAIT_TIMEOUT)};
-        const bool isMinimized = IsIconic(target) != FALSE;
+        const bool isMinimized = !monitorName && IsIconic(target) != FALSE;
         if (minimized != isMinimized) {
             minimized = isMinimized;
             std::cout << "capture_state=" << (minimized ? "holding_minimized" : "awaiting_restored_frame") << std::endl;
@@ -140,7 +258,7 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
         }
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
-        if (pendingSize.Width > 0 && !minimized && now >= retryResizeAt) {
+        if (!awaitingDisplay && pendingSize.Width > 0 && !minimized && now >= retryResizeAt) {
             try {
                 pool.Recreate(deviceForCapture, DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, pendingSize);
                 if (size.Width != pendingSize.Width || size.Height != pendingSize.Height) ++result.resizes;
@@ -154,7 +272,7 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
                 retryResizeAt = now + milliseconds(250);
             }
         }
-        auto frame = pendingSize.Width > 0 ? Direct3D11CaptureFrame{nullptr} : pool.TryGetNextFrame();
+        auto frame = awaitingDisplay || pendingSize.Width > 0 ? Direct3D11CaptureFrame{nullptr} : pool.TryGetNextFrame();
         if (frame && !minimized) {
             const auto content = frame.ContentSize();
             if (content.Width > 0 && content.Height > 0 && (content.Width != size.Width || content.Height != size.Height)) {
@@ -203,8 +321,10 @@ CaptureWindowResult CaptureDiagnosticWindow(ID3D11Device* device,
         }
         timer.Wait();
     }
-    session.Close();
-    pool.Close();
+    if (reconnectUntil == steady_clock::time_point{}) {
+        session.Close();
+        pool.Close();
+    }
     return result;
 } catch (const winrt::hresult_error& error) {
     throw Failure{"Initialize or read Windows Graphics Capture", error.code()};

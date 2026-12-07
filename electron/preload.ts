@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { OverlayAction, OverlayDisplay, OverlayRuntimeSnapshot, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../src/overlay/types.js'
+import type { OverlayAction, OverlayDisplay, OverlayLayoutDraft, OverlayPreviewSample, OverlayRuntimeSnapshot, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../src/overlay/types.js'
 import type { ScreenSourcePickerRequest } from '../src/live/types/screenShare.js'
-import type { StudioSettings, StudioSnapshot } from '../src/studio/types.js'
+import type { StudioEncoderVerification, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../src/studio/types.js'
 import type { OfflineExportPlan } from '../src/studio/offlineExportPlan.js'
+import type { OverlayEvent, QueuedOverlayEvent } from '../src/overlay/events.js'
 
 const removeListener = (channel: string, listener: (...args: unknown[]) => void) => {
   ipcRenderer.removeListener(channel, listener)
@@ -12,17 +13,34 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   getInfo: () => ipcRenderer.invoke('desktop:get-info') as Promise<{ version: string; platform: string }>,
   setCaptionTheme: (theme: 'light' | 'dark') => ipcRenderer.send('desktop:caption-theme', theme),
   overlay: Object.freeze({
+    captureShortcut: (active: boolean) => ipcRenderer.send('overlay:shortcut-capture', active),
+    onCapturedShortcut: (callback: (accelerator: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, accelerator: string) => callback(accelerator)
+      ipcRenderer.on('overlay:captured-shortcut', listener)
+      return () => ipcRenderer.removeListener('overlay:captured-shortcut', listener)
+    },
     getSettings: () => ipcRenderer.invoke('overlay:get-settings') as Promise<OverlaySettings>,
+    getHistory: () => ipcRenderer.invoke('overlay:history') as Promise<QueuedOverlayEvent[]>,
+    studioEvent: (event: OverlayEvent) => ipcRenderer.send('overlay:studio-event', event),
+    setCompatibilityHighlightAvailable: (available: boolean) => ipcRenderer.send('overlay:compatibility-highlight-available', available),
+    offerSocial: (category: string, id: string) => ipcRenderer.invoke('overlay:social-delivery', category, id) as Promise<boolean>,
+    onCritical: (callback: (event: OverlayEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: OverlayEvent) => callback(value)
+      ipcRenderer.on('overlay:critical', listener)
+      return () => removeListener('overlay:critical', listener as (...args: unknown[]) => void)
+    },
     getDisplays: () => ipcRenderer.invoke('overlay:get-displays') as Promise<OverlayDisplay[]>,
     getShortcutStatuses: () => ipcRenderer.invoke('overlay:get-shortcut-status') as Promise<OverlayShortcutStatus>,
     updateSettings: (patch: OverlaySettingsPatch) => ipcRenderer.invoke('overlay:update-settings', patch) as Promise<{ settings: OverlaySettings; shortcuts: OverlayShortcutStatus }>,
     setVisible: (visible: boolean) => ipcRenderer.invoke('overlay:set-visible', visible) as Promise<void>,
     setInteractive: (interactive: boolean) => ipcRenderer.invoke('overlay:set-interactive', interactive) as Promise<void>,
+    setLayoutPreview: (sample: OverlayPreviewSample | null) => ipcRenderer.send('overlay:layout-preview', sample),
+    updateLayoutPreview: (patch: Partial<OverlayLayoutDraft>) => ipcRenderer.send('overlay:layout-draft', patch),
     getSnapshot: () => ipcRenderer.invoke('overlay:get-snapshot') as Promise<OverlayRuntimeSnapshot>,
     publishVoiceSnapshot: (snapshot: OverlayVoiceSnapshot) => ipcRenderer.send('overlay:publish-voice', snapshot),
     onAction: (callback: (action: OverlayAction) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, value: { action?: OverlayAction }) => {
-        if (value?.action === 'toggle-microphone' || value?.action === 'toggle-deafen' || value?.action === 'leave-voice') callback(value.action)
+        if (value?.action === 'toggle-microphone' || value?.action === 'toggle-deafen' || value?.action === 'leave-voice' || value?.action === 'mark-highlight' || value?.action === 'save-replay') callback(value.action)
       }
       ipcRenderer.on('overlay:action', listener)
       return () => removeListener('overlay:action', listener as (...args: unknown[]) => void)
@@ -42,7 +60,19 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => ipcRenderer.invoke('capture:resolve-source-picker', { requestId, sourceId, includeSystemAudio }) as Promise<void>,
   }),
   studio: Object.freeze({
+    getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    calibrateEncoder: () => ipcRenderer.invoke('studio:calibrate-encoder') as Promise<StudioEncoderVerification>,
+    cancelCalibration: () => ipcRenderer.send('studio:cancel-calibration'),
+    applyRecommendedProfile: () => ipcRenderer.invoke('studio:apply-recommended-profile') as Promise<StudioSettings>,
+    restorePreviousConfiguration: () => ipcRenderer.invoke('studio:restore-configuration') as Promise<StudioSettings>,
+    audioStreams: (id: string) => ipcRenderer.invoke('studio:audio-streams', id),
+    waveform: (id: string, start: number, duration: number, peaks: number, stream = 0) =>
+      ipcRenderer.invoke('studio:waveform', id, start, duration, peaks, stream),
     nativeState: () => ipcRenderer.invoke('studio:native-state'),
+    nativePreviewFrame: (quality: string) => ipcRenderer.invoke('studio:native-preview-frame', quality),
+    pauseNativeRecording: (paused: boolean) => ipcRenderer.invoke('studio:native-pause', paused),
+    markNativeHighlight: () => ipcRenderer.invoke('studio:native-highlight'),
+    saveNativeReplay: () => ipcRenderer.invoke('studio:native-replay'),
     selectNativeSource: () => ipcRenderer.invoke('studio:native-select'),
     releaseNativeSource: () => ipcRenderer.invoke('studio:native-release'),
     startNativeRecording: () => ipcRenderer.invoke('studio:native-start'),
@@ -77,11 +107,18 @@ export type ApxDesktopBridge = {
   setCaptionTheme: (theme: 'light' | 'dark') => void
   overlay: {
     getSettings: () => Promise<OverlaySettings>
+    getHistory: () => Promise<QueuedOverlayEvent[]>
+    studioEvent: (event: OverlayEvent) => void
+    setCompatibilityHighlightAvailable: (available: boolean) => void
+    offerSocial: (category: string, id: string) => Promise<boolean>
+    onCritical: (callback: (event: OverlayEvent) => void) => () => void
     getDisplays: () => Promise<OverlayDisplay[]>
     getShortcutStatuses: () => Promise<OverlayShortcutStatus>
     updateSettings: (patch: OverlaySettingsPatch) => Promise<{ settings: OverlaySettings; shortcuts: OverlayShortcutStatus }>
     setVisible: (visible: boolean) => Promise<void>
     setInteractive: (interactive: boolean) => Promise<void>
+    setLayoutPreview: (sample: OverlayPreviewSample | null) => void
+    updateLayoutPreview: (patch: Partial<OverlayLayoutDraft>) => void
     getSnapshot: () => Promise<OverlayRuntimeSnapshot>
     publishVoiceSnapshot: (snapshot: OverlayVoiceSnapshot) => void
     onAction: (callback: (action: OverlayAction) => void) => () => void

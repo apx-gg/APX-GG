@@ -20,7 +20,8 @@ import { LoginPage } from './pages/auth/LoginPage.tsx'
 import { MfaChallengePage } from './pages/auth/MfaChallengePage.tsx'
 import { RegisterPage } from './pages/auth/RegisterPage.tsx'
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage.tsx'
-import { SecuritySettingsPage } from './pages/auth/SecuritySettingsPage.tsx'
+import { SettingsWorkspace } from './pages/SettingsWorkspace.tsx'
+import { RigPage } from './pages/RigPage.tsx'
 import { UpdatePasswordPage } from './pages/auth/UpdatePasswordPage.tsx'
 import { DeveloperCenterPage } from './pages/DeveloperCenterPage.tsx'
 import { TeamsPage } from './pages/TeamsPage.tsx'
@@ -92,8 +93,8 @@ function App() {
                     />
                   ))}
                 <Route path="players/:username" element={<PublicPlayerPage />} />
-                <Route path="settings" element={<SecuritySettingsPage />} />
-                <Route path="settings/security" element={<SecuritySettingsPage />} />
+                <Route path="settings/:category?" element={<SettingsWorkspace />} />
+                <Route path="my-rig" element={<RigPage />} />
                 <Route path="profile" element={<ProfilePage />} />
                 <Route path="developer" element={<DeveloperCenterPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

@@ -20,13 +20,13 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function verify(file, tracks) {
   const info = JSON.parse(execFileSync(probe, [
-    '-v', 'error', '-show_streams', '-show_format', '-of', 'json', file,
+    '-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', file,
   ], { encoding: 'utf8', timeout: 20000 }))
   const video = info.streams.filter((s) => s.codec_type === 'video')
   const audio = info.streams.filter((s) => s.codec_type === 'audio')
   const duration = Number(info.format.duration)
   if (video.length !== 1 || video[0].codec_name !== 'h264' || video[0].width !== 1920 || video[0].height !== 1080
-    || audio.length !== tracks || duration < 6 || Number(video[0].nb_frames) < 90) {
+    || audio.length !== tracks || duration < 6 || !(Number(video[0].nb_read_packets) >= 90)) {
     throw new Error(`Unexpected native recording streams: ${JSON.stringify(info.streams)}`)
   }
   for (const stream of audio) {
@@ -76,11 +76,18 @@ async function verify(file, tracks) {
       if (hash(1) === hash(mic)) throw new Error('System and microphone tracks contain identical samples.')
     }
   }
-  console.log(JSON.stringify({ file, duration, videoFrames: Number(video[0].nb_frames), audioSeconds: audio.map((s) => Number(s.duration)) }))
+  console.log(JSON.stringify({ file, duration, videoFrames: Number(video[0].nb_read_packets), audioSeconds: audio.map((s) => Number(s.duration)) }))
 }
 
 app.whenReady().then(async () => {
   if (!probe || !decoder || !existsSync(worker)) throw new Error('Set the native worker and FFmpeg/FFprobe paths.')
+  const audio = process.env.APX_NATIVE_TEST_AUDIO || 'system'
+  const audioTracks = audio === 'system+mic' ? 3 : audio === 'none' ? 0 : 2
+  if (process.env.APX_NATIVE_TEST_VERIFY_FILE) {
+    await verify(process.env.APX_NATIVE_TEST_VERIFY_FILE, audioTracks)
+    app.exit(0)
+    return
+  }
   const win = new BrowserWindow({ width: 960, height: 540, webPreferences: { backgroundThrottling: false } })
   const html = `<body style="background:#234;color:white"><h1>APX native reliability fixture</h1>
     <div id="cue" hidden style="position:fixed;inset:45%;background:white"></div>
@@ -109,7 +116,6 @@ app.whenReady().then(async () => {
   const handle = win.getNativeWindowHandle().readBigUInt64LE().toString()
   const file = path.join(test, 'resizing.mp4')
   const stop = path.join(test, 'stop')
-  const audio = process.env.APX_NATIVE_TEST_AUDIO || 'system'
   const extra = Number(process.env.APX_NATIVE_TEST_EXTRA_MS || 0)
   if (!Number.isInteger(extra) || extra < 0 || extra > 3_500_000) throw new Error('Enter a valid extra recording interval.')
   const closeSource = process.env.APX_NATIVE_TEST_CLOSE === '1'
@@ -117,13 +123,17 @@ app.whenReady().then(async () => {
     windowsHide: true, env: { ...process.env, APX_NATIVE_AUDIO: audio },
   })
   let output = ''
-  child.stdout.on('data', (chunk) => { output += chunk; process.stdout.write(chunk) })
+  child.stdout.on('data', (chunk) => {
+    output += chunk
+    if (!extra || !String(chunk).startsWith('media_ticks=')) process.stdout.write(chunk)
+  })
   child.stderr.pipe(process.stderr)
   const completed = new Promise((resolve, reject) => {
     child.once('error', reject)
     child.once('close', (code) => code === 0 ? resolve() : reject(new Error(`Worker exited with ${code}`)))
   })
   void completed.catch(() => undefined)
+  const hold = (ms) => Promise.race([wait(ms), completed.then(() => { throw new Error('Capture ended before the fixture completed.') })])
   try {
     for (let attempt = 0; attempt < 100 && !output.includes('capture_state=recording'); attempt++) {
       await Promise.race([completed, wait(100)])
@@ -143,9 +153,11 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript('window.beep()')
     await wait(1100)
     if (extra) {
-      await wait(extra / 2)
+      await hold(extra / 2)
       await win.webContents.executeJavaScript('window.beep()')
-      await wait(extra / 2)
+      await hold(extra / 2)
+      await win.webContents.executeJavaScript('window.beep()')
+      await hold(700)
     }
     if (closeSource) win.destroy()
   } finally {
@@ -155,7 +167,7 @@ app.whenReady().then(async () => {
   if (!/held_frames=[1-9]\d*/.test(output) || !/resizes=[1-9]\d*/.test(output)
     || !output.includes('capture_state=holding_minimized')) throw new Error('Expected resize, hold and minimize evidence.')
   if (closeSource && !output.includes('source_closed=1')) throw new Error('The worker did not report the terminated source.')
-  await verify(file, audio === 'system+mic' ? 3 : audio === 'none' ? 0 : 2)
+  await verify(file, audioTracks)
   app.exit(0)
 }).catch((error) => {
   console.error(error)

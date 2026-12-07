@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Avatar } from './Avatar.tsx'
 import { useAppState } from '../context/AppState.tsx'
-import { useNotificationCenter } from '../hooks/useNotificationCenter.ts'
+import { useNotificationCenterView } from '../context/NotificationCenterContext.tsx'
 import { cn } from '../lib/cn.ts'
 import { getInitials } from '../lib/username.ts'
 import { focusRing } from '../styles/ui.ts'
@@ -17,7 +17,7 @@ export function NotificationMenu({ open, onToggle }: { open: boolean; onToggle: 
     notificationNotice,
     dismissNotificationNotice,
   } = useAppState()
-  const { notifications, loading, error, markRead, markAllRead, dismiss } = useNotificationCenter()
+  const { notifications, loading, error, markRead, markAllRead, dismiss } = useNotificationCenterView()
   const { getDisplayName, getNickname } = useFriendNicknames()
   const unread = notifications.filter((item) => !item.read_at).length
   const [showAll, setShowAll] = useState(false)

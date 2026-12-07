@@ -1,3 +1,5 @@
+param([string]$OutputDirectory)
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -6,7 +8,7 @@ $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Com
 if (!$install) { throw 'Visual Studio C++ desktop tools were not found.' }
 $environment = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
 $source = Join-Path $repo 'windows\capture\StudioCaptureProbe.cpp'
-$output = Join-Path $repo 'release\studio-capture-probe'
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repo 'release\studio-capture-probe' }
 New-Item -Path $output -ItemType Directory -Force | Out-Null
 $exe = Join-Path $output 'StudioCaptureProbe.exe'
 $encodeSource = Join-Path $repo 'windows\capture\StudioCaptureEncodeTest.cpp'

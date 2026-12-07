@@ -1,6 +1,9 @@
 using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
 
 internal static class StyleMainWindow
 {
@@ -15,9 +18,44 @@ internal static class StyleMainWindow
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr CreateIcon(IntPtr instance, int width, int height, byte planes, byte bitsPerPixel, byte[] andBits, byte[] xorBits);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint length);
+
+    private static int WatchForeground(int ownerPid)
+    {
+        using (var owner = Process.GetProcessById(ownerPid))
+        {
+            uint previous = UInt32.MaxValue;
+            var image = new StringBuilder(32768);
+            do
+            {
+                uint pid;
+                GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                if (pid == previous) continue;
+                previous = pid;
+                var handle = OpenProcess(0x1000, false, pid);
+                string name = "";
+                if (handle != IntPtr.Zero)
+                {
+                    try
+                    {
+                        uint length = (uint)image.Capacity;
+                        if (QueryFullProcessImageName(handle, 0, image, ref length)) name = Path.GetFileName(image.ToString());
+                    }
+                    finally { CloseHandle(handle); }
+                }
+                Console.WriteLine(name);
+            } while (!owner.WaitForExit(750));
+        }
+        return 0;
+    }
 
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--foreground") return WatchForeground(int.Parse(args[1], CultureInfo.InvariantCulture));
         var window = new IntPtr(long.Parse(args[0], CultureInfo.InvariantCulture));
         bool light = args[1] == "light";
         int style = GetWindowLong(window, ExtendedStyle);

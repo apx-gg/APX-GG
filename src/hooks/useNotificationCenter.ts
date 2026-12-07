@@ -14,6 +14,8 @@ import { supabase } from '../lib/supabase.ts'
 import { playNotificationPing } from '../lib/notificationSound.ts'
 import { loadDirectMessageNotificationPreview } from '../services/directMessages.ts'
 import { useFriendNicknames } from '../context/FriendNicknameContext.tsx'
+import { desktopBridge } from '../platform/desktop.ts'
+import { socialOverlayCategory } from '../overlay/events.ts'
 
 // Realtime delivers changes immediately; this is a short recovery poll for
 // temporary disconnects and browsers that suspend a Realtime connection.
@@ -72,10 +74,18 @@ export function useNotificationCenter() {
       fallbackMode.current = false
       setNotifications(rows)
       setError(null)
-      const fresh = initialized.current
+      const incoming = initialized.current
         ? rows.filter((row) => !seenIds.current.has(row.id) && !announcedIds.current.has(row.id))
         : []
-      for (const row of fresh) announcedIds.current.add(row.id)
+      for (const row of incoming) announcedIds.current.add(row.id)
+      seenIds.current = new Set(rows.map((row) => row.id))
+      initialized.current = true
+      const delivery = notificationsEnabled ? await Promise.all(incoming.map((row) => {
+        const category = socialOverlayCategory(row.kind)
+        return category ? desktopBridge.overlay.offerSocial(category, row.id).catch(() => false) : true
+      })) : []
+      if (currentUserId.current !== requestedUserId) return
+      const fresh = incoming.filter((_, index) => delivery[index])
       if (notificationsEnabled && fresh.length > 0) {
         if (notificationSoundEnabled) playNotificationPing()
         const messageNotification = fresh.find((row) => row.kind === 'message')
@@ -187,7 +197,8 @@ export function useNotificationCenter() {
               messages.push(`${player.displayName} accepted your friend request.`)
             }
           }
-          if (messages.length) {
+          if (messages.length && await desktopBridge.overlay.offerSocial('friend',
+            fallbackRows.map((row) => row.id).join('-')).catch(() => false)) {
             if (notificationSoundEnabled) playNotificationPing()
             pushNotificationNotice(messages.slice(0, 2).join(' '))
           }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { ArrowLeft, Bookmark, Check, ChevronDown, CircleAlert, Film, Folder, FolderPlus, Gamepad2, Globe2, LoaderCircle, LockKeyhole, Plus, Search, Share2, ShieldCheck, Trash2, Upload, Users, Video, X } from 'lucide-react'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { useAuth } from '../context/AuthContext.tsx'
+import { desktopBridge } from '../platform/desktop.ts'
 import { games } from '../data/library.ts'
 import { identifyClipFile, readClipDurationMs, type ClipContainer } from '../lib/clipUpload.ts'
 import { addClipToCollection, createClipCollection, createClipUpload, createTemporaryClipShareUrl, deleteClip, deleteClipCollection, loadClipCollections, loadCollectionClips, loadClips, loadSavedClipIds, refreshClipPlaybackUrl, removeClipFromCollection, setClipSaved, updateClip, uploadClip, validateClipUpload, type Clip, type ClipCategory, type ClipCollection, type ClipVisibility } from '../services/clips.ts'
@@ -144,6 +145,7 @@ export function ClipsPage() {
         signal: controller.signal,
       })
       setNotice('Clip uploaded and verified. It is ready in My Clips.')
+      desktopBridge.overlay.studioEvent({ key: `sync:${clipId}`, category: 'sync', severity: 'info', title: 'Clip synchronization completed' })
       setFile(null)
       setFileContainer(null)
       setPendingClipId(null)
@@ -167,6 +169,7 @@ export function ClipsPage() {
     setResumeProgress(null); setResumeStage('verifying')
     try {
       await validateClipUpload(clip.id)
+      desktopBridge.overlay.studioEvent({ key: `sync:${clip.id}`, category: 'sync', severity: 'info', title: 'Clip synchronization completed' })
       setNotice(`“${clip.title}” is ready to play.`)
       refresh()
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Could not verify this video yet.') }
@@ -195,6 +198,7 @@ export function ClipsPage() {
         onProgress: setResumeProgress,
         onStage: setResumeStage,
       })
+      desktopBridge.overlay.studioEvent({ key: `sync:${clip.id}`, category: 'sync', severity: 'info', title: 'Clip synchronization completed' })
       setNotice(`“${clip.title}” is ready to play.`)
       refresh()
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Could not resume this upload.') }

@@ -622,6 +622,7 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
   joinedCountRef.current = joinedVoiceCount
 
   useEffect(() => desktopBridge.overlay.onAction((action) => {
+    if (status !== 'connected') return
     if (action === 'toggle-microphone') void toggleMicrophone()
     else if (action === 'toggle-deafen') void toggleDeafen()
     else if (action === 'leave-voice') void leaveVoice()
@@ -629,6 +630,7 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
 
   useEffect(() => {
     desktopBridge.overlay.publishVoiceSnapshot({
+      sourceId: conversationId ?? communityChannelId,
       status,
       channelName: channelName ?? '',
       currentUserId: currentUser.id,
@@ -645,7 +647,11 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
         }]
       }),
     })
-  }, [channelName, currentUser.id, members, status, voiceMemberStates])
+  }, [channelName, communityChannelId, conversationId, currentUser.id, members, status, voiceMemberStates])
+  useEffect(() => () => {
+    desktopBridge.overlay.publishVoiceSnapshot({ sourceId: conversationId ?? communityChannelId, status: 'idle', channelName: '',
+      currentUserId: '', participants: [] })
+  }, [communityChannelId, conversationId])
 
   useEffect(() => {
     if (soloWarningTimerRef.current !== null) window.clearTimeout(soloWarningTimerRef.current)

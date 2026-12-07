@@ -54,7 +54,29 @@ button { font: inherit; }
 .overlay-minimal { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 11px; }
 .overlay-minimal-count { color: #fff; font-size: 12px; font-weight: 650; }
 .overlay-hidden { display: none; }
+.overlay-root { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+.overlay-voice { min-height: 0; }
+.overlay-studio { flex: 0 0 auto; align-items: flex-start; gap: 5px; padding: 8px 10px; }
+.overlay-studio p { margin: 0; color: var(--overlay-muted); font-size: 11px; }
+.overlay-highlight-button { display: inline-flex; align-items: center; gap: 7px; width: auto; height: 30px; padding: 0 8px; font-size: 12px; font-weight: 650; }
+.overlay-highlight-button:disabled { color: var(--overlay-muted); background: transparent; cursor: default; }
+.overlay-highlight-icon, .overlay-highlight-button:not(:disabled) svg { flex-shrink: 0; color: #ffcf70; }
+.overlay-event { flex-direction: row; align-items: center; padding: 8px 10px; flex: 0 0 auto; font-size: 12px; gap: 8px; animation: overlay-event var(--overlay-event-time) both; }
+.overlay-event-copy { display: grid; gap: 3px; }
+.overlay-preview-notice { display: flex; align-items: center; gap: 8px; padding: 9px 10px; font-size: 12px; }
+.overlay-preview-notice span { color: var(--overlay-muted); font-size: 11px; }
+.overlay-event span { color: var(--overlay-muted); font-size: 11px; line-height: 1.3; }
+.overlay-event--important { border-top-color: #e6aa48; }
+.overlay-event:has(.overlay-highlight-icon) { order: -1; }
+.overlay-event--critical { border-top-color: #ff5274; order: -2; }
+@keyframes overlay-event {
+  0% { opacity: 0; transform: translateY(3px); }
+  7%, 91% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; }
+}
+.overlay-root--reduced .overlay-event { animation: none; }
 .overlay-root--reduced *, .overlay-root--reduced *::before, .overlay-root--reduced *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 @media (prefers-reduced-motion: reduce) {
+  .overlay-event { animation: none; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }

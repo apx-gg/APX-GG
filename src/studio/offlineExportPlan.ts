@@ -21,7 +21,7 @@ function frameIndex(seconds: number, fps: number) {
 }
 
 function offlineSource(asset: EditorAsset) {
-  return asset.source === 'local-file' ? asset : asset.offlineLocalMedia
+  return asset.offlineLocalMedia ?? (asset.source === 'local-file' ? asset : undefined)
 }
 
 function isPlain(clip: EditorClip) {

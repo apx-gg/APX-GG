@@ -11,6 +11,17 @@ export type APXPreferences = {
   appearOffline?: boolean
 }
 
+export type APXMaterial = 'glass' | 'standard' | 'performance'
+export function setAPXMaterial(material: APXMaterial) {
+  localStorage.setItem('apx-material', material)
+  document.documentElement.dataset.apxMaterial = material
+}
+
+export function readAPXMaterial(): APXMaterial {
+  const material = localStorage.getItem('apx-material')
+  return material === 'glass' || material === 'performance' ? material : 'standard'
+}
+
 export function applyAPXPreferences(preferences: APXPreferences, systemReducedMotion = false) {
   const root = document.documentElement
   const motion = preferences.motion === 'off' || preferences.motion === 'reduced' ? preferences.motion : preferences.motion === 'full' ? 'full' : 'system'

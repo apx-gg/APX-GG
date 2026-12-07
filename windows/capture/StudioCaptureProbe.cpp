@@ -1,4 +1,6 @@
 #include "StudioCaptureCheck.h"
+#include "StudioCaptureWindow.h"
+#include "StudioCaptureAudio.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <mfapi.h>
@@ -11,7 +13,8 @@
 using Microsoft::WRL::ComPtr;
 
 void EncodeTest(const wchar_t* destination);
-void EncodeCaptureWindow(const wchar_t* destination, HWND window, const wchar_t* stopFile, unsigned maximumSeconds);
+void EncodeCaptureWindow(const wchar_t* destination, HWND window, const wchar_t* stopFile, unsigned maximumSeconds,
+    const wchar_t* monitor = nullptr);
 void OfflineExport(const wchar_t* source, const wchar_t* destination);
 
 struct MediaFoundation {
@@ -120,6 +123,14 @@ int wmain(int argc, wchar_t** argv) {
             ProbeEncoder(L"AV1", MFVideoFormat_AV1);
         } else if (mode == L"--display-frame" && argc == 2) {
             ProbeDesktop();
+        } else if (mode == L"--monitors" && argc == 2) {
+            for (const auto& monitor : CaptureMonitors()) {
+                std::wcout << monitor.name << L'\t' << reinterpret_cast<UINT_PTR>(monitor.handle) << L'\t'
+                    << monitor.width << L'\t' << monitor.height << L'\t' << monitor.refreshRate << L'\n';
+            }
+        } else if (mode == L"--audio-endpoints" && argc == 2) {
+            const MediaFoundation mediaFoundation;
+            PrintAudioEndpoints();
         } else if (mode == L"--encode-test" && argc == 3) {
             const auto output = std::wstring_view(argv[2]);
             if (output.size() < 4 || output.substr(output.size() - 4) != L".mp4") return 2;
@@ -135,16 +146,18 @@ int wmain(int argc, wchar_t** argv) {
             if (output.size() < 4 || output.substr(output.size() - 4) != L".mp4") return 2;
             const MediaFoundation mediaFoundation;
             EncodeCaptureWindow(argv[2], nullptr, nullptr, 5);
-        } else if (mode == L"--record-window" && argc == 6) {
+        } else if ((mode == L"--record-window" || mode == L"--record-display") && argc == 6) {
             wchar_t* end = nullptr;
             const auto handle = std::wcstoull(argv[2], &end, 10);
-            if (!handle || *end) return 2;
+            if (!handle || (mode == L"--record-window" ? *end != L'\0' : *end != L':')) return 2;
+            const auto* monitor = mode == L"--record-display" ? end + 1 : nullptr;
             const auto limit = std::wcstoul(argv[5], &end, 10);
             if (!limit || limit > 24 * 3600 || *end || !std::wstring_view(argv[3]).ends_with(L".mp4")) return 2;
             const MediaFoundation mediaFoundation;
-            EncodeCaptureWindow(argv[3], reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)), argv[4], limit);
+            EncodeCaptureWindow(argv[3], reinterpret_cast<HWND>(static_cast<UINT_PTR>(handle)), argv[4], limit,
+                monitor);
         } else {
-            std::wcerr << L"Usage: StudioCaptureProbe.exe --encoders | --display-frame | --encode-test <new-file.mp4> | --window-encode-test <new-file.mp4> | --offline-export <source.mp4> <new-file.mp4> | --record-window <HWND> <new-file.mp4> <stop-file> <max-seconds>\n";
+            std::wcerr << L"Usage: StudioCaptureProbe.exe --encoders | --monitors | --display-frame | --encode-test <new-file.mp4> | --window-encode-test <new-file.mp4> | --offline-export <source.mp4> <new-file.mp4> | --record-window <HWND> <new-file.mp4> <stop-file> <max-seconds> | --record-display <device> <new-file.mp4> <stop-file> <max-seconds>\n";
             return 2;
         }
         return 0;

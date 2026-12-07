@@ -10,6 +10,7 @@ export class StudioCaptureComposition {
   private frameRate = 60
   private rendering = false
   layers: readonly CaptureLayer[]
+  voiceLabels?: () => string[]
 
   constructor(source: MediaStream, layers: readonly CaptureLayer[]) {
     this.layers = layers
@@ -73,6 +74,26 @@ export class StudioCaptureComposition {
         ctx.fillText(layer.text, x, y, width * .94)
         ctx.shadowBlur = 0
       }
+    }
+    const labels = this.voiceLabels?.() ?? []
+    if (labels.length) {
+      const size = Math.max(16, height * .022)
+      ctx.font = `600 ${size}px system-ui`
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      labels.forEach((label, index) => {
+        const x = size
+        const y = size + index * size * 1.7
+        const labelWidth = Math.min(ctx.measureText(label).width, width * .4)
+        ctx.fillStyle = 'rgba(15, 15, 17, .9)'
+        ctx.fillRect(x, y, labelWidth + size * 2, size * 1.5)
+        ctx.fillStyle = '#36d399'
+        ctx.beginPath()
+        ctx.arc(x + size * .65, y + size * .75, size * .16, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#f6f6f7'
+        ctx.fillText(label, x + size * 1.2, y + size * .75, width * .4)
+      })
     }
     this.track.requestFrame()
     this.timer = window.setTimeout(() => this.draw(), 1000 / this.frameRate)
