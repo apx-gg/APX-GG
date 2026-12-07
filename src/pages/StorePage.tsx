@@ -47,7 +47,7 @@ export function StorePage() {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Cosmetic could not be equipped.') } finally { setBusy(false) }
   }
 
-  return <div className="mx-auto max-w-6xl space-y-5">
+  return <div className="min-w-0 space-y-5">
     <section className={`${card} relative isolate overflow-hidden p-5 sm:p-8`}>
       <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_82%_8%,rgba(193,18,47,.3),transparent_48%),linear-gradient(115deg,rgba(193,18,47,.08),transparent_52%)]" />
       <div className="flex flex-wrap items-start justify-between gap-5">

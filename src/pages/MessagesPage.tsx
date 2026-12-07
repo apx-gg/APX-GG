@@ -981,22 +981,22 @@ export function MessagesPage() {
       : `md:grid-cols-[280px_minmax(0,1fr)] ${detailsVisible ? 'xl:grid-cols-[290px_minmax(0,1fr)_260px]' : 'xl:grid-cols-[290px_minmax(0,1fr)]'}`
 
   return (
-    <div className="mx-auto min-w-0 max-w-6xl">
-      <header className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+    <div className="flex h-full min-w-0 flex-col">
+      <header className="mb-4 flex shrink-0 flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Messages</h1>
           <p className="mt-1 text-sm text-muted">Private conversations with your APX friends.</p>
         </div>
         <button type="button" onClick={() => { setDraftSelectedIds([]); setDraftQuery(''); setDraftModalOpen(true) }} className={`${primaryButton} self-start sm:self-auto`}><SquarePen size={15} />New message</button>
       </header>
-      <section aria-label="Messaging overview" className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <section aria-label="Messaging overview" className="mb-4 grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-3">
         <MessagesStat label="Conversations" value={conversations.length} icon={<MessageCircle size={16} />} />
         <MessagesStat label="Unread" value={unreadConversationIds.length} icon={<Eye size={16} />} />
         <MessagesStat label="Friends online" value={onlineCount} icon={<Users size={16} />} />
       </section>
       {error ? <div role="alert" className="mb-3 rounded-lg border border-rose-400/25 bg-rose-400/5 px-3 py-2 text-xs text-rose-200">{error}<button type="button" className="ml-2 underline" onClick={() => setError(null)}>Dismiss</button></div> : null}
-      <div className={`${card} apx-message-grid relative grid h-[min(68dvh,760px)] min-h-[520px] w-full min-w-0 overflow-hidden ${messageGridColumns}`}>
-        <aside aria-label="Conversations" className={`${mobileChatOpen ? 'hidden md:flex' : 'flex'} min-h-[480px] flex-col border-r border-line transition-[width] duration-300 ease-out ${conversationListCollapsed ? 'md:w-16' : ''}`}>
+      <div className={`${card} apx-message-grid relative grid min-h-48 w-full min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden ${messageGridColumns}`}>
+        <aside aria-label="Conversations" className={`${mobileChatOpen ? 'hidden md:flex' : 'flex'} min-h-0 flex-col border-r border-line transition-[width] duration-300 ease-out ${conversationListCollapsed ? 'md:w-16' : ''}`}>
           <div ref={conversationToolbar} className={`apx-conversation-toolbar relative after:absolute after:bottom-0 after:left-3 after:right-3 after:h-px after:bg-line after:content-[''] ${conversationListCollapsed ? 'apx-conversation-toolbar--column flex flex-col items-center' : ''} p-3`}>
             <div className={`flex items-center gap-1 ${conversationListCollapsed ? 'flex-col' : 'pr-10'}`}>
               {!conversationListCollapsed ? <>
@@ -1058,7 +1058,7 @@ export function MessagesPage() {
           </div>
         </aside>
 
-        <section className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} min-h-[480px] min-w-0 flex-col ${draggingAttachment ? 'ring-2 ring-inset ring-accent' : ''}`} aria-label="Direct conversation"
+        <section className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-col ${draggingAttachment ? 'ring-2 ring-inset ring-accent' : ''}`} aria-label="Direct conversation"
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDraggingAttachment(true) } }}
           onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingAttachment(false) }}
           onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); setDraggingAttachment(false); pickAttachment(event.dataTransfer.files[0]) } }}>
@@ -1098,7 +1098,7 @@ export function MessagesPage() {
               </button>
               <button type="button" aria-label="Conversation settings" title="Conversation settings" aria-pressed={conversationPanel === 'settings'} onClick={() => setConversationPanel((panel) => panel === 'settings' ? 'profile' : 'settings')} className={`ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line text-muted transition hover:bg-white/5 hover:text-ink ${conversationPanel === 'settings' ? 'apx-settings-spin text-accent-soft' : ''} ${focusRing}`}><Settings size={15} /></button>
             </header>
-            <div className="flex-1 overflow-y-auto p-1.5 sm:p-2">
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5 sm:p-2">
               {showMessageHint ? <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-white/[0.025] px-3 py-2 text-[11px] text-muted">
                 <span><span className="text-ink">Quick tip:</span> double-click a message to ❤️ it, or press and hold for more reactions.</span>
                 <button type="button" aria-label="Dismiss messaging tip" onClick={dismissMessageHint} className="shrink-0 rounded p-1 text-muted transition hover:text-ink"><X size={13} /></button>

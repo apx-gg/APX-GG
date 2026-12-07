@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { NavSection } from '../types/index.ts'
+import { desktopBridge } from '../platform/desktop.ts'
 
 export type NavEntry = {
   label: string
@@ -36,7 +37,7 @@ export const navigation: NavEntry[] = [
   { label: 'Communities', to: '/communities', icon: Compass, section: 'Social' },
   { label: 'Teams', to: '/teams', icon: UsersRound, section: 'Social' },
   { label: 'Gameplay Analysis', to: '/analysis', icon: ScanSearch, section: 'Performance' },
-  { label: 'Studio', to: '/studio', icon: Clapperboard, section: 'Performance' },
+  ...desktopBridge.isAvailable ? [{ label: 'Studio', to: '/studio', icon: Clapperboard, section: 'Performance' as const }] : [],
   { label: 'My Clips', to: '/clips', icon: Video, section: 'Performance' },
   { label: 'Analysis History', to: '/history', icon: History, section: 'Performance' },
   { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Discover' },

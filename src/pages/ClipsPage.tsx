@@ -295,7 +295,7 @@ export function ClipsPage() {
   function onDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); void chooseFile(event.dataTransfer.files[0]) }
 
   return (
-    <div className="mx-auto max-w-6xl pb-8">
+    <div className="min-w-0 pb-8">
       <PageHeader title="Clips" description="Keep your gameplay highlights in one place. Your uploads stay private unless you choose otherwise." />
       <section className={`${card} mb-5 overflow-hidden`} aria-label="Clip library">
         <div className="flex gap-1 overflow-x-auto border-b border-line px-3 pt-2 sm:px-4" role="tablist" aria-label="Clip views">

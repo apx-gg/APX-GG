@@ -8,5 +8,6 @@ export const secondaryButton = `inline-flex items-center justify-center gap-2 ro
 export const quietButton = `inline-flex items-center justify-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted transition-[color,background-color,transform] duration-150 hover:bg-white/5 hover:text-ink active:scale-[0.98] ${focusRing}`
 
 export const card = 'rounded-lg border border-line bg-card'
+export const glassPanel = 'rounded-lg border border-line bg-card/75'
 
 export const field = `w-full rounded-lg border border-line bg-background px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-accent ${focusRing}`

@@ -1,8 +1,11 @@
 import type { OverlayAction, OverlayDisplay, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../overlay/types.ts'
 import type { ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
-import type { StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { StudioRecordingFile, StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { OfflineExportPlan } from '../studio/offlineExportPlan.ts'
 import type { GameId } from '../types/index.ts'
-import { browserStudio } from '../studio/browserStudio.ts'
+import { desktopRecorder } from '../studio/desktopRecorder.ts'
+import { localEditorMediaUrl, measureEditorMedia } from '../studio/editorStore.ts'
+import { withRecordedWebmDuration } from '../studio/webmDuration.ts'
 
 /**
  * Desktop shell boundary.
@@ -37,9 +40,25 @@ type DesktopWindow = Window & {
     }
     capture: {
       onSourcePickerRequest: (callback: (request: ScreenSourcePickerRequest) => void) => () => void
-      resolveSourcePicker: (requestId: string, sourceId: string | null) => Promise<void>
+      resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => Promise<void>
     }
     studio: {
+      findLegacyVideoSource: (assetId: string, name: string, size: number, modified: number) => Promise<{ id: string; mimeType: string; verified: boolean } | null>
+      rememberLegacyVideoSource: (assetId: string, name: string, size: number, modified: number, localId: string) => Promise<void>
+      offlineExportAvailable: () => Promise<boolean>
+      renderOfflineExport: (id: string, plan: OfflineExportPlan, titles: Uint8Array[]) => Promise<boolean>
+      finalizeMp4Export: (id: string) => Promise<void>
+      offlineExportProgress: (id: string) => Promise<{ frames: number; elapsed: number; encoder: string; cudaDecode: boolean; gpuResident: boolean } | null>
+      exportFolder: (current: string, pick: boolean) => Promise<string | null>
+      planExport: (folder: string, name: string, bytes: number, increment: boolean, replace: boolean) => Promise<string>
+      startExport: (destination: string, format: 'mp4' | 'webm', bytes: number, replace: boolean) => Promise<string | null>
+      writeExport: (id: string, bytes: Uint8Array) => Promise<void>
+      sealExport: (id: string, indexWebm: boolean) => Promise<number>
+      publishExport: (id: string, notify: boolean, openFolder: boolean, sound: boolean) => Promise<void>
+      abortExport: (id: string) => Promise<void>
+      exportAction: (id: string, action: 'play' | 'folder') => Promise<void>
+      notifyExportFailed: () => Promise<void>
+      registerLocalMedia: (file: File) => Promise<{ id: string; mimeType: string }>
       getSnapshot: () => Promise<StudioSnapshot>
       updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
       chooseRecordingsDirectory: () => Promise<StudioSettings | null>
@@ -92,88 +111,81 @@ export const desktopBridge = {
     onSourcePickerRequest(callback: (request: ScreenSourcePickerRequest) => void) {
       return desktopWindowBridge()?.capture.onSourcePickerRequest(callback) ?? (() => undefined)
     },
-    resolveSourcePicker(requestId: string, sourceId: string | null) {
-      return desktopWindowBridge()?.capture.resolveSourcePicker(requestId, sourceId) ?? Promise.reject(new Error('Desktop screen selection is not available in this browser.'))
+    resolveSourcePicker(requestId: string, sourceId: string | null, includeSystemAudio?: boolean) {
+      return desktopWindowBridge()?.capture.resolveSourcePicker(requestId, sourceId, includeSystemAudio) ?? Promise.reject(new Error('Desktop screen selection is not available in this browser.'))
     },
   },
 
   studio: {
-    getSnapshot() {
-      return desktopWindowBridge()?.studio.getSnapshot() ?? browserStudio.getSnapshot()
+    ...desktopRecorder,
+    async findLegacyVideoSource(assetId: string, name: string, size: number, modified: number) {
+      return requireStudioDesktop().findLegacyVideoSource(assetId, name, size, modified)
+    },
+    async rememberLegacyVideoSource(assetId: string, name: string, size: number, modified: number, localId: string) {
+      return requireStudioDesktop().rememberLegacyVideoSource(assetId, name, size, modified, localId)
+    },
+    async offlineExportAvailable() {
+      return requireStudioDesktop().offlineExportAvailable()
+    },
+    async exportFolder(current: string, pick: boolean) {
+      return requireStudioDesktop().exportFolder(current, pick)
+    },
+    async planExport(folder: string, name: string, bytes: number, increment: boolean, replace: boolean) {
+      return requireStudioDesktop().planExport(folder, name, bytes, increment, replace)
+    },
+    async notifyExportFailed() {
+      await requireStudioDesktop().notifyExportFailed()
+    },
+    async startExport(destination: string, format: 'mp4' | 'webm', estimatedBytes: number, replace: boolean) {
+      const studio = requireStudioDesktop()
+      const id = await studio.startExport(destination, format, estimatedBytes, replace)
+      if (!id) return null
+      return {
+        renderOffline: (plan: OfflineExportPlan, titles: Uint8Array[]) => studio.renderOfflineExport(id, plan, titles),
+        finalizeMp4: () => studio.finalizeMp4Export(id),
+        offlineProgress: () => studio.offlineExportProgress(id),
+        async write(chunk: Blob) {
+          const chunkLimit = 8 * 1024 * 1024
+          for (let offset = 0; offset < chunk.size; offset += chunkLimit) {
+            await studio.writeExport(id, new Uint8Array(await chunk.slice(offset, offset + chunkLimit).arrayBuffer()))
+          }
+        },
+        async seal(indexWebm = false) {
+          const size = await studio.sealExport(id, indexWebm)
+          return { size, url: localEditorMediaUrl(id) }
+        },
+        publish: (notify: boolean, openFolder: boolean, sound: boolean) => studio.publishExport(id, notify, openFolder, sound),
+        action: (action: 'play' | 'folder') => studio.exportAction(id, action),
+        abort: () => studio.abortExport(id),
+      }
+    },
+    registerLocalMedia(file: File) {
+      return requireStudioDesktop().registerLocalMedia(file)
+    },
+    async importVideo(file: File) {
+      const { id, mimeType } = await requireStudioDesktop().registerLocalMedia(file)
+      if (!mimeType.startsWith('video/')) throw new Error('Choose a video file to import.')
+      const { width, height, durationSeconds, hasAudio } = await measureEditorMedia(localEditorMediaUrl(id), 'video')
+      return desktopRecorder.importVideoReference(file, id, { mimeType, width, height, hasAudio }, durationSeconds)
+    },
+    async getSnapshot() {
+      const desktop = requireStudioDesktop()
+      const [host, recorder] = await Promise.all([desktop.getSnapshot(), desktopRecorder.getSnapshot()])
+      return { ...recorder, settings: host.settings, system: host.system }
     },
     updateSettings(patch: Partial<StudioSettings>) {
-      return desktopWindowBridge()?.studio.updateSettings(patch) ?? browserStudio.updateSettings(patch)
+      return requireStudioDesktop().updateSettings(patch)
     },
     chooseRecordingsDirectory() {
-      return desktopWindowBridge()?.studio.chooseRecordingsDirectory() ?? browserStudio.chooseRecordingsDirectory()
+      return requireStudioDesktop().chooseRecordingsDirectory()
     },
     openRecordingsDirectory() {
-      return desktopWindowBridge()?.studio.openRecordingsDirectory() ?? browserStudio.openRecordingsDirectory()
+      return requireStudioDesktop().openRecordingsDirectory()
     },
-    selectSource() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('Browser source selection is only available in APX Web.'))
-        : browserStudio.selectSource()
-    },
-    getPreviewStream() {
-      return desktopWindowBridge() ? null : browserStudio.getPreviewStream()
-    },
-    releaseSource() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('Native source control is not available in this build.'))
-        : browserStudio.releaseSource()
-    },
-    setAudioGain(value: number) {
-      if (desktopWindowBridge()) throw new Error('Native audio mixing is not available in this build.')
-      browserStudio.setAudioGain(value)
-    },
-    getAudioLevel() {
-      return desktopWindowBridge() ? null : browserStudio.getAudioLevel()
-    },
-    importVideo(file: File) {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('Video import is available in APX Web.'))
-        : browserStudio.importVideo(file)
-    },
-    startRecording(input: { gameId: GameId; playerId: string }) {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop capture engine is not available in this build.'))
-        : browserStudio.startRecording(input)
-    },
-    stopRecording() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop capture engine is not available in this build.'))
-        : browserStudio.stopRecording()
-    },
-    pauseRecording() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop capture engine is not available in this build.'))
-        : browserStudio.pauseRecording()
-    },
-    resumeRecording() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop capture engine is not available in this build.'))
-        : browserStudio.resumeRecording()
-    },
-    markHighlight() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop capture engine is not available in this build.'))
-        : browserStudio.markHighlight()
-    },
-    saveReplay() {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('The native APX Desktop replay engine is not available in this build.'))
-        : browserStudio.saveReplay()
-    },
-    getRecordingBlob(id: string) {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('Local desktop recording playback is not available in this build.'))
-        : browserStudio.getRecordingBlob(id)
-    },
-    deleteRecording(id: string) {
-      return desktopWindowBridge()
-        ? Promise.reject(new Error('Local desktop recording management is not available in this build.'))
-        : browserStudio.deleteRecording(id)
+    startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system']) {
+      const directory = settings.recordingsDirectory
+      return desktopRecorder.startRecording(input, settings, system, directory
+        ? (recording, chunks) => saveRecordingCopy(directory, recording, chunks) : undefined)
     },
   },
 
@@ -195,6 +207,38 @@ export const desktopBridge = {
     return () => undefined
   },
 }
+
+async function saveRecordingCopy(directory: string, recording: StudioRecordingFile, chunks: readonly Blob[]) {
+  const studio = requireStudioDesktop()
+  const format = recording.extension.toLowerCase() === 'mp4' ? 'mp4' : 'webm'
+  const filename = `${recording.name.replace(/[\\/:*?"<>|]/g, '-') }.${format}`
+  const reserve = recording.sizeBytes + 64 * 1024
+  const destination = await studio.planExport(directory, filename, reserve, true, false)
+  const id = await studio.startExport(destination, format, reserve, false)
+  if (!id) throw new Error('The recording copy destination is unavailable.')
+  try {
+    for (const [index, chunk] of chunks.entries()) {
+      const bytes = index === 0 && format === 'webm'
+        ? await withRecordedWebmDuration(chunk, recording.durationSeconds ?? 0, true) : chunk
+      for (let offset = 0; offset < bytes.size; offset += 8 * 1024 * 1024) {
+        await studio.writeExport(id, new Uint8Array(await bytes.slice(offset, offset + 8 * 1024 * 1024).arrayBuffer()))
+      }
+    }
+    await studio.sealExport(id, format === 'webm')
+    const details = await measureEditorMedia(localEditorMediaUrl(id), 'video')
+    if (!details.width || !details.height || !details.durationSeconds) throw new Error('The saved copy could not be verified as a playable video.')
+    await studio.publishExport(id, false, false, false)
+  } catch (error) {
+    await studio.abortExport(id).catch(() => undefined)
+    throw error
+  }
+}
+function requireStudioDesktop() {
+  const studio = desktopWindowBridge()?.studio
+  if (!studio) throw new Error('Studio is available in APX Desktop.')
+  return studio
+}
+
 function desktopWindowBridge() {
   return typeof window !== 'undefined' ? (window as DesktopWindow).apxDesktop : undefined
 }

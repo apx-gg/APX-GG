@@ -1,4 +1,4 @@
-import type { EditorAsset, EditorProject, EditorProjectSummary } from './editorTypes.ts'
+import type { EditorAsset, EditorMedia, EditorProject, EditorProjectSummary } from './editorTypes.ts'
 
 const databaseName = 'apx-studio-editor-v1'
 const databaseVersion = 1
@@ -53,6 +53,7 @@ export async function listEditorProjects(): Promise<EditorProjectSummary[]> {
     createdAt: project.createdAt,
     modifiedAt: project.modifiedAt,
     output: project.output,
+    thumbnail: project.thumbnail,
     clipCount: project.tracks.reduce((count, track) => count + track.clips.length, 0),
     durationSeconds: project.tracks.reduce((duration, track) => track.clips.reduce((trackEnd, clip) => Math.max(trackEnd, clip.positionSeconds + Math.max(0, (clip.sourceEndSeconds ?? 0) - clip.sourceStartSeconds)), duration), 0),
   })).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
@@ -110,30 +111,54 @@ export async function deleteEditorProject(id: string): Promise<void> {
   await done
 }
 
-export async function measureEditorMedia(blob: Blob, kind: EditorAsset['kind']): Promise<{ durationSeconds: number | null; width: number | null; height: number | null }> {
+export function editorMediaUrl(media: EditorMedia) {
+  return typeof media === 'string' ? media : URL.createObjectURL(media)
+}
+
+export function localEditorMediaUrl(id: string) {
+  return `apx://app/_studio_media/${encodeURIComponent(id)}`
+}
+
+export function releaseEditorMediaUrl(url: string) {
+  if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+
+export async function measureEditorMedia(source: EditorMedia, kind: EditorAsset['kind']): Promise<{ durationSeconds: number | null; width: number | null; height: number | null; hasAudio?: boolean }> {
   if (kind === 'image') {
-    const url = URL.createObjectURL(blob)
+    const url = editorMediaUrl(source)
     try {
       const image = new Image()
+      image.crossOrigin = 'anonymous'
       image.src = url
       await image.decode()
       return { durationSeconds: null, width: image.naturalWidth || null, height: image.naturalHeight || null }
-    } finally { URL.revokeObjectURL(url) }
+    } finally { releaseEditorMediaUrl(url) }
   }
-  const url = URL.createObjectURL(blob)
+  const url = editorMediaUrl(source)
   try {
     const media = document.createElement(kind === 'video' ? 'video' : 'audio')
     media.preload = 'metadata'
+    media.crossOrigin = 'anonymous'
     media.src = url
     await new Promise<void>((resolve, reject) => {
       const timeout = window.setTimeout(() => reject(new Error('Timed out while reading media information.')), 20_000)
       media.onloadedmetadata = () => { window.clearTimeout(timeout); resolve() }
-      media.onerror = () => { window.clearTimeout(timeout); reject(new Error('This media format could not be read by the browser.')) }
+      media.onerror = () => { window.clearTimeout(timeout); reject(new Error(typeof source === 'string' ? 'Studio could not read this clip. Check that the original file still exists and uses a supported codec.' : 'Studio could not read this media format.')) }
     })
+    let hasAudio: boolean | undefined
+    const video = media instanceof HTMLVideoElement ? media as HTMLVideoElement & { captureStream?: () => MediaStream } : null
+    if (video?.captureStream) {
+      try {
+        const stream = video.captureStream()
+        if (stream.getVideoTracks().length) hasAudio = stream.getAudioTracks().length > 0
+        stream.getTracks().forEach((track) => track.stop())
+      } catch { /* Track introspection is optional for unsupported sources. */ }
+    }
     return {
       durationSeconds: Number.isFinite(media.duration) ? media.duration : null,
       width: media instanceof HTMLVideoElement ? media.videoWidth || null : null,
       height: media instanceof HTMLVideoElement ? media.videoHeight || null : null,
+      hasAudio,
     }
-  } finally { URL.revokeObjectURL(url) }
+  } finally { releaseEditorMediaUrl(url) }
 }

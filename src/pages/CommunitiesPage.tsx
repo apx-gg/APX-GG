@@ -199,7 +199,7 @@ function CommunityDirectory() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 apx-communities-enter">
+    <div className="min-w-0 space-y-5 apx-communities-enter">
       <header className="relative overflow-hidden rounded-2xl border border-line bg-card px-5 py-6 sm:px-7 sm:py-8">
         <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-24 h-64 w-64 rounded-full bg-accent/10 blur-3xl" />
         <div className="relative flex flex-wrap items-end justify-between gap-5">

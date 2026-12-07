@@ -1,9 +1,15 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron'
+import { execFile } from 'node:child_process'
 import path from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { access, lstat, mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { OverlayManager } from './OverlayManager.js'
 import { ScreenCaptureManager } from './capture/ScreenCaptureManager.js'
 import { StudioManager } from './studio/StudioManager.js'
+import { StudioNativeRecording } from './studio/StudioNativeRecording.js'
+import { findLegacyVideoSource, isRegisteredStudioMedia, pendingStudioExportMedia, registerStudioLocalMedia, rememberLegacyVideoSource, verifiedOfflineSource } from './studio/StudioLocalMedia.js'
+import { createStudioExportFile, planStudioExport } from './studio/StudioExportFile.js'
+import { chooseOfflineEncoder, editedOfflineArguments, finalizeLegacyMp4, inspectOfflineAudio, inspectOfflineSource, offlineArguments, offlineToolPaths, probeEditedAcceleration, renderOffline, verifyOfflineMp4 } from './studio/StudioOfflineRender.js'
+import { offlineFrameCount, type OfflineExportPlan } from '../src/studio/offlineExportPlan.ts'
 import { registerAppProtocol } from './protocol.js'
 import { configurePermissions, isTrustedAppUrl } from './permissions.js'
 import { installExternalLinkHandling } from './external-links.js'
@@ -13,18 +19,278 @@ import type { OverlayAction, OverlaySettingsPatch } from '../src/overlay/types.j
 const here = __dirname
 const developmentUrl = process.env.APX_ELECTRON_DEV_SERVER_URL
 
-if (!developmentUrl) registerAppProtocol()
+registerAppProtocol(developmentUrl)
 
 let mainWindow: BrowserWindow | null = null
 let splashWindow: BrowserWindow | null = null
 const overlayManager = new OverlayManager(here, developmentUrl)
 const screenCaptureManager = new ScreenCaptureManager(() => mainWindow, (url) => isTrustedAppUrl(url, developmentUrl))
 const studioManager = new StudioManager(() => mainWindow)
+const studioNativeRecording = new StudioNativeRecording()
+let studioExport: Awaited<ReturnType<typeof createStudioExportFile>> | null = null
+let startingExport = false
+let studioExportDestination: string | null = null
+let offlineController: AbortController | null = null
+let offlineProgress: { frames: number; elapsed: number; encoder: string; cudaDecode: boolean; gpuResident: boolean } | null = null
+const completedStudioExports = new Map<string, { path: string; fingerprint: string }>()
+
+async function studioExportFingerprint(destination: string) {
+  const file = await lstat(destination)
+  if (!file.isFile() || file.isSymbolicLink()) throw new Error('Choose a different filename.')
+  return { file, fingerprint: JSON.stringify([file.dev, file.ino, file.size, file.mtimeMs, file.ctimeMs, file.nlink]) }
+}
+
+async function verifyStudioReplacement(destination: string) {
+  const completed = [...completedStudioExports.values()].reverse().find((entry) => path.relative(entry.path, destination) === '')
+  if (!completed) throw new Error('Studio can replace exports verified in this session. Use Keep both for this file.')
+  const { file, fingerprint } = await studioExportFingerprint(destination)
+  if (fingerprint !== completed.fingerprint || file.nlink !== 1 || await isRegisteredStudioMedia(destination, file.dev, file.ino)) {
+    throw new Error('This file has changed or is used as source media. Choose a new filename.')
+  }
+  if ((await studioExportFingerprint(destination)).fingerprint !== fingerprint) throw new Error('The existing export changed. Choose a new filename.')
+}
 
 function isMainRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
   return event.sender === mainWindow?.webContents
     && event.senderFrame === event.sender.mainFrame
     && isTrustedAppUrl(event.senderFrame.url, developmentUrl)
+}
+
+function registerStudioExportIpc() {
+  function getExport(event: Electron.IpcMainInvokeEvent, id: unknown) {
+    if (!isMainRenderer(event) || !studioExport || studioExport.id !== id) throw new Error('Studio export is no longer active.')
+    return studioExport
+  }
+
+  ipcMain.handle('studio:export-offline-available', async (event) => {
+    if (!isMainRenderer(event)) return false
+    const tools = offlineToolPaths()
+    if (!tools) return false
+    return Promise.all([access(tools.ffmpeg), access(tools.ffprobe)]).then(() => true, () => false)
+  })
+  ipcMain.handle('studio:export-offline-progress', (event, id: unknown) => {
+    getExport(event, id)
+    return offlineProgress
+  })
+  ipcMain.handle('studio:export-finalize-mp4', async (event, id: unknown) => {
+    const output = getExport(event, id)
+    const tools = offlineToolPaths()
+    if (!tools || offlineController) throw new Error('Compatible MP4 finalization is unavailable.')
+    const controller = new AbortController()
+    offlineController = controller
+    try {
+      await output.finalizeMp4((source, target) => finalizeLegacyMp4(tools.ffmpeg, tools.ffprobe, source, target, controller.signal))
+    } finally {
+      offlineController = null
+    }
+  })
+  ipcMain.handle('studio:export-offline-render', async (event, id: unknown, requested: unknown, overlays: unknown) => {
+    const output = getExport(event, id)
+    const tools = offlineToolPaths()
+    const plan = requested as OfflineExportPlan | null
+    const integer = (value: number) => Number.isSafeInteger(value) && value >= 0
+    if (!tools || offlineController || !plan || (plan.frameRate !== 30 && plan.frameRate !== 60)
+      || !Number.isSafeInteger(plan.width) || plan.width < 320 || plan.width > 4096
+      || !Number.isSafeInteger(plan.height) || plan.height < 320 || plan.height > 4096
+      || !Number.isSafeInteger(plan.bitrate) || plan.bitrate < 1_500_000 || plan.bitrate > 100_000_000
+      || !Array.isArray(plan.segments) || !plan.segments.length || plan.segments.length > 12
+      || !plan.segments.every((segment) => segment && typeof segment.assetId === 'string'
+        && Number.isSafeInteger(segment.startFrame) && segment.startFrame >= 0
+        && Number.isSafeInteger(segment.frames) && segment.frames > 0)) throw new Error('Invalid offline export plan.')
+    const composition = Array.isArray(plan.audio) && Array.isArray(plan.titles)
+    const frames = offlineFrameCount(plan)
+    const validFades = (section: { frames: number; fadeIn?: number; fadeOut?: number }) =>
+      integer(section.fadeIn ?? 0) && integer(section.fadeOut ?? 0) && (section.fadeIn ?? 0) + (section.fadeOut ?? 0) <= section.frames
+    if (!integer(frames) || !frames || (plan.audio !== undefined && !composition)
+      || (!composition && plan.segments.some((segment) => segment.overlapFrames))
+      || (composition && (
+        plan.audio!.length > 12 || plan.titles!.length > 8
+        || !plan.segments.every((segment, index) => integer(segment.overlapFrames!) && integer(segment.sourceWidth!)
+          && integer(segment.sourceHeight!) && segment.sourceWidth! > 0 && segment.sourceHeight! > 0
+          && validFades(segment)
+          && (index > 0 || segment.overlapFrames === 0)
+          && (segment.overlapFrames! + (plan.segments[index + 1]?.overlapFrames ?? 0)) < segment.frames)
+        || !plan.audio!.every((track) => track && typeof track.assetId === 'string' && integer(track.startFrame) && integer(track.frames)
+          && track.frames > 0 && integer(track.at) && track.at + track.frames <= frames
+          && Number.isFinite(track.gain) && track.gain >= 0 && track.gain <= 1
+          && integer(track.fadeIn) && integer(track.fadeOut) && track.fadeIn + track.fadeOut <= track.frames)
+        || !plan.titles!.every((title) => title && integer(title.at) && integer(title.frames) && title.frames > 0 && title.at + title.frames <= frames
+          && validFades(title))
+        || !Array.isArray(overlays) || overlays.length !== plan.titles!.length
+        || !overlays.every((image) => image instanceof Uint8Array && image.byteLength >= 24 && image.byteLength <= 8 * 1024 * 1024
+          && Buffer.from(image.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+          && Buffer.from(image.subarray(16, 24)).readUInt32BE(0) === plan.width
+          && Buffer.from(image.subarray(16, 24)).readUInt32BE(4) === plan.height)
+      ))) throw new Error('Invalid offline composition plan.')
+    const controller = new AbortController()
+    offlineController = controller
+    offlineProgress = null
+    const titleFiles: string[] = []
+    let titleDirectory: string | undefined
+    try {
+      const allSources = new Map<string, { path: string; duration: number; channels: number }>()
+      const sources: string[] = []
+      const sourceChannels: number[] = []
+      const audioSources: string[] = []
+      const audioChannels: number[] = []
+      try {
+        for (const segment of plan.segments) {
+          controller.signal.throwIfAborted()
+          let source = allSources.get(segment.assetId)
+          if (!source) {
+            const sourcePath = await verifiedOfflineSource(segment.assetId)
+            const expectedSize = composition ? { ...plan, width: segment.sourceWidth!, height: segment.sourceHeight! } : plan
+            source = { path: sourcePath, ...await inspectOfflineSource(tools.ffprobe, sourcePath, expectedSize, controller.signal) }
+            allSources.set(segment.assetId, source)
+          }
+          if ((segment.startFrame + segment.frames) / plan.frameRate > source.duration + 0.00001) return false
+          sources.push(source.path)
+          sourceChannels.push(source.channels)
+        }
+        const inspectedAudio = new Map<string, { path: string; duration: number; channels: number }>()
+        for (const track of plan.audio ?? []) {
+          controller.signal.throwIfAborted()
+          let source = allSources.get(track.assetId) ?? inspectedAudio.get(track.assetId)
+          if (!source) {
+            const audioPath = await verifiedOfflineSource(track.assetId, true)
+            source = { path: audioPath, ...await inspectOfflineAudio(tools.ffprobe, audioPath, controller.signal) }
+            inspectedAudio.set(track.assetId, source)
+          }
+          if ((track.startFrame + track.frames) / plan.frameRate > source.duration + .00001) return false
+          audioSources.push(source.path)
+          audioChannels.push(source.channels)
+        }
+      } catch (error) {
+        controller.signal.throwIfAborted()
+        if (error instanceof Error && error.message.startsWith('Offline export requires')) return false
+        throw error
+      }
+      if (composition && (overlays as Uint8Array[]).length) {
+        titleDirectory = await mkdtemp(path.join(app.getPath('temp'), 'apx-export-titles-'))
+        for (const [index, image] of (overlays as Uint8Array[]).entries()) {
+          const file = path.join(titleDirectory, `title-${index}.png`)
+          titleFiles.push(file)
+          await writeFile(file, image, { flag: 'wx' })
+        }
+      }
+      const encoder = await chooseOfflineEncoder(tools.ffmpeg, plan, controller.signal)
+      let acceleration = composition ? await probeEditedAcceleration(tools.ffmpeg, encoder, sources, plan, controller.signal) : {}
+      await output.renderToFile(async (destination) => {
+        const render = () => {
+          const args = composition ? editedOfflineArguments(plan, sources, audioSources, titleFiles, destination, encoder, audioChannels, acceleration)
+            : offlineArguments(plan, sources, destination, encoder, sourceChannels)
+          return renderOffline(tools.ffmpeg, args, controller.signal, (frames, elapsed) => {
+            offlineProgress = { frames, elapsed, encoder, cudaDecode: Boolean(acceleration.cudaDecode), gpuResident: Boolean(acceleration.gpuResident) }
+          })
+        }
+        try {
+          await render()
+        } catch (error) {
+          if (!acceleration.cudaDecode || controller.signal.aborted || !(error instanceof Error)
+            || !/CUDA_ERROR|hardware accelerator failed|Device creation failed|Impossible to convert between the formats|hardware frames|Error reinitializing filters/i.test(error.message)) throw error
+          acceleration = acceleration.gpuResident ? { cudaDecode: true } : {}
+          offlineProgress = null
+          await render()
+        }
+        await verifyOfflineMp4(tools.ffprobe, destination, plan, controller.signal)
+      })
+      return true
+    } finally {
+      for (const file of titleFiles) await unlink(file).catch(() => undefined)
+      if (titleDirectory) await rmdir(titleDirectory).catch(() => undefined)
+      offlineController = null
+      offlineProgress = null
+    }
+  })
+
+  ipcMain.handle('studio:export-folder', async (event, current: unknown, pick: unknown) => {
+    if (!isMainRenderer(event) || !mainWindow) throw new Error('Untrusted Studio export sender')
+    const defaultPath = typeof current === 'string' && path.isAbsolute(current) ? current : app.getPath('videos')
+    if (pick !== true) return defaultPath
+    const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose Studio export folder', defaultPath, properties: ['openDirectory', 'createDirectory'] })
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+  ipcMain.handle('studio:export-plan', (event, folder: unknown, name: unknown, bytes: unknown, increment: unknown, replace: unknown) => {
+    if (!isMainRenderer(event) || typeof folder !== 'string' || typeof name !== 'string' || typeof bytes !== 'number') throw new Error('Invalid Studio export settings.')
+    return planStudioExport(folder, name, bytes, increment === true, replace === true ? verifyStudioReplacement : undefined)
+  })
+  ipcMain.handle('studio:export-start', async (event, destination: unknown, format: unknown, bytes: unknown, replace: unknown) => {
+    if (!isMainRenderer(event) || !mainWindow || typeof destination !== 'string' || !path.isAbsolute(destination)
+      || (format !== 'mp4' && format !== 'webm') || typeof bytes !== 'number') throw new Error('Invalid Studio export settings.')
+    if (studioExport || startingExport) throw new Error('A Studio export is already active.')
+    startingExport = true
+    const parent = mainWindow
+    try {
+      const replacement = replace === true ? verifyStudioReplacement : undefined
+      const verified = await planStudioExport(path.dirname(destination), path.basename(destination), bytes, false, replacement)
+      const output = await createStudioExportFile(verified, format, replacement ? () => replacement(verified) : undefined)
+      if (parent.isDestroyed()) { await output.abort(); return null }
+      studioExport = output
+      studioExportDestination = verified
+      parent.webContents.setBackgroundThrottling(false)
+      return output.id
+    } finally {
+      startingExport = false
+    }
+  })
+  ipcMain.handle('studio:export-write', (event, id: unknown, bytes: unknown) => {
+    const output = getExport(event, id)
+    if (!ArrayBuffer.isView(bytes) || !(bytes instanceof Uint8Array) || bytes.byteLength > 8 * 1024 * 1024) throw new Error('Invalid Studio export chunk.')
+    return output.write(bytes)
+  })
+  ipcMain.handle('studio:export-seal', async (event, id: unknown, indexWebm: unknown) => {
+    const output = getExport(event, id)
+    const media = await output.seal(indexWebm === true)
+    if (studioExport !== output) throw new Error('Studio export was cancelled.')
+    pendingStudioExportMedia.set(output.id, media)
+    return media.size
+  })
+  ipcMain.handle('studio:export-publish', async (event, id: unknown, notify: unknown, openFolder: unknown, sound: unknown) => {
+    const output = getExport(event, id)
+    const destination = studioExportDestination!
+    await output.publish()
+    pendingStudioExportMedia.delete(output.id)
+    if (studioExport === output) studioExport = null
+    if (!event.sender.isDestroyed()) event.sender.setBackgroundThrottling(true)
+    const identity = await studioExportFingerprint(destination).catch(() => null)
+    completedStudioExports.set(output.id, { path: destination, fingerprint: identity?.fingerprint ?? '' })
+    if (completedStudioExports.size > 20) completedStudioExports.delete(completedStudioExports.keys().next().value!)
+    try {
+      if (notify === true && Notification.isSupported()) new Notification({ title: "That's a wrap.", body: path.basename(destination), silent: sound !== true }).show()
+      else if (sound === true) shell.beep()
+      if (openFolder === true) shell.showItemInFolder(destination)
+    } catch (error) {
+      console.warn('Studio exported the video but could not run a completion action', error)
+    }
+  })
+  ipcMain.handle('studio:export-action', async (event, id: unknown, action: unknown) => {
+    if (!isMainRenderer(event) || typeof id !== 'string') throw new Error('Untrusted Studio export sender')
+    const destination = completedStudioExports.get(id)?.path
+    if (!destination) throw new Error('The exported file is no longer available.')
+    if (action === 'folder') shell.showItemInFolder(destination)
+    else if (action === 'play') {
+      const error = await shell.openPath(destination)
+      if (error) throw new Error(error)
+    }
+  })
+  ipcMain.handle('studio:export-failed', (event) => {
+    if (!isMainRenderer(event)) throw new Error('Untrusted Studio export sender')
+    if (Notification.isSupported()) new Notification({ title: 'Studio export failed', body: 'Open APX Studio for details.', silent: true }).show()
+  })
+  ipcMain.handle('studio:export-abort', (event, id: unknown) => {
+    getExport(event, id)
+    return cancelStudioExport()
+  })
+}
+
+function cancelStudioExport() {
+  const output = studioExport
+  if (!output) return
+  offlineController?.abort()
+  studioExport = null
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.setBackgroundThrottling(true)
+  pendingStudioExportMedia.delete(output.id)
+  return output.abort()
 }
 
 function isOverlayRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
@@ -97,12 +363,13 @@ function registerScreenCaptureIpc() {
   ipcMain.handle('capture:resolve-source-picker', async (event, value: unknown) => {
     if (!isMainRenderer(event)) throw new Error('Untrusted screen capture sender')
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid screen source response')
-    const response = value as { requestId?: unknown; sourceId?: unknown }
+    const response = value as { requestId?: unknown; sourceId?: unknown; includeSystemAudio?: unknown }
     if (typeof response.requestId !== 'string' || response.requestId.length > 64
+      || (response.includeSystemAudio !== undefined && typeof response.includeSystemAudio !== 'boolean')
       || !(response.sourceId === null || typeof response.sourceId === 'string' && response.sourceId.length <= 300)) {
       throw new TypeError('Invalid screen source response')
     }
-    await screenCaptureManager.resolveRequest(response.requestId, response.sourceId)
+    await screenCaptureManager.resolveRequest(response.requestId, response.sourceId, response.includeSystemAudio === true)
   })
 }
 
@@ -110,6 +377,19 @@ function registerStudioIpc() {
   const requireMain = (event: Electron.IpcMainInvokeEvent) => {
     if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
   }
+  ipcMain.handle('studio:native-preview-available', (event) => {
+    requireMain(event)
+    return studioNativeRecording.available()
+  })
+  ipcMain.handle('studio:native-preview-start', (event) => {
+    requireMain(event)
+    if (!mainWindow) throw new Error('The APX window is unavailable.')
+    return studioNativeRecording.start(mainWindow)
+  })
+  ipcMain.handle('studio:native-preview-stop', (event) => {
+    requireMain(event)
+    return studioNativeRecording.stop()
+  })
   ipcMain.handle('studio:get-snapshot', (event) => {
     requireMain(event)
     return studioManager.getSnapshot()
@@ -153,12 +433,25 @@ async function createSplash() {
   splashWindow.webContents.on('will-navigate', (event) => event.preventDefault())
 }
 
+let captionTheme: 'light' | 'dark' = 'dark'
+
+function styleNativeCaption(window: BrowserWindow) {
+  if (process.platform !== 'win32') return
+  const directory = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : here
+  const handle = window.getNativeWindowHandle()
+  const hwnd = handle.length === 8 ? handle.readBigInt64LE().toString() : handle.readInt32LE().toString()
+  execFile(path.join(directory, 'StyleMainWindow.exe'), [hwnd, captionTheme], { windowsHide: true, timeout: 3000 }, (error) => {
+    if (error) console.warn('[APX Desktop] Could not style the native caption:', error.message)
+  })
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 960,
     minHeight: 640,
+    ...(process.platform === 'win32' && { title: ' ' }),
     show: false,
     backgroundColor: '#080808',
     webPreferences: {
@@ -169,6 +462,9 @@ function createWindow() {
     },
   })
   mainWindow.setMenuBarVisibility(false)
+  if (process.platform === 'win32') {
+    mainWindow.on('page-title-updated', (event) => event.preventDefault())
+  }
 
   installExternalLinkHandling(mainWindow, developmentUrl)
 
@@ -176,6 +472,7 @@ function createWindow() {
     if (!mainWindow) return
     console.info('[APX Desktop] Renderer is ready; showing the application window.')
     mainWindow.show()
+    styleNativeCaption(mainWindow)
     const splash = splashWindow
     splashWindow = null
     if (!splash || splash.isDestroyed()) return
@@ -194,7 +491,10 @@ function createWindow() {
   mainWindow.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (isMainFrame && code !== -3) console.error(`[APX Desktop] Renderer failed to load (${code}): ${description} [${url}]`)
   })
-  mainWindow.webContents.on('render-process-gone', () => screenCaptureManager.cancelPending())
+  mainWindow.webContents.on('render-process-gone', () => {
+    screenCaptureManager.cancelPending()
+    void cancelStudioExport()?.catch(console.warn)
+  })
 
   if (developmentUrl) {
     const applicationUrl = `${developmentUrl.replace(/\/+$/, '')}/app`
@@ -208,6 +508,7 @@ function createWindow() {
   void overlayManager.initialize(mainWindow)
   mainWindow.on('closed', () => {
     screenCaptureManager.cancelPending()
+    void cancelStudioExport()?.catch(console.warn)
     mainWindow = null
     overlayManager.shutdown()
   })
@@ -217,13 +518,34 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   await configurePermissions(developmentUrl, () => mainWindow)
   screenCaptureManager.initialize()
+  ipcMain.on('desktop:caption-theme', (event, theme: unknown) => {
+    if (process.platform !== 'win32' || !mainWindow || !isMainRenderer(event)) return
+    if (theme !== 'light' && theme !== 'dark') return
+    captionTheme = theme
+    if (mainWindow.isVisible()) styleNativeCaption(mainWindow)
+  })
   ipcMain.handle('desktop:get-info', (event) => {
     if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
     return { version: app.getVersion(), platform: process.platform }
   })
+  ipcMain.handle('studio:register-local-media', (event, selectedPath: unknown) => {
+    if (!isMainRenderer(event)) throw new Error('Untrusted Studio media sender')
+    return registerStudioLocalMedia(selectedPath)
+  })
+  ipcMain.handle('studio:legacy-video-source', (event, assetId: unknown, name: unknown, size: unknown, modified: unknown) => {
+    if (!isMainRenderer(event) || typeof assetId !== 'string' || typeof name !== 'string' || typeof size !== 'number' || typeof modified !== 'number'
+      || !Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(modified)) return null
+    return findLegacyVideoSource(assetId, name, size, modified)
+  })
+  ipcMain.handle('studio:remember-legacy-video-source', (event, assetId: unknown, name: unknown, size: unknown, modified: unknown, localId: unknown) => {
+    if (!isMainRenderer(event) || typeof assetId !== 'string' || typeof name !== 'string' || typeof localId !== 'string'
+      || typeof size !== 'number' || typeof modified !== 'number' || !Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(modified)) return
+    return rememberLegacyVideoSource(assetId, name, size, modified, localId)
+  })
   registerOverlayIpc()
   registerScreenCaptureIpc()
   registerStudioIpc()
+  registerStudioExportIpc()
 
   await createSplash()
   createWindow()
@@ -235,6 +557,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  try { studioNativeRecording.requestStop() } catch (error) { console.error('Could not signal native recording to stop', error) }
   if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy()
   splashWindow = null
   overlayManager.shutdown()

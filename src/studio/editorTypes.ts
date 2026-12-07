@@ -1,13 +1,18 @@
 import type { APXGameEvent } from './gameEvents.ts'
 
 export type EditorAssetKind = 'video' | 'audio' | 'image'
-export type EditorAssetSource = 'studio-recording' | 'imported-file'
-export type EditorTrackKind = 'video' | 'music' | 'text'
+export type EditorAssetSource = 'studio-recording' | 'imported-file' | 'local-file'
+export type EditorMedia = Blob | string
+export type EditorTrackKind = 'video' | 'clip-audio' | 'music' | 'text'
 export type EditorAspectRatio = '16:9' | '9:16' | '1:1' | 'custom'
+export type EditorFadeCurve = 'linear' | 'fast' | 'slow' | 'smooth'
+export type EditorFade = { durationSeconds: number; curve: EditorFadeCurve }
+export type EditorFadeEdge = 'fadeIn' | 'fadeOut'
 
 export type EditorAsset = {
   id: string
   source: EditorAssetSource
+  offlineLocalMedia?: { id: string; mimeType: string }
   recordingId: string | null
   name: string
   kind: EditorAssetKind
@@ -16,6 +21,7 @@ export type EditorAsset = {
   durationSeconds: number | null
   width: number | null
   height: number | null
+  hasAudio?: boolean
   modifiedAt: string
   highlights: number[]
   eventMarkers?: APXGameEvent[]
@@ -34,6 +40,8 @@ export type EditorTextStyle = {
 
 export type EditorClip = {
   id: string
+  audioDetached?: boolean
+  linkId?: string
   assetId: string | null
   kind: EditorAssetKind | 'text'
   positionSeconds: number
@@ -41,6 +49,8 @@ export type EditorClip = {
   sourceEndSeconds: number | null
   volume: number
   muted: boolean
+  fadeIn?: EditorFade
+  fadeOut?: EditorFade
   audioFadeInSeconds?: number
   audioFadeOutSeconds?: number
   textFadeInSeconds?: number
@@ -72,6 +82,7 @@ export type EditorProject = {
   createdAt: string
   modifiedAt: string
   assets: EditorAsset[]
+  thumbnail?: string
   tracks: EditorTrack[]
   output: {
     aspectRatio: EditorAspectRatio
@@ -79,11 +90,12 @@ export type EditorProject = {
     height: number
     frameRate: 30 | 60
     quality?: 'compact' | 'balanced' | 'high'
+    format?: 'webm' | 'mp4'
     codec?: 'auto' | 'vp9' | 'vp8'
   }
 }
 
-export type EditorProjectSummary = Pick<EditorProject, 'id' | 'name' | 'createdAt' | 'modifiedAt' | 'output'> & {
+export type EditorProjectSummary = Pick<EditorProject, 'id' | 'name' | 'createdAt' | 'modifiedAt' | 'output' | 'thumbnail'> & {
   clipCount: number
   durationSeconds: number
 }

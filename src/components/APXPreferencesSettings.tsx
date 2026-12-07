@@ -5,12 +5,12 @@ import { useAppState } from '../context/AppState.tsx'
 import { applyAPXPreferences, type APXPreferences } from '../lib/preferences.ts'
 import { supabase } from '../lib/supabase.ts'
 import { card, primaryButton } from '../styles/ui.ts'
+import { WorkspaceNavigationSettings } from './WorkspaceNavigationSettings.tsx'
 
 const defaults: Required<APXPreferences> = { theme:'system', accent:'#c1122f', background:'apx', motion:'system', contrast:'standard', textSize:'default', density:'balanced', outlineColor:'off', notificationSound:true, appearOffline:false }
 const accents = [['Crimson','#c1122f'],['Blue','#3b82f6'],['Purple','#a855f7'],['Green','#22c55e'],['Orange','#f97316'],['Pink','#ec4899']] as const
 const outlineColors = [['Crimson','#c1122f'],['Blue','#3b82f6'],['Green','#22c55e'],['Purple','#a855f7'],['Orange','#f97316'],['White','#ffffff']] as const
 const backgrounds = [['APX','apx'],['Graphite','graphite'],['Midnight','midnight'],['Abstract','abstract'],['Futuristic','futuristic'],['Minimal','minimal']] as const
-
 export function APXPreferencesSettings() {
   const { user } = useAuth()
   const { notificationSoundEnabled, setNotificationSoundEnabled } = useAppState()
@@ -59,7 +59,8 @@ export function APXPreferencesSettings() {
   }
 
   return <section className={`${card} mb-4 p-5 sm:p-6`}>
-    <h2 className="text-base font-semibold">Your APX experience</h2><p className="mt-1 text-sm text-muted">Personalize the way APX looks and feels.</p>
+    <h2 className="text-base font-semibold">Appearance</h2><p className="mt-1 text-sm text-muted">Personalize the way APX looks and feels.</p>
+    <WorkspaceNavigationSettings />
     {loading ? <p role="status" className="mt-4 text-sm text-muted">Loading preferences…</p> : <div className="mt-5 space-y-5">
       <div><p className="text-sm font-medium">Theme</p><Choice value={prefs.theme} options={['system','dark','light']} labels={['Follow System','Dark','Light']} onChange={(v)=>update('theme',v)}/></div>
       <div><p className="text-sm font-medium">Accent color</p><div className="mt-2 flex flex-wrap gap-2">{accents.map(([label,color])=><button type="button" key={label} title={label} aria-label={label} aria-pressed={prefs.accent===color} onClick={()=>update('accent',color)} className={`grid h-8 w-8 place-items-center rounded-full border-2 ${prefs.accent===color?'border-ink':'border-transparent'}`} style={{backgroundColor:color}}>{prefs.accent===color?<Check size={14} className="text-white"/>:null}</button>)}<label className="flex items-center gap-2 rounded-full border border-line px-3 text-xs text-muted">Custom<input type="color" value={prefs.accent} aria-label="Custom accent color" onChange={(e)=>update('accent',e.target.value)} className="h-6 w-6 border-0 bg-transparent p-0"/></label></div></div>

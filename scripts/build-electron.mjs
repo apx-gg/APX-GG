@@ -1,7 +1,9 @@
 import { build } from 'esbuild'
 import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { buildWindowStyle } from './build-window-style.mjs'
 
 await mkdir('electron-dist', { recursive: true })
+buildWindowStyle()
 
 for (const [entryPoint, outfile] of [
   ['electron/main.ts', 'electron-dist/main.cjs'],

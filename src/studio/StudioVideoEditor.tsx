@@ -1,25 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { ChevronLeft, Clapperboard, Copy, Film, FileAudio2, FileImage, FileVideo2, Grid2X2, ImagePlus, Lock, Music2, Pause, Play, Plus, Redo2, Scissors, Search, Trash2, Type, Undo2, Unlock, Volume2, VolumeX } from 'lucide-react'
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { ChevronLeft, Clapperboard, Copy, Film, FileAudio2, FileImage, FileVideo2, Grid2X2, ImagePlus, Link2, Lock, MousePointer2, Music2, Pause, Pin, Play, Plus, Redo2, Scissors, Search, Trash2, Type, Undo2, Unlock, Volume2, VolumeX } from 'lucide-react'
 import type { StudioRecordingFile } from './types.ts'
-import type { EditorAsset, EditorClip, EditorProject, EditorProjectSummary, EditorTrack } from './editorTypes.ts'
-import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, fitMediaInFrame, moveClips, normalizeOutputDimension, projectDuration, removeClip, splitClip, updateClip, updateTrack, withProjectName } from './editorModel.ts'
-import { deleteEditorProject, listEditorProjects, measureEditorMedia, readEditorAssetBlob, readEditorProject, saveEditorAsset, saveEditorProject } from './editorStore.ts'
+import { desktopBridge } from '../platform/desktop.ts'
+import type { EditorAsset, EditorClip, EditorFade, EditorFadeCurve, EditorFadeEdge, EditorMedia, EditorProject, EditorProjectSummary, EditorTrack } from './editorTypes.ts'
+import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, linkedClipIds, normalizeOutputDimension, projectDuration, rearrangeClips, removeClips, setClipFade, splitClips, timelineFrame, toggleClipLink, trimClips, updateClip, updateTrack, withProjectName } from './editorModel.ts'
+import { activeClipAt, canReuseVideoAudio, clipGainAt, crossfadeProgress, drawEditorTitle, drawTimelineFrame, outgoingVideoAudio, sourceTimeAt, timelineCrossfade } from './editorRender.ts'
+import { publishWorkspaceActivity } from '../layout/workspaceActivity.ts'
+import { renderEditorExport } from './editorExport.ts'
+import { copyOriginalExport, originalExportAsset } from './originalExport.ts'
+import { offlineExportPlan, offlineFrameCount, type OfflineExportPlan } from './offlineExportPlan.ts'
+import { verifyLegacySource } from './verifyLegacySource.ts'
+import { NewProjectDialog } from './NewProjectDialog.tsx'
+import { videoProjectThumbnail } from './editorThumbnail.ts'
+import { clipEdgeFade, fadeCurves, fadeProgress } from './editorFade.ts'
+import { deleteEditorProject, editorMediaUrl, localEditorMediaUrl, releaseEditorMediaUrl, listEditorProjects, measureEditorMedia, readEditorAssetBlob, readEditorProject, saveEditorAsset, saveEditorProject } from './editorStore.ts'
+
+type ClipDragMode = 'move' | 'trim-start' | 'trim-end' | EditorFadeEdge
+
+const fadePaths = Object.fromEntries(fadeCurves.map(({ id }) => [
+  id,
+  Object.fromEntries((['fadeIn', 'fadeOut'] as const).map((edge) => [edge,
+    Array.from({ length: 17 }, (_, step) => {
+      const fraction = step / 16
+      return `${fraction * 100} ${100 - fadeProgress(edge === 'fadeIn' ? fraction : 1 - fraction, id) * 100}`
+    }).join(' L'),
+  ])),
+]))
 
 type Props = {
+  active?: boolean
   initialProject: EditorProject | null
   recordings: StudioRecordingFile[]
-  isElectron: boolean
   onBack: () => void
   getRecordingBlob: (id: string) => Promise<Blob>
 }
 
-type SaveHandle = {
-  createWritable: () => Promise<{ write: (value: Blob) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }>
-  getFile?: () => Promise<File>
-}
+const exportPreferencesKey = 'apx.studio.export.preferences'
+const defaultExportPreferences = { folder: '', remember: false, increment: true, notify: false, notifyFailure: false, openFolder: false, sound: false }
 
-type SavePickerWindow = Window & {
-  showSaveFilePicker?: (options: Record<string, unknown>) => Promise<SaveHandle>
+function readExportPreferences() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(exportPreferencesKey) ?? 'null')
+    return { ...defaultExportPreferences, ...saved } as typeof defaultExportPreferences
+  } catch { return defaultExportPreferences }
 }
 
 const formatTime = (seconds: number) => {
@@ -30,22 +53,18 @@ const formatTime = (seconds: number) => {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}` : `${minutes}:${String(remaining).padStart(2, '0')}`
 }
 
-function createAssetId() { return crypto.randomUUID() }
-
-function clipGainAt(clip: EditorClip, project: EditorProject, timelineSeconds: number, multiplier = 1) {
-  const elapsed = Math.max(0, timelineSeconds - clip.positionSeconds)
-  const duration = clipDuration(project, clip)
-  const fadeIn = clip.audioFadeInSeconds ?? 0
-  const fadeOut = clip.audioFadeOutSeconds ?? 0
-  const fadeInGain = fadeIn > 0 ? clamp(elapsed / fadeIn, 0, 1) : 1
-  const fadeOutGain = fadeOut > 0 ? clamp((duration - elapsed) / fadeOut, 0, 1) : 1
-  return clamp(clip.volume * multiplier * fadeInGain * fadeOutGain, 0, 1)
+function formatTimecode(seconds: number, frameRate: number) {
+  const frame = Math.max(0, Math.round(seconds * frameRate))
+  return `${formatTime(Math.floor(frame / frameRate))}:${String(frame % frameRate).padStart(2, '0')}`
 }
 
+function createAssetId() { return crypto.randomUUID() }
+
 function exportVideoBitrate(project: EditorProject) {
-  const presetRate = project.output.quality === 'compact' ? 4_000_000 : project.output.quality === 'high' ? 16_000_000 : 8_000_000
+  const presetRate = project.output.quality === 'compact' ? 6_000_000 : project.output.quality === 'high' ? 32_000_000 : 20_000_000
   const pixelFactor = (project.output.width * project.output.height) / (1920 * 1080)
-  return Math.round(Math.min(50_000_000, Math.max(1_500_000, presetRate * pixelFactor)))
+  const frameRateFactor = project.output.frameRate === 60 ? 1 : 0.7
+  return Math.round(Math.min(100_000_000, Math.max(1_500_000, presetRate * pixelFactor * frameRateFactor)))
 }
 
 function supportedExportMimeTypes() {
@@ -56,9 +75,15 @@ function supportedExportMimeTypes() {
   ].filter((option) => MediaRecorder.isTypeSupported(option.mimeType))
 }
 
-function safeExportName(name: string) {
+function supportedMp4MimeType() {
+  if (typeof MediaRecorder === 'undefined') return undefined
+  const mimeType = 'video/mp4;codecs=avc1,opus'
+  return MediaRecorder.isTypeSupported(mimeType) ? mimeType : undefined
+}
+
+function safeExportName(name: string, format: 'webm' | 'mp4' = 'webm') {
   const base = name.trim().replace(/\.(webm|mp4)$/i, '').replace(/[/:*?"<>|]+/g, '-').slice(0, 120) || 'APX Studio export'
-  return `${base}.webm`
+  return `${base}.${format}`
 }
 
 let activeFilmstripJobs = 0
@@ -100,10 +125,11 @@ function waitForVideoEvent(video: HTMLVideoElement, event: 'loadedmetadata' | 's
   })
 }
 
-async function createTimelineFilmstrip(blob: Blob, clip: EditorClip, assetDuration: number | null, signal: AbortSignal) {
-  const objectUrl = URL.createObjectURL(blob)
+async function createTimelineFilmstrip(blob: EditorMedia, clip: Pick<EditorClip, 'sourceStartSeconds' | 'sourceEndSeconds'>, assetDuration: number | null, signal: AbortSignal) {
+  const objectUrl = editorMediaUrl(blob)
   const video = document.createElement('video')
   video.preload = 'metadata'
+    video.crossOrigin = 'anonymous'
   video.muted = true
   video.playsInline = true
   try {
@@ -142,14 +168,15 @@ async function createTimelineFilmstrip(blob: Blob, clip: EditorClip, assetDurati
   } finally {
     video.removeAttribute('src')
     video.load()
-    URL.revokeObjectURL(objectUrl)
+    releaseEditorMediaUrl(objectUrl)
   }
 }
 
-async function createTimelineStill(blob: Blob) {
-  const objectUrl = URL.createObjectURL(blob)
+async function createTimelineStill(blob: EditorMedia) {
+  const objectUrl = editorMediaUrl(blob)
   try {
     const image = new Image()
+    image.crossOrigin = 'anonymous'
     image.src = objectUrl
     await image.decode()
     if (!image.naturalWidth || !image.naturalHeight) return null
@@ -161,37 +188,38 @@ async function createTimelineStill(blob: Blob) {
     const height = image.naturalHeight * scale
     canvas.getContext('2d')?.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height)
     return canvas.toDataURL('image/jpeg', .55)
-  } finally { URL.revokeObjectURL(objectUrl) }
+  } finally { releaseEditorMediaUrl(objectUrl) }
 }
 
-async function createAudioWaveform(blob: Blob) {
+async function createAudioWaveform(blob: EditorMedia) {
   const AudioContextConstructor = window.AudioContext
   if (!AudioContextConstructor) return null
   const context = new AudioContextConstructor()
   try {
-    const decoded = await context.decodeAudioData(await blob.arrayBuffer())
+    const payload = typeof blob === 'string' ? await (await fetch(blob)).arrayBuffer() : await blob.arrayBuffer()
+    const decoded = await context.decodeAudioData(payload)
     const channels = Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index))
     return audioPeakEnvelope(channels, 72)
   } finally { await context.close().catch(() => undefined) }
 }
 
-function TimelineClipPreview({ asset, clip, duration, getBlob }: { asset: EditorAsset; clip: EditorClip; duration: number; getBlob: (asset: EditorAsset) => Promise<Blob> }) {
+const TimelineClipPreview = memo(function TimelineClipPreview({ asset, sourceStartSeconds, sourceEndSeconds, duration, getBlob }: { asset: EditorAsset; sourceStartSeconds: number; sourceEndSeconds: number | null; duration: number; getBlob: (asset: EditorAsset) => Promise<EditorMedia> }) {
   const [filmstrip, setFilmstrip] = useState<{ key: string; image: string } | null>(null)
-  const filmstripKey = `${asset.id}:${clip.id}:${clip.sourceStartSeconds}:${clip.sourceEndSeconds ?? ''}:${duration}`
+  const filmstripKey = `${asset.id}:${sourceStartSeconds}:${sourceEndSeconds ?? ''}:${duration}`
   useEffect(() => {
     if ((asset.kind !== 'video' && asset.kind !== 'image') || duration * 28 < 112) return
     const controller = new AbortController()
     void withFilmstripSlot(controller.signal, async () => {
       const blob = await getBlob(asset)
-      return asset.kind === 'image' ? createTimelineStill(blob) : createTimelineFilmstrip(blob, clip, asset.durationSeconds, controller.signal)
+      return asset.kind === 'image' ? createTimelineStill(blob) : createTimelineFilmstrip(blob, { sourceStartSeconds, sourceEndSeconds }, asset.durationSeconds, controller.signal)
     })
       .then((result) => { if (result && !controller.signal.aborted) setFilmstrip({ key: filmstripKey, image: result }) })
     return () => controller.abort()
-  }, [asset, clip, duration, filmstripKey, getBlob])
+  }, [asset, sourceStartSeconds, sourceEndSeconds, duration, filmstripKey, getBlob])
   return (asset.kind === 'video' || asset.kind === 'image') && duration * 28 >= 112 && filmstrip?.key === filmstripKey ? <span className="apx-editor-filmstrip" aria-hidden="true" style={{ backgroundImage: `url("${filmstrip.image}")` }} /> : null
-}
+})
 
-function TimelineAudioWaveform({ asset, getBlob }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<Blob> }) {
+function TimelineAudioWaveform({ asset, getBlob }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<EditorMedia> }) {
   const [waveform, setWaveform] = useState<{ key: string; peaks: number[] } | null>(null)
   const key = `${asset.id}:${asset.modifiedAt}`
   const eligible = asset.sizeBytes <= 8 * 1024 * 1024 && asset.durationSeconds !== null && asset.durationSeconds <= 90
@@ -205,9 +233,10 @@ function TimelineAudioWaveform({ asset, getBlob }: { asset: EditorAsset; getBlob
   return eligible && waveform?.key === key ? <span className="apx-editor-waveform" aria-hidden="true">{waveform.peaks.map((peak, index) => <i key={index} style={{ height: `${Math.max(8, peak * 100)}%` }} />)}</span> : null
 }
 
-function timelineSnapPoints(project: EditorProject, playhead: number) {
+function timelineSnapPoints(project: EditorProject, playhead: number, excluded: Set<string>) {
   const videoTrack = project.tracks.find((track) => track.kind === 'video')
   const highlights = videoTrack?.clips.flatMap((clip) => {
+    if (excluded.has(clip.id)) return []
     const asset = project.assets.find((item) => item.id === clip.assetId)
     const clipEnd = clip.sourceEndSeconds ?? asset?.durationSeconds ?? Infinity
     return (asset?.highlights ?? [])
@@ -217,7 +246,7 @@ function timelineSnapPoints(project: EditorProject, playhead: number) {
   return [playhead, ...highlights]
 }
 
-function ProjectThumbnail({ asset, getBlob }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<Blob> }) {
+function ProjectThumbnail({ asset, getBlob }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<EditorMedia> }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [thumbnail, setThumbnail] = useState<string | null>(null)
   useEffect(() => {
@@ -229,15 +258,17 @@ function ProjectThumbnail({ asset, getBlob }: { asset: EditorAsset; getBlob: (as
       try {
         const blob = await getBlob(asset)
         if (cancelled) return
-        objectUrl = URL.createObjectURL(blob)
+        objectUrl = editorMediaUrl(blob)
         if (asset.kind === 'image') {
           const image = new Image()
+          image.crossOrigin = 'anonymous'
           image.onload = () => { if (!cancelled) setThumbnail(objectUrl) }
           image.src = objectUrl
           return
         }
         const video = document.createElement('video')
         video.preload = 'metadata'
+        video.crossOrigin = 'anonymous'
         video.muted = true
         video.onloadedmetadata = () => { video.currentTime = Math.min(1, Math.max(0, video.duration / 4)) }
         video.onseeked = () => {
@@ -259,10 +290,10 @@ function ProjectThumbnail({ asset, getBlob }: { asset: EditorAsset; getBlob: (as
       observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) { observer?.disconnect(); void load() } }, { rootMargin: '100px' })
       observer.observe(host)
     } else void load()
-    return () => { cancelled = true; observer?.disconnect(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
+    return () => { cancelled = true; observer?.disconnect(); if (objectUrl) releaseEditorMediaUrl(objectUrl) }
   }, [asset, getBlob])
   const Icon = asset.kind === 'audio' ? FileAudio2 : asset.kind === 'image' ? FileImage : FileVideo2
-  return <div ref={hostRef} className="grid h-12 w-[72px] shrink-0 place-items-center overflow-hidden border border-[#303037] bg-[#09090b] text-[#777781]">
+  return <div ref={hostRef} className="grid h-12 w-[72px] shrink-0 place-items-center overflow-hidden border border-line bg-background/80 text-muted">
     {thumbnail ? <img src={thumbnail} alt="" className="h-full w-full object-cover" /> : <Icon size={19} />}
   </div>
 }
@@ -272,28 +303,45 @@ function EditorSplitter({ label, onResize }: { label: string; onResize: (delta: 
   return <div role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0} className="apx-editor-splitter" onPointerDown={(event) => { start.current = event.clientX; event.currentTarget.setPointerCapture(event.pointerId) }} onPointerMove={(event) => { if (start.current === null || !(event.buttons & 1)) return; const delta = event.clientX - start.current; start.current = event.clientX; onResize(delta) }} onPointerUp={() => { start.current = null }} onKeyDown={(event) => { if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return; event.preventDefault(); onResize(event.key === 'ArrowLeft' ? -12 : 12) }} />
 }
 
-function MediaAssetCard({ asset, getBlob, onAdd, draggable = true }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<Blob>; onAdd: () => void; draggable?: boolean }) {
-  return <div className="group flex items-center gap-2 border border-[#29292f] bg-[#151519] p-2" draggable={draggable} onDragStart={(event) => { event.dataTransfer.setData('application/x-apx-editor-asset', asset.id); event.dataTransfer.effectAllowed = 'copy' }}>
+function MediaAssetCard({ asset, getBlob, onAdd, draggable = true }: { asset: EditorAsset; getBlob: (asset: EditorAsset) => Promise<EditorMedia>; onAdd: () => void; draggable?: boolean }) {
+  return <div className="group flex items-center gap-2 border border-line bg-surface/75 p-2" draggable={draggable} onDragStart={(event) => { event.dataTransfer.setData('application/x-apx-editor-asset', asset.id); event.dataTransfer.effectAllowed = 'copy' }}>
     <ProjectThumbnail asset={asset} getBlob={getBlob} />
-    <div className="min-w-0 flex-1"><p className="truncate text-[10px] font-medium text-[#e4e4e9]" title={asset.name}>{asset.name}</p><p className="mt-1 text-[9px] text-[#85858f]">{asset.kind.toUpperCase()} · {asset.kind === 'image' ? 'Still image' : asset.durationSeconds === null ? 'Duration pending' : formatTime(asset.durationSeconds)}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ''}</p></div>
+    <div className="min-w-0 flex-1"><p className="truncate text-[0.625rem] font-medium text-ink" title={asset.name}>{asset.name}</p><p className="mt-1 text-[0.5625rem] text-muted">{asset.kind.toUpperCase()} · {asset.kind === 'image' ? 'Still image' : asset.durationSeconds === null ? 'Duration pending' : formatTime(asset.durationSeconds)}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ''}</p></div>
     <button type="button" className="apx-editor-small-button opacity-80 group-hover:opacity-100" aria-label={`Add ${asset.name} to the timeline`} onClick={onAdd}><Plus size={13} /></button>
   </div>
 }
 
-export function StudioVideoEditor({ initialProject, recordings, isElectron, onBack, getRecordingBlob }: Props) {
+export function StudioVideoEditor({ active = true, initialProject, recordings, onBack, getRecordingBlob }: Props) {
   const [projects, setProjects] = useState<EditorProjectSummary[]>([])
   const [project, setProject] = useState<EditorProject | null>(initialProject)
   const projectRef = useRef<EditorProject | null>(initialProject)
   const [loading, setLoading] = useState(true)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'failed'>('saved')
   const [error, setError] = useState<string | null>(null)
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>(() => initialProject?.tracks.flatMap((track) => track.clips).slice(0, 1).map((clip) => clip.id) ?? [])
   const [playhead, setPlayhead] = useState(0)
   const playheadRef = useRef(0)
   const [playing, setPlaying] = useState(false)
+  if (!active && playing) setPlaying(false)
   const [exportProgress, setExportProgress] = useState<number | null>(null)
   const [exportStage, setExportStage] = useState('')
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  const [exportPreferences, setExportPreferences] = useState(readExportPreferences)
+  const [exportFolder, setExportFolder] = useState(() => exportPreferences.folder)
+  const [exportPlan, setExportPlan] = useState<{ key: string; path: string } | null>(null)
+  const [runningExportPath, setRunningExportPath] = useState('')
+  const [exportPlanError, setExportPlanError] = useState('')
+  const [exportPickerOpen, setExportPickerOpen] = useState(false)
+  const [replaceExportKey, setReplaceExportKey] = useState('')
+  const [copyOriginal, setCopyOriginal] = useState(false)
+  const [offlineAvailable, setOfflineAvailable] = useState(false)
+  const [checkingOriginalSources, setCheckingOriginalSources] = useState(false)
+  const [useOfflineExport, setUseOfflineExport] = useState(true)
+  const [offlineStats, setOfflineStats] = useState<{ frames: number; elapsed: number; totalFrames: number; frameRate: number } | null>(null)
+  const [exportDetailsHidden, setExportDetailsHidden] = useState(false)
+  const [exportElapsed, setExportElapsed] = useState(0)
+  const [completedExport, setCompletedExport] = useState<{ path: string; size: number; duration: number; elapsed: number; action: (action: 'play' | 'folder') => Promise<void> } | null>(null)
   const [exportFilename, setExportFilename] = useState('')
   const exportCancelRef = useRef<(() => void) | null>(null)
   const [zoom, setZoom] = useState(28)
@@ -302,32 +350,170 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   const [assetSort, setAssetSort] = useState<'recent' | 'name' | 'type'>('recent')
   const [includeRipple, setIncludeRipple] = useState(false)
   const [showHighlights, setShowHighlights] = useState(true)
-  const [leftWidth, setLeftWidth] = useState(() => readPanel('left', 218))
-  const [rightWidth, setRightWidth] = useState(() => readPanel('right', 240))
+  const [leftWidth, setLeftWidth] = useState(() => readPanel('left', 250))
+  const [rightWidth, setRightWidth] = useState(() => readPanel('right', 300))
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
   const [mobilePanel, setMobilePanel] = useState<'media' | 'properties' | null>(null)
-  const [timelineHeight, setTimelineHeight] = useState(() => readPanel('timeline', 270))
+  const [timelineHeight, setTimelineHeight] = useState(() => readPanel('timeline', 0))
   const [selectedHighlights, setSelectedHighlights] = useState<string[]>([])
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [previewQuality, setPreviewQuality] = useState<'fit' | 'half' | 'full'>('fit')
-  const [renderingExport, setRenderingExport] = useState(false)
-  const [previewBounds, setPreviewBounds] = useState({ width: 1280, height: 720 })
+  const [previewSource, setPreviewSource] = useState<{ assetId: string; url: string } | null>(null)
+  const [outgoingSource, setOutgoingSource] = useState<{ assetId: string; url: string } | null>(null)
+  const [clipAudioSource, setClipAudioSource] = useState<{ assetId: string; url: string } | null>(null)
+  const [audioSource, setAudioSource] = useState<{ assetId: string; url: string } | null>(null)
+  const [mediaRevision, setMediaRevision] = useState(0)
+  const [playbackBoundary, setPlaybackBoundary] = useState(0)
+  const [previewScale, setPreviewScale] = useState<'native' | 'half' | 'quarter' | 'fit' | 'project'>('fit')
   const [seekSequence, setSeekSequence] = useState(0)
   const [previewVolume, setPreviewVolume] = useState(1)
   const [past, setPast] = useState<EditorProject[]>([])
   const [future, setFuture] = useState<EditorProject[]>([])
-  const [dragPreview, setDragPreview] = useState<{ ids: string[]; deltaSeconds: number; clipId: string; mode: 'move' | 'trim-start' | 'trim-end'; startSeconds: number; endSeconds: number } | null>(null)
+  const [snapEnabled, setSnapEnabled] = useState(true)
+  const [followMouse, setFollowMouse] = useState(() => {
+    try { return localStorage.getItem('apx-editor-follow-mouse') !== 'off' } catch { return true }
+  })
+  const [playheadPinned, setPlayheadPinned] = useState(false)
   const [timelineViewport, setTimelineViewport] = useState({ leftSeconds: 0, widthSeconds: 40 })
-  const dragRef = useRef<{ pointerId: number; startX: number; clip: EditorClip; mode: 'move' | 'trim-start' | 'trim-end'; ids: string[] } | null>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startScroll: number
+    latestX: number
+    frame: number
+    clipId: string
+    mode: ClipDragMode
+    ids: string[]
+    project: EditorProject
+    snapPoints: number[]
+    nodes: Map<string, HTMLElement>
+    painted: Set<HTMLElement>
+  } | null>(null)
+  const zoomAnchor = useRef<{ time: number; offset: number; nextZoom: number } | null>(null)
+  const scrubRef = useRef({ frame: 0, seconds: 0 })
+  const timelineClick = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  useEffect(() => () => {
+    cancelAnimationFrame(scrubRef.current.frame)
+    scrubRef.current.frame = 0
+  }, [active, project?.id])
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const clipAudioRef = useRef<HTMLAudioElement>(null)
+  const outgoingVideoRef = useRef<HTMLVideoElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const previewStageRef = useRef<HTMLDivElement>(null)
   const exportDialogRef = useRef<HTMLElement | null>(null)
   const laneScrollRef = useRef<HTMLDivElement>(null)
+  const committedClips = useRef<Set<string> | null>(null)
+  const exportPercent = exportProgress === null ? null : Math.round(exportProgress)
+  const duration = project ? projectDuration(project) : 0
+  const exportFormat = project?.output.format ?? 'webm'
+  const legacySourceKey = JSON.stringify(project?.assets.filter((asset) => asset.kind === 'video' && asset.source === 'imported-file'
+    && !asset.offlineLocalMedia && project.tracks.some((track) => track.clips.some((clip) => clip.assetId === asset.id))).map((asset) => asset.id) ?? [])
+  const originalAsset = project && exportDialogOpen ? originalExportAsset(project) : null
+  const selectedOriginal = copyOriginal ? originalAsset : null
+  const offlineMp4Plan = offlineAvailable && project && exportDialogOpen
+    ? offlineExportPlan({ ...project, output: { ...project.output, format: 'mp4' } }, exportVideoBitrate(project)) : null
+  const offlinePlan = exportFormat === 'mp4' ? offlineMp4Plan : null
+  const selectedOffline = useOfflineExport && !selectedOriginal ? offlinePlan : null
+  const plannedFilename = project ? safeExportName(exportFilename || project.name, exportFormat) : ''
+  const estimatedExportBytes = selectedOriginal?.sizeBytes ?? (project ? Math.ceil((exportVideoBitrate(project) + 128_000) * duration / 8) : 0)
+  const requestedExportPath = JSON.stringify([exportFolder, plannedFilename])
+  const replaceExport = replaceExportKey === requestedExportPath
+  const exportPlanKey = JSON.stringify([requestedExportPath, estimatedExportBytes, exportPreferences.increment, replaceExport])
+  const exportDestination = exportPlan?.key === exportPlanKey ? exportPlan.path : ''
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(exportPreferencesKey, JSON.stringify({
+        ...exportPreferences,
+        folder: exportPreferences.remember ? exportFolder : '',
+      }))
+    } catch { /* Preferences remain usable for this session. */ }
+  }, [exportPreferences, exportFolder])
+
+  useEffect(() => {
+    if (!exportDialogOpen || exportFolder) return
+    let current = true
+    void desktopBridge.studio.exportFolder('', false).then((folder) => {
+      if (current && folder) setExportFolder(folder)
+    }).catch((cause) => { if (current) setExportPlanError(cause.message) })
+    return () => { current = false }
+  }, [exportDialogOpen, exportFolder])
+
+  useEffect(() => {
+    if (!exportDialogOpen) return
+    let current = true
+    void desktopBridge.studio.offlineExportAvailable().then((available) => {
+      if (current) setOfflineAvailable(available)
+    }).catch(() => undefined)
+    return () => { current = false }
+  }, [exportDialogOpen])
+
+  useEffect(() => {
+    const snapshot = projectRef.current
+    if (!snapshot || !desktopBridge.isAvailable || legacySourceKey === '[]') return
+    const controller = new AbortController()
+    const linked = new Map<string, { id: string; mimeType: string }>()
+    setCheckingOriginalSources(true)
+    void (async () => {
+      for (const id of JSON.parse(legacySourceKey) as string[]) {
+        const asset = snapshot.assets.find((item) => item.id === id)
+        if (!asset || controller.signal.aborted) continue
+        try {
+          const modified = Date.parse(asset.modifiedAt)
+          const source = await desktopBridge.studio.findLegacyVideoSource(id, asset.name, asset.sizeBytes, modified)
+          if (!source) continue
+          const blob = source.verified ? null : await readEditorAssetBlob(id)
+          if (source.verified || (blob?.size === asset.sizeBytes
+            && await verifyLegacySource(blob, localEditorMediaUrl(source.id), controller.signal))) {
+            linked.set(id, { id: source.id, mimeType: source.mimeType })
+            if (!source.verified) void desktopBridge.studio.rememberLegacyVideoSource(id, asset.name, asset.sizeBytes, modified, source.id).catch(console.warn)
+          }
+        } catch (error) {
+          if (!controller.signal.aborted) console.warn('Studio could not verify a registered original recording', error)
+        }
+      }
+      const current = projectRef.current
+      if (controller.signal.aborted || current?.id !== snapshot.id) return
+      setCheckingOriginalSources(false)
+      if (linked.size) setCurrent({ ...current, assets: current.assets.map((asset) => {
+        const source = linked.get(asset.id)
+        return source ? { ...asset, offlineLocalMedia: source } : asset
+      }) })
+    })()
+    return () => { controller.abort(); setCheckingOriginalSources(false) }
+  }, [project?.id, legacySourceKey])
+
+  useEffect(() => {
+    if (!exportDialogOpen || !exportFolder || !plannedFilename) return
+    let current = true
+    setExportPlanError('')
+    const timer = window.setTimeout(() => {
+      void desktopBridge.studio.planExport(exportFolder, plannedFilename, estimatedExportBytes, exportPreferences.increment, replaceExport)
+        .then((destination) => { if (current) setExportPlan({ key: exportPlanKey, path: destination }) })
+        .catch((cause) => { if (current) setExportPlanError(cause.message) })
+    }, 100)
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [exportDialogOpen, exportFolder, plannedFilename, estimatedExportBytes, exportPreferences.increment, replaceExport, exportPlanKey])
+  useEffect(() => {
+    if (exportPercent === null) return
+    publishWorkspaceActivity('studio-export', { label: `Export ${exportPercent}%`, stop: () => exportCancelRef.current?.() })
+    return () => publishWorkspaceActivity('studio-export', null)
+  }, [exportPercent])
+
+  useLayoutEffect(() => {
+    const changed = committedClips.current
+    committedClips.current = null
+    if (!changed || document.documentElement.dataset.apxReducedMotion === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const clip of laneScrollRef.current?.querySelectorAll<HTMLElement>('[data-clip-id]') ?? []) {
+      if (!changed.has(clip.dataset.clipId ?? '')) continue
+      clip.animate([
+        { opacity: .72, outline: '1px solid var(--apx-accent-hover)' },
+        { opacity: 1, outline: '1px solid transparent' },
+      ], { duration: 160, easing: 'ease-out' })
+    }
+  }, [project])
 
   useEffect(() => {
     let live = true
@@ -336,35 +522,24 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   }, [])
 
   useEffect(() => {
-    const stage = previewStageRef.current
-    if (!stage || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return
-      const width = Math.max(1, Math.round(entry.contentRect.width))
-      const height = Math.max(1, Math.round(entry.contentRect.height))
-      setPreviewBounds((current) => current.width === width && current.height === height ? current : { width, height })
-    })
-    observer.observe(stage)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
     if (!project) return
     const handle = window.setTimeout(() => {
       void saveEditorProject(project).then(() => {
-        if (projectRef.current?.id === project.id && projectRef.current.modifiedAt === project.modifiedAt) setSaveState('saved')
-        void refreshProjects()
+        if (projectRef.current === project) setSaveState('saved')
       }).catch((cause) => {
-        setSaveState('failed')
-        setError(cause instanceof Error ? cause.message : 'The project could not be saved locally.')
+        if (projectRef.current === project) {
+          setSaveState('failed')
+          setError(cause instanceof Error ? cause.message : 'The project could not be saved locally.')
+        }
       })
     }, 250)
     return () => window.clearTimeout(handle)
   }, [project])
 
   useEffect(() => () => {
+    exportCancelRef.current?.()
     const latest = projectRef.current
-    if (latest) void saveEditorProject(latest)
+    if (latest) void saveEditorProject(latest).catch(console.error)
   }, [])
 
   useEffect(() => { localStorage.setItem('apx-studio-editor-layout-v1', JSON.stringify({ left: leftWidth, right: rightWidth, timeline: timelineHeight })) }, [leftWidth, rightWidth, timelineHeight])
@@ -373,7 +548,8 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
     const scroller = laneScrollRef.current
     if (!scroller) return
     const updateViewport = () => {
-      const leftSeconds = Math.max(0, (scroller.scrollLeft - 126) / zoom)
+      if (!scroller.clientWidth) return
+      const leftSeconds = scroller.scrollLeft / zoom
       const widthSeconds = Math.max(1, (scroller.clientWidth - 126) / zoom)
       setTimelineViewport((previous) => Math.abs(previous.leftSeconds - leftSeconds) < .05 && Math.abs(previous.widthSeconds - widthSeconds) < .05 ? previous : { leftSeconds, widthSeconds })
     }
@@ -386,48 +562,111 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
 
   const videoTrack = project?.tracks.find((track) => track.kind === 'video')
   const musicTrack = project?.tracks.find((track) => track.kind === 'music')
-  const textTrack = project?.tracks.find((track) => track.kind === 'text')
-  const duration = project ? projectDuration(project) : 0
+  const clipAudioTrack = project?.tracks.find((track) => track.kind === 'clip-audio')
   const safeDuration = Math.max(30, duration + 5)
-  const activeVideoClip = useMemo(() => {
-    if (!project || !videoTrack?.visible) return null
-    return videoTrack.clips.filter((clip) => clip.positionSeconds <= playhead && playhead < clip.positionSeconds + clipDuration(project, clip)).sort((a, b) => a.positionSeconds - b.positionSeconds).at(-1) ?? null
-  }, [project, videoTrack, playhead])
-  const activeAudioClip = useMemo(() => {
-    if (!project || musicTrack?.muted || musicTrack?.visible === false) return null
-    return musicTrack?.clips.filter((clip) => !clip.muted && clip.positionSeconds <= playhead && playhead < clip.positionSeconds + clipDuration(project, clip)).sort((a, b) => a.positionSeconds - b.positionSeconds).at(-1) ?? null
-  }, [project, musicTrack, playhead])
-  const activeText = useMemo(() => {
-    if (!project || !textTrack?.visible || textTrack.muted) return []
-    return textTrack.clips.filter((clip) => clip.kind === 'text' && clip.textStyle && !clip.muted && clip.positionSeconds <= playhead && playhead < clip.positionSeconds + clipDuration(project, clip)).map((clip) => {
-      const elapsed = playhead - clip.positionSeconds
-      const remaining = clipDuration(project, clip) - elapsed
-      const fadeIn = clip.textFadeInSeconds ?? 0
-      const fadeOut = clip.textFadeOutSeconds ?? 0
-      const fadeOpacity = Math.min(fadeIn > 0 ? elapsed / fadeIn : 1, fadeOut > 0 ? remaining / fadeOut : 1)
-      return { ...clip, textStyle: { ...clip.textStyle!, opacity: clip.textStyle!.opacity * clamp(fadeOpacity, 0, 1) } }
-    })
-  }, [project, textTrack, playhead])
+  const minimumZoom = Math.min(4, 720 / safeDuration)
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current
+    const scroller = laneScrollRef.current
+    if (anchor && scroller) scroller.scrollLeft = Math.max(0, anchor.time * zoom - anchor.offset)
+    zoomAnchor.current = null
+  }, [zoom])
+  const handleTimelineWheel = useEffectEvent((event: WheelEvent) => {
+    const scroller = laneScrollRef.current
+    if (!scroller || !event.deltaY || event.defaultPrevented) return
+    if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY))) return
+    event.preventDefault()
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1
+    const pixels = event.deltaY * unit
+    const availableWidth = Math.max(0, scroller.clientWidth - 126)
+    if (event.ctrlKey) {
+      const step = clamp(pixels / 100, -1, 1)
+      const offset = clamp(event.clientX - scroller.getBoundingClientRect().left - 126, 0, availableWidth)
+      changeZoom((zoomAnchor.current?.nextZoom ?? zoom) * Math.pow(1.25, step), offset)
+      return
+    }
+    if (exportProgress !== null || !duration || dragRef.current) return
+    const previous = playheadRef.current
+    const step = Math.max(Math.abs(pixels) / zoom, 1 / frameRate)
+    const offset = previous * zoom - scroller.scrollLeft
+    setPlaying(false)
+    seek(previous - Math.sign(pixels) * step)
+    const anchor = offset >= 0 && offset <= availableWidth ? offset : availableWidth / 3
+    scroller.scrollLeft = Math.max(0, playheadRef.current * zoom - anchor)
+  })
+  useEffect(() => {
+    const scroller = laneScrollRef.current
+    if (!active || !scroller) return
+    const handleWheel = (event: WheelEvent) => handleTimelineWheel(event)
+    scroller.addEventListener('wheel', handleWheel, { passive: false })
+    return () => scroller.removeEventListener('wheel', handleWheel)
+  }, [active, loading, project?.id])
+  const activeVideoClip = project ? activeClipAt(project, videoTrack, playhead) : null
+  const activeAudioClip = project ? activeClipAt(project, musicTrack, playhead, true) : null
+  const embeddedAudioClip = project ? activeClipAt(project, clipAudioTrack, playhead, true) : null
+  const overlap = project ? timelineCrossfade(project, videoTrack, activeVideoClip, playhead) : null
+  const outgoingClip = overlap?.outgoing ?? null
+  const outgoingAssetId = outgoingClip?.assetId
+  const outgoingUrl = outgoingSource?.assetId === outgoingAssetId ? outgoingSource?.url ?? null : null
+  const reuseVideoAudio = canReuseVideoAudio(activeVideoClip, embeddedAudioClip)
+  const detachedAudioClip = reuseVideoAudio ? null : embeddedAudioClip
   const selectedClip = project?.tracks.flatMap((track) => track.clips).find((clip) => selectedClipIds.includes(clip.id)) ?? null
   const visibleAssets = useMemo(() => (project?.assets ?? []).filter((asset) => (assetKind === 'all' || asset.kind === assetKind) && asset.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())).sort((a, b) => assetSort === 'name' ? a.name.localeCompare(b.name) : assetSort === 'type' ? a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) : b.modifiedAt.localeCompare(a.modifiedAt)), [assetKind, assetSort, project?.assets, search])
-  const getAssetBlob = useCallback((asset: EditorAsset) => asset.source === 'studio-recording' && asset.recordingId ? getRecordingBlob(asset.recordingId) : readEditorAssetBlob(asset.id), [getRecordingBlob])
+  const getAssetBlob = useCallback((asset: EditorAsset): Promise<EditorMedia> => {
+    if (asset.source === 'local-file') return Promise.resolve(localEditorMediaUrl(asset.id))
+    return asset.source === 'studio-recording' && asset.recordingId ? getRecordingBlob(asset.recordingId) : readEditorAssetBlob(asset.id)
+  }, [getRecordingBlob])
   const previewAssetId = activeVideoClip?.assetId ?? project?.tracks.find((track) => track.kind === 'video')?.clips.find((clip) => project.assets.find((item) => item.id === clip.assetId)?.durationSeconds === null)?.assetId
+  const source = project?.assets.find((asset) => asset.id === previewAssetId)
+  const projectWidth = project?.output.width ?? 1920
+  const projectHeight = project?.output.height ?? 1080
+  const sourceWidth = source?.width || projectWidth
+  const sourceHeight = source?.height || projectHeight
+  const frameWidth = previewScale === 'project' ? projectWidth : sourceWidth
+  const frameHeight = previewScale === 'project' ? projectHeight : sourceHeight
+  const pixelScale = previewScale === 'half' ? .5 : previewScale === 'quarter' ? .25 : 1
+  const previewWidth = Math.max(1, Math.round(frameWidth * pixelScale))
+  const previewHeight = Math.max(1, Math.round(frameHeight * pixelScale))
+  const fitPreview = previewScale === 'fit' || previewScale === 'project'
 
-  useEffect(() => { playheadRef.current = playhead }, [playhead])
+  const previewUrl = previewSource?.assetId === previewAssetId ? previewSource?.url ?? null : null
+  const thumbnailAsset = project?.thumbnail ? undefined : project?.assets.find((asset) => asset.kind === 'video')
+  const thumbnailStart = videoTrack?.clips.find((clip) => clip.assetId === thumbnailAsset?.id)?.sourceStartSeconds ?? 0
+  const thumbnailUsesPreview = Boolean(thumbnailAsset && thumbnailAsset.id === previewAssetId)
+  const thumbnailPreviewUrl = thumbnailUsesPreview ? previewUrl : null
+  const commitThumbnail = useEffectEvent((projectId: string, assetId: string, thumbnail: string) => {
+    const current = projectRef.current
+    if (current?.id !== projectId || current.thumbnail || !current.assets.some((asset) => asset.id === assetId)) return
+    setCurrent({ ...current, thumbnail })
+  })
+  useEffect(() => {
+    if (!active || !project?.id || !thumbnailAsset || (thumbnailUsesPreview && !thumbnailPreviewUrl)) return
+    const controller = new AbortController()
+    const projectId = project.id
+    const media = thumbnailPreviewUrl ? Promise.resolve(thumbnailPreviewUrl) : getAssetBlob(thumbnailAsset)
+    void media.then((source) => videoProjectThumbnail(source, thumbnailStart, controller.signal)).then((thumbnail) => {
+      if (!controller.signal.aborted) commitThumbnail(projectId, thumbnailAsset.id, thumbnail)
+    }).catch(() => { /* Use the project icon when the source cannot provide a frame. */ })
+    return () => controller.abort()
+  }, [active, getAssetBlob, project?.id, thumbnailAsset, thumbnailPreviewUrl, thumbnailStart, thumbnailUsesPreview])
+  const activeAudioAssetId = activeAudioClip?.assetId
+  const audioUrl = audioSource?.assetId === activeAudioAssetId ? audioSource?.url ?? null : null
+  const clipAudioAssetId = detachedAudioClip?.assetId
+  const clipAudioUrl = clipAudioSource?.assetId === clipAudioAssetId ? clipAudioSource?.url ?? null : null
 
   useEffect(() => {
     let live = true
     let objectUrl: string | null = null
     const sourceProject = projectRef.current
     const asset = sourceProject?.assets.find((item) => item.id === previewAssetId)
-    if (!asset) { setPreviewUrl(null); return }
+    if (!asset) return
     void getAssetBlob(asset).then(async (blob) => {
       const metadata = asset.width !== null && asset.height !== null && (asset.kind === 'image' || asset.durationSeconds !== null)
         ? { durationSeconds: asset.durationSeconds, width: asset.width, height: asset.height }
         : await measureEditorMedia(blob, asset.kind)
       if (!live) return
-      objectUrl = URL.createObjectURL(blob)
-      setPreviewUrl(objectUrl)
+      objectUrl = editorMediaUrl(blob)
+      setPreviewSource({ assetId: asset.id, url: objectUrl })
       if (sourceProject && projectRef.current?.id === sourceProject.id) {
         const latest = projectRef.current
         if (latest && (latest.assets.find((item) => item.id === asset.id)?.durationSeconds !== metadata.durationSeconds || latest.assets.find((item) => item.id === asset.id)?.width !== metadata.width || latest.assets.find((item) => item.id === asset.id)?.height !== metadata.height)) {
@@ -437,145 +676,189 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
         }
       }
     }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : 'This media could not be opened.') })
-    return () => { live = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+    return () => { live = false; if (objectUrl) releaseEditorMediaUrl(objectUrl) }
   }, [getAssetBlob, previewAssetId, project?.id])
 
   useEffect(() => {
-    if (activeVideoClip?.kind !== 'video' || !previewUrl) { videoRef.current?.pause(); return }
-    const video = videoRef.current
-    if (!video) return
-    const target = activeVideoClip.sourceStartSeconds + Math.max(0, playhead - activeVideoClip.positionSeconds)
-    if (seekSequence || Math.abs(video.currentTime - target) > 1.25) {
-      try { video.currentTime = Math.min(target, Math.max(0, video.duration - .01)) } catch { /* Metadata may still be loading. */ }
-    }
-    if (playing) void video.play().catch(() => setPlaying(false))
-    else video.pause()
-    video.volume = clipGainAt(activeVideoClip, project!, playhead, previewVolume)
-    video.muted = activeVideoClip.muted || Boolean(videoTrack?.muted)
-  }, [activeVideoClip, playhead, previewUrl, playing, project, seekSequence, previewVolume, videoTrack?.muted])
-
-  const activeAudioAssetId = activeAudioClip?.assetId
-
-  useEffect(() => {
-    let live = true
-    let objectUrl: string | null = null
     const asset = projectRef.current?.assets.find((item) => item.id === activeAudioAssetId)
-    const audio = audioRef.current
-    if (!asset || !audio) { audio?.pause(); return }
+    if (!asset) return
+    let live = true
+    let url: string | undefined
     void getAssetBlob(asset).then((blob) => {
-      if (!live || !audioRef.current) return
-      objectUrl = URL.createObjectURL(blob)
-      audioRef.current.src = objectUrl
-      audioRef.current.load()
-    }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : 'The music track could not be opened.') })
-    return () => { live = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+      if (!live) return
+      url = editorMediaUrl(blob)
+      setAudioSource({ assetId: asset.id, url })
+    }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : 'The audio track could not be opened.') })
+    return () => { live = false; if (url) releaseEditorMediaUrl(url) }
   }, [activeAudioAssetId, getAssetBlob])
 
   useEffect(() => {
-    const audio = audioRef.current
-    if (!audio || !activeAudioClip || !project) { audio?.pause(); return }
-    const target = activeAudioClip.sourceStartSeconds + Math.max(0, playhead - activeAudioClip.positionSeconds)
-    if (Math.abs(audio.currentTime - target) > 1.5) { try { audio.currentTime = target } catch { /* Metadata can still be loading. */ } }
-    audio.volume = clipGainAt(activeAudioClip, project, playhead, previewVolume)
-    if (playing) void audio.play().catch(() => undefined)
-    else audio.pause()
-  }, [activeAudioClip, playhead, playing, previewVolume, project])
-
-  const seek = useCallback((seconds: number) => {
-    setPlayhead(Math.min(duration, Math.max(0, seconds)))
-    setSeekSequence((value) => value + 1)
-  }, [duration])
+    let live = true
+    let url: string | undefined
+    const asset = projectRef.current?.assets.find((item) => item.id === clipAudioAssetId)
+    if (!asset) return
+    void getAssetBlob(asset).then((blob) => {
+      if (!live) return
+      url = editorMediaUrl(blob)
+      setClipAudioSource({ assetId: asset.id, url })
+    }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : 'The video audio could not be opened.') })
+    return () => { live = false; if (url) releaseEditorMediaUrl(url) }
+  }, [clipAudioAssetId, getAssetBlob])
 
   useEffect(() => {
-    if (!playing || activeVideoClip?.kind === 'video') return
-    const timer = window.setInterval(() => {
-      setPlayhead((current) => {
-        const next = current + .1
-        if (next >= duration) { setPlaying(false); return duration }
-        return next
-      })
-    }, 100)
-    return () => window.clearInterval(timer)
-  }, [activeVideoClip?.id, activeVideoClip?.kind, playing, duration])
+    let live = true
+    let url: string | undefined
+    const asset = projectRef.current?.assets.find((item) => item.id === outgoingAssetId)
+    if (!active || !asset) return
+    void getAssetBlob(asset).then((source) => {
+      if (!live) return
+      url = editorMediaUrl(source)
+      setOutgoingSource({ assetId: asset.id, url })
+    }).catch((cause) => { if (live) setError(cause instanceof Error ? cause.message : 'The transition source could not be opened.') })
+    return () => { live = false; if (url) releaseEditorMediaUrl(url) }
+  }, [active, outgoingAssetId, getAssetBlob])
+
+  const frameRate = project?.output.frameRate ?? 60
+  const updatePlayhead = useCallback((seconds: number) => {
+    playheadRef.current = seconds
+    setPlayhead(seconds)
+  }, [])
+  const seek = useCallback((seconds: number) => {
+    updatePlayhead(Math.min(duration, Math.max(0, timelineFrame(seconds, frameRate))))
+    setSeekSequence((value) => value + 1)
+  }, [duration, frameRate, updatePlayhead])
+
+  useEffect(() => {
+    const video = videoRef.current
+    const audio = audioRef.current
+    const current = projectRef.current
+    if (!current || !video || !audio) return
+    const sync = (media: HTMLMediaElement, clip: EditorClip | null, source: string | null) => {
+      if (!clip || !source || media.readyState < 1) { media.pause(); return }
+      const target = sourceTimeAt(clip, playheadRef.current)
+      if (Math.abs(media.currentTime - target) > .001) { media.pause(); media.currentTime = target }
+      if (!playing) media.pause()
+    }
+    sync(video, activeVideoClip?.kind === 'video' ? activeVideoClip : null, previewUrl)
+    sync(audio, activeAudioClip, audioUrl)
+    if (clipAudioRef.current) sync(clipAudioRef.current, detachedAudioClip, clipAudioUrl)
+    if (outgoingVideoRef.current) sync(outgoingVideoRef.current, outgoingClip, outgoingUrl)
+  }, [activeVideoClip, activeAudioClip, detachedAudioClip, outgoingClip, previewUrl, audioUrl, clipAudioUrl, outgoingUrl, playing, seekSequence, mediaRevision, playbackBoundary])
 
   useEffect(() => {
     const canvas = canvasRef.current
     const context = canvas?.getContext('2d')
-    if (!canvas || !context || !project) return
-    const width = project.output.width
-    const height = project.output.height
-    const safeScale = Math.min(1, 4096 / Math.max(width, height), Math.sqrt((3840 * 2160) / (width * height)))
-    const scale = renderingExport ? 1 : previewQuality === 'fit' ? Math.min(safeScale, previewBounds.width / width, previewBounds.height / height) : previewQuality === 'half' ? safeScale * .5 : safeScale
-    const canvasWidth = Math.max(1, Math.round(width * scale))
-    const canvasHeight = Math.max(1, Math.round(height * scale))
-    if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) { canvas.width = canvasWidth; canvas.height = canvasHeight }
-    context.setTransform(canvasWidth / width, 0, 0, canvasHeight / height, 0, 0)
+    if (!active || !canvas || !context || !project) return
+    const frameSize = { width: frameWidth, height: frameHeight }
     let frame = 0
-    let cancelled = false
-    const paint = () => {
-      if (cancelled) return
-      context.fillStyle = '#050506'
-      context.fillRect(0, 0, width, height)
-      const media = activeVideoClip?.kind === 'image' ? imageRef.current : videoRef.current
-      if (media && activeVideoClip && ('videoWidth' in media ? media.videoWidth > 0 : media.naturalWidth > 0)) {
-        const sourceWidth = 'videoWidth' in media ? media.videoWidth : media.naturalWidth
-        const sourceHeight = 'videoHeight' in media ? media.videoHeight : media.naturalHeight
-        const layout = fitMediaInFrame(width, height, sourceWidth, sourceHeight, activeVideoClip)
-        if (layout) {
-          context.save()
-          context.translate(layout.centerX, layout.centerY)
-          context.rotate(layout.rotationRadians)
-          context.globalAlpha = layout.opacity
-          context.drawImage(media, -layout.width / 2, -layout.height / 2, layout.width, layout.height)
-          context.restore()
+    let lastUpdate = 0
+    let lastPaint = -Infinity
+    let lastClock = performance.now()
+    let playRequested = false
+    let disposed = false
+    let started = playheadRef.current
+    const segmentEnd = Math.min(duration, ...[videoTrack, musicTrack, clipAudioTrack].flatMap((track) => track?.clips.flatMap((clip) =>
+      [clip.positionSeconds, clip.positionSeconds + clipDuration(project, clip)]).filter((seconds) => seconds > started + 1e-7) ?? []))
+    const paint = (clock: number) => {
+      const video = videoRef.current
+      const audio = audioRef.current
+      const clipAudio = clipAudioRef.current
+      const outgoingVideo = outgoingVideoRef.current
+      const pendingTransition = outgoingClip && (!outgoingUrl || !outgoingVideo || outgoingVideo.currentSrc !== outgoingUrl || outgoingVideo.seeking || outgoingVideo.readyState < 2)
+      const hasVideo = activeVideoClip?.kind === 'video'
+      const hasImage = activeVideoClip?.kind === 'image'
+      const pendingVideo = hasVideo && (!previewUrl || !video || video.currentSrc !== previewUrl || video.seeking || video.readyState < 2)
+      const pendingImage = hasImage && (!previewUrl || !imageRef.current?.complete)
+      const pendingAudio = activeAudioClip && (!audioUrl || !audio || audio.currentSrc !== audioUrl || audio.seeking || audio.readyState < 2)
+      const pendingClipAudio = detachedAudioClip && (!clipAudioUrl || !clipAudio || clipAudio.currentSrc !== clipAudioUrl || clipAudio.seeking || clipAudio.readyState < 2)
+      if (playing && !pendingVideo && !pendingImage && !pendingAudio && !pendingClipAudio && !pendingTransition) {
+        if (!playRequested) {
+          playRequested = true
+          const media = [hasVideo ? video : null, activeAudioClip ? audio : null, detachedAudioClip ? clipAudio : null, outgoingClip ? outgoingVideo : null].filter((item): item is HTMLVideoElement | HTMLAudioElement => item !== null)
+          void Promise.all(media.map((item) => item.play())).catch((cause: unknown) => {
+            if (disposed || (cause instanceof Error && cause.name === 'AbortError')) return
+            setPlaying(false)
+            setError(cause instanceof Error ? cause.message : 'Preview playback failed.')
+          })
+        }
+        if (hasVideo && video && !video.paused) started = activeVideoClip.positionSeconds + video.currentTime - activeVideoClip.sourceStartSeconds
+        else if (!hasVideo) started += Math.max(0, clock - lastClock) / 1000
+        started = Math.max(playheadRef.current, Math.min(segmentEnd, started))
+        playheadRef.current = started
+        if (clock - lastUpdate >= 65 || started >= segmentEnd) {
+          lastUpdate = clock
+          setPlayhead(started)
+        }
+        if (started >= duration) setPlaying(false)
+        if (started >= segmentEnd) {
+          video?.pause()
+          audio?.pause()
+          clipAudio?.pause()
+          outgoingVideo?.pause()
+          if (started < duration) setPlaybackBoundary((value) => value + 1)
+          return
+        }
+      } else if (playing && playRequested) {
+        video?.pause()
+        audio?.pause()
+        clipAudio?.pause()
+        outgoingVideo?.pause()
+        playRequested = false
+      }
+      lastClock = clock
+      const time = playheadRef.current
+      const blend = overlap ? crossfadeProgress(overlap, time) : 1
+      if (outgoingVideo && outgoingClip) {
+        const audible = outgoingClip.audioDetached ? outgoingVideoAudio(clipAudioTrack, outgoingClip, time) : videoTrack?.muted ? null : outgoingClip
+        outgoingVideo.volume = audible ? (1 - blend) * clipGainAt(audible, project, time, previewVolume) : 0
+        if (playing && !pendingTransition && Math.abs(outgoingVideo.currentTime - sourceTimeAt(outgoingClip, time)) > .15) outgoingVideo.currentTime = sourceTimeAt(outgoingClip, time)
+      }
+      if (video) {
+        const audible = reuseVideoAudio ? embeddedAudioClip : hasVideo && !activeVideoClip.audioDetached && !videoTrack?.muted ? activeVideoClip : null
+        video.volume = audible ? blend * clipGainAt(audible, project, time, previewVolume) : 0
+      }
+      if (clipAudio) {
+        clipAudio.volume = detachedAudioClip ? clipGainAt(detachedAudioClip, project, time, previewVolume) : 0
+        if (playing && !pendingClipAudio && detachedAudioClip && Math.abs(clipAudio.currentTime - sourceTimeAt(detachedAudioClip, time)) > .15) {
+          clipAudio.currentTime = sourceTimeAt(detachedAudioClip, time)
         }
       }
-      for (const clip of activeText) {
-        const style = clip.textStyle
-        if (!style) continue
-        context.globalAlpha = style.opacity
-        context.fillStyle = style.color
-        context.font = `600 ${style.fontSize}px ${style.fontFamily}`
-        context.textAlign = style.align
-        context.textBaseline = 'middle'
-        context.shadowColor = 'rgba(0,0,0,.75)'
-        context.shadowBlur = Math.max(0, style.fontSize / 12)
-        context.fillText(style.text, width * style.x / 100, height * style.y / 100, width * .9)
-        context.globalAlpha = 1
-        context.shadowBlur = 0
+      if (audio) {
+        audio.volume = activeAudioClip ? clipGainAt(activeAudioClip, project, time, previewVolume) : 0
+        if (playing && !pendingAudio && activeAudioClip && Math.abs(audio.currentTime - sourceTimeAt(activeAudioClip, time)) > .15) {
+          audio.currentTime = sourceTimeAt(activeAudioClip, time)
+        }
       }
-      if (activeVideoClip?.transitionOut) {
-        const transition = activeVideoClip.transitionOut
-        const elapsed = playhead - activeVideoClip.positionSeconds
-        const clipLength = clipDuration(project, activeVideoClip)
-        const opacity = transition.type === 'fade-from-black'
-          ? clamp(1 - elapsed / transition.durationSeconds, 0, 1)
-          : transition.type === 'fade-to-black'
-            ? clamp((elapsed - (clipLength - transition.durationSeconds)) / transition.durationSeconds, 0, 1)
-            : 0
-        if (opacity > 0) { context.globalAlpha = opacity; context.fillStyle = '#000000'; context.fillRect(0, 0, width, height); context.globalAlpha = 1 }
+      if (!pendingVideo && !pendingImage && !pendingTransition && clock - lastPaint >= 1000 / project.output.frameRate - 1) {
+        lastPaint = clock
+        if (canvas.width !== previewWidth || canvas.height !== previewHeight) { canvas.width = previewWidth; canvas.height = previewHeight }
+        drawTimelineFrame(context, project, time, activeVideoClip, hasImage ? imageRef.current : hasVideo ? video : null, frameSize,
+          outgoingClip && outgoingVideo ? { clip: outgoingClip, media: outgoingVideo, progress: blend } : undefined)
       }
       if (playing) frame = requestAnimationFrame(paint)
     }
-    paint()
-    return () => { cancelled = true; if (frame) cancelAnimationFrame(frame) }
-  }, [project, project?.output.width, project?.output.height, activeVideoClip, activeText, previewUrl, playhead, playing, previewQuality, previewBounds.width, previewBounds.height, renderingExport])
+    paint(performance.now())
+    return () => { disposed = true; cancelAnimationFrame(frame) }
+  }, [active, project, duration, videoTrack, musicTrack, clipAudioTrack, activeVideoClip, activeAudioClip, embeddedAudioClip, detachedAudioClip, reuseVideoAudio, outgoingClip, outgoingUrl, overlap?.start, overlap?.end, previewUrl, audioUrl, clipAudioUrl, playing, seekSequence, mediaRevision, playbackBoundary, previewVolume, frameWidth, frameHeight, previewWidth, previewHeight])
 
   useEffect(() => {
+    if (!active) return
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target
+      if (event.defaultPrevented || exportProgress !== null || exportDialogOpen || !project) return
       if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       const meta = event.metaKey || event.ctrlKey
       if (meta && event.key.toLowerCase() === 's') { event.preventDefault(); saveCurrentProject(); return }
+      if (meta && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return }
       if (meta && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return }
-      if (event.code === 'Space') { event.preventDefault(); setPlaying((value) => !value); return }
+      if (event.code === 'Space' && !(target instanceof HTMLButtonElement)) { event.preventDefault(); togglePlay(); return }
       if (event.key.toLowerCase() === 's' && selectedClipIds[0]) { event.preventDefault(); splitSelected(); return }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedClipIds.length) { event.preventDefault(); deleteSelected(); return }
       if (event.key === 'Home') { event.preventDefault(); seek(0); return }
       if (event.key === 'End') { event.preventDefault(); seek(duration); return }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); seek(playhead + (event.key === 'ArrowLeft' ? -1 : 1) / (project?.output.frameRate ?? 60)); return }
-      if (event.key === '+' || event.key === '=') setZoom((value) => Math.min(120, value * 1.2))
-      if (event.key === '-') setZoom((value) => Math.max(4, value / 1.2))
+      if (event.key === '+' || event.key === '=') changeZoom(zoom * 1.2)
+      if (event.key === '-') changeZoom(zoom / 1.2)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -585,13 +868,14 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   useEffect(() => { seekRef.current = seek }, [seek])
 
   useEffect(() => {
+    if (!active) return
     const handleSeek = (event: Event) => {
       const seconds = (event as CustomEvent<number>).detail
       if (Number.isFinite(seconds)) seekRef.current(seconds)
     }
     window.addEventListener('apx-editor-seek', handleSeek)
     return () => window.removeEventListener('apx-editor-seek', handleSeek)
-  }, [])
+  }, [active])
 
   useEffect(() => {
     const handle = (event: BeforeUnloadEvent) => { if (saveState === 'saving' || exportProgress !== null) { event.preventDefault(); event.returnValue = '' } }
@@ -600,7 +884,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   }, [saveState, exportProgress])
 
   useEffect(() => {
-    if (!exportDialogOpen) return
+    if (!active || !exportDialogOpen) return
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const dialog = exportDialogRef.current
     const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])
@@ -617,7 +901,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
     }
     document.addEventListener('keydown', onKeyDown)
     return () => { document.removeEventListener('keydown', onKeyDown); previousFocus?.focus() }
-  }, [exportDialogOpen])
+  }, [active, exportDialogOpen])
 
   async function refreshProjects() {
     try { setProjects(await listEditorProjects()) } catch (cause) { setError(cause instanceof Error ? cause.message : 'The project list could not be refreshed.') }
@@ -628,8 +912,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
     if (!snapshot) return
     setSaveState('saving')
     void saveEditorProject(snapshot).then(() => {
-      if (projectRef.current?.id === snapshot.id && projectRef.current.modifiedAt === snapshot.modifiedAt) setSaveState('saved')
-      void refreshProjects()
+      if (projectRef.current === snapshot) setSaveState('saved')
     }).catch((cause) => {
       setSaveState('failed')
       setError(cause instanceof Error ? cause.message : 'The project could not be saved locally.')
@@ -638,14 +921,26 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
 
   function setCurrent(next: EditorProject | null, trackHistory = false) {
     const current = projectRef.current
+    if (next && current?.id === next.id && current.thumbnail && !next.thumbnail) {
+      next = { ...next, thumbnail: current.thumbnail }
+    }
     if (trackHistory && current && next && current.id === next.id && next !== current) {
       setPast((previous) => [...previous.slice(-49), current])
       setFuture([])
+      const oldClips = new Map(current.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip] as const)))
+      committedClips.current = new Set(next.tracks.flatMap((track) => track.clips.filter((clip) => {
+        const previous = oldClips.get(clip.id)
+        return !previous || clip.positionSeconds !== previous.positionSeconds
+          || clip.sourceStartSeconds !== previous.sourceStartSeconds || clip.sourceEndSeconds !== previous.sourceEndSeconds
+          || clip.fadeIn !== previous.fadeIn || clip.fadeOut !== previous.fadeOut
+      }).map((clip) => clip.id)))
     }
     projectRef.current = next
     setProject(next)
     if (next) {
       setSaveState('saving')
+      const total = projectDuration(next)
+      if (playheadRef.current > total) updatePlayhead(total)
     }
   }
 
@@ -680,17 +975,18 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
       const next = await readEditorProject(id)
       if (!next) throw new Error('This project is no longer available.')
       setCurrent(next)
-      setPast([]); setFuture([]); setSelectedClipIds([]); setPlayhead(0); setPlaying(false)
+      setPlayheadPinned(false)
+      setPast([]); setFuture([]); setSelectedClipIds([]); updatePlayhead(0); setPlaying(false)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'The project could not be opened.') }
   }
 
-  async function createProject(name = 'Untitled project') {
-    const next = createEditorProject(name)
-    try {
-      await saveEditorProject(next)
-      setProjects(await listEditorProjects())
-      setCurrent(next); setPast([]); setFuture([]); setSelectedClipIds([]); setPlayhead(0)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'The project could not be created.') }
+  async function createProject(name: string, thumbnail?: string) {
+    const next = { ...createEditorProject(name), thumbnail }
+    await saveEditorProject(next)
+    setNewProjectOpen(false)
+    setPlayheadPinned(false)
+    setCurrent(next); setPast([]); setFuture([]); setSelectedClipIds([]); updatePlayhead(0)
+    void refreshProjects()
   }
 
   async function deleteProjectById(id: string) {
@@ -704,14 +1000,12 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   }
 
   function splitSelected() {
-    const id = selectedClipIds[0]
-    if (!id) return
-    editProject((current) => splitClip(current, id, playhead))
+    editProject((current) => splitClips(current, selectedClipIds, playheadRef.current))
   }
 
   function deleteSelected() {
     if (!selectedClipIds.length) return
-    editProject((current) => selectedClipIds.reduce((next, id) => removeClip(next, id, includeRipple), current))
+    editProject((current) => removeClips(current, selectedClipIds, includeRipple))
     setSelectedClipIds([])
   }
 
@@ -720,23 +1014,54 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
     let next = projectRef.current
     if (!next) return
     const ids: string[] = []
+    const duplicated = new Set<string>()
     for (const id of selectedClipIds) {
+      if (duplicated.has(id)) continue
+      const track = next.tracks.find((item) => item.clips.some((clip) => clip.id === id))
+      const clip = track?.clips.find((item) => item.id === id)
+      if (clip?.linkId && (clip.audioDetached || track?.kind === 'clip-audio')) {
+        for (const linked of linkedClipIds(next, [id])) duplicated.add(linked)
+      }
+      const before = new Set(next.tracks.flatMap((item) => item.clips.map((entry) => entry.id)))
       next = duplicateClip(next, id)
-      const created = next.tracks.flatMap((track) => track.clips).find((clip) => !projectRef.current?.tracks.some((oldTrack) => oldTrack.clips.some((oldClip) => oldClip.id === clip.id)))
-      if (created) ids.push(created.id)
+      ids.push(...next.tracks.flatMap((item) => item.clips.filter((entry) => !before.has(entry.id)).map((entry) => entry.id)))
     }
     if (next !== projectRef.current) { setCurrent(next, true); setSelectedClipIds(ids) }
   }
 
   async function importLocalFiles(files: FileList | File[]) {
-    if (!project) return
+    const projectId = projectRef.current?.id
+    if (!projectId) return
     for (const file of Array.from(files)) {
-      const kind: EditorAsset['kind'] | null = file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('image/') ? 'image' : null
-      if (!kind) { setError(`${file.name} is not a supported video, audio, or image file.`); continue }
       try {
-        const metadata = await measureEditorMedia(file, kind)
-        const asset: EditorAsset = { id: createAssetId(), source: 'imported-file', recordingId: null, name: file.name, kind, mimeType: file.type, sizeBytes: file.size, ...metadata, modifiedAt: new Date(file.lastModified || Date.now()).toISOString(), highlights: [] }
-        await saveEditorAsset(asset, file)
+        const registered = desktopBridge.isAvailable ? await desktopBridge.studio.registerLocalMedia(file) : null
+        if (registered && projectRef.current?.assets.some((item) => item.id === registered.id)) {
+          setError(`${file.name} is already in this project.`)
+          continue
+        }
+        const mimeType = registered?.mimeType ?? file.type
+        const kind = mimeType.startsWith('video/') ? 'video' : mimeType.startsWith('audio/') ? 'audio' : mimeType.startsWith('image/') ? 'image' : null
+        if (!kind) throw new Error(`${file.name} is not a supported media file.`)
+        const metadata = await measureEditorMedia(registered ? localEditorMediaUrl(registered.id) : file, kind)
+        if (projectRef.current?.id !== projectId) return
+        const asset: EditorAsset = {
+          id: registered?.id ?? createAssetId(),
+          source: registered ? 'local-file' : 'imported-file',
+          recordingId: null,
+          name: file.name,
+          kind,
+          mimeType,
+          sizeBytes: file.size,
+          ...metadata,
+          modifiedAt: new Date(file.lastModified || Date.now()).toISOString(),
+          highlights: [],
+        }
+        if (!registered) await saveEditorAsset(asset, file)
+        if (projectRef.current?.id !== projectId) return
+        if (projectRef.current.assets.some((item) => item.id === asset.id)) {
+          setError(`${file.name} is already in this project.`)
+          continue
+        }
         editProject((current) => ({ ...current, assets: [...current.assets, asset], modifiedAt: new Date().toISOString() }))
         setSelectedAssetId(asset.id)
       } catch (cause) { setError(cause instanceof Error ? cause.message : `${file.name} could not be imported.`) }
@@ -746,7 +1071,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   async function importRecording(recording: StudioRecordingFile) {
     if (!project) return
     try {
-      const exists = project.assets.some((asset) => asset.source === 'studio-recording' && asset.recordingId === recording.id)
+      const exists = project.assets.some((asset) => asset.id === recording.id)
       if (exists) { setError('That recording is already in this project.'); return }
       const asset = assetFromRecording(recording)
       editProject((current) => ({ ...current, assets: [...current.assets, asset], modifiedAt: new Date().toISOString() }))
@@ -757,7 +1082,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   function addAsset(assetId: string, position?: number) {
     const current = projectRef.current
     if (!current) return
-    const next = addAssetClip(current, assetId, position)
+    const next = addAssetClip(current, assetId, position, true)
     if (next === current) return
     const clip = next.tracks.flatMap((track) => track.clips).find((item) => !current.tracks.some((track) => track.clips.some((old) => old.id === item.id)))
     setCurrent(next, true)
@@ -778,10 +1103,12 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
       const start = Math.max(0, marker - 30)
       const end = Math.max(start + .1, Math.min(asset.durationSeconds ?? marker + 10, marker + 10))
       const before = next
-      next = addAssetClip(next, assetId, nextPosition)
+      next = addAssetClip(next, assetId, nextPosition, true)
       const created = next.tracks.flatMap((track) => track.clips).find((clip) => !before.tracks.some((track) => track.clips.some((old) => old.id === clip.id)))
       if (!created) continue
-      next = updateClip(next, created.id, { sourceStartSeconds: start, sourceEndSeconds: end })
+      for (const id of linkedClipIds(next, [created.id])) {
+        next = updateClip(next, id, { sourceStartSeconds: start, sourceEndSeconds: end })
+      }
       createdIds.push(created.id)
       nextPosition += end - start
     }
@@ -794,14 +1121,18 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   }
 
   function updateMediaDuration(assetId: string | null, durationSeconds: number, width: number, height: number) {
-    if (!assetId || !Number.isFinite(durationSeconds) || durationSeconds <= 0) return
+    if (!assetId) return
     const current = projectRef.current
     const asset = current?.assets.find((item) => item.id === assetId)
-    if (!current || !asset || (asset.durationSeconds === durationSeconds && asset.width === width && asset.height === height)) return
+    if (!current || !asset) return
+    const measuredDuration = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : asset.durationSeconds
+    const measuredWidth = width || asset.width
+    const measuredHeight = height || asset.height
+    if (asset.durationSeconds === measuredDuration && asset.width === measuredWidth && asset.height === measuredHeight) return
     setCurrent({
       ...current,
-      assets: current.assets.map((item) => item.id === assetId ? { ...item, durationSeconds, width: width || null, height: height || null } : item),
-      tracks: current.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => clip.assetId === assetId && clip.sourceEndSeconds === null ? { ...clip, sourceEndSeconds: durationSeconds } : clip) })),
+      assets: current.assets.map((item) => item.id === assetId ? { ...item, durationSeconds: measuredDuration, width: measuredWidth, height: measuredHeight } : item),
+      tracks: measuredDuration === null ? current.tracks : current.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => clip.assetId === assetId && clip.sourceEndSeconds === null ? { ...clip, sourceEndSeconds: measuredDuration } : clip) })),
       modifiedAt: new Date().toISOString(),
     })
   }
@@ -809,7 +1140,7 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   function handleAssetDrop(event: DragEvent<HTMLDivElement>, track: EditorTrack) {
     event.preventDefault()
     const assetId = event.dataTransfer.getData('application/x-apx-editor-asset')
-    if (!assetId || !laneScrollRef.current) return
+    if (!assetId || !laneScrollRef.current || track.locked || exportProgress !== null) return
     const lanes = event.currentTarget.querySelector('.apx-editor-lane-content')
     if (!lanes) return
     const rect = lanes.getBoundingClientRect()
@@ -819,291 +1150,535 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
     addAsset(assetId, at)
   }
 
-  function startClipDrag(event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: 'move' | 'trim-start' | 'trim-end') {
-    if (event.button !== 0 || !project) return
+  function changeZoom(value: number, pointerOffset?: number) {
+    const scroller = laneScrollRef.current
+    const next = clamp(value, minimumZoom, 240)
+    if (scroller && next !== zoom) {
+      const center = Math.max(0, (scroller.clientWidth - 126) / 2)
+      const headOffset = playheadRef.current * zoom - scroller.scrollLeft
+      const offset = pointerOffset ?? (headOffset >= 0 && headOffset <= scroller.clientWidth - 126 ? headOffset : center)
+      zoomAnchor.current = { offset, time: (scroller.scrollLeft + offset) / zoom, nextZoom: next }
+    } else zoomAnchor.current = null
+    setZoom(next)
+  }
+
+  function scrub(event: ReactPointerEvent<HTMLDivElement>, flush = false) {
+    scheduleScrub((event.clientX - event.currentTarget.getBoundingClientRect().left) / zoom, flush)
+  }
+
+  function scheduleScrub(seconds: number, flush = false) {
+    const input = scrubRef.current
+    input.seconds = seconds
+    if (input.frame) cancelAnimationFrame(input.frame)
+    if (flush) { input.frame = 0; seek(input.seconds); return }
+    input.frame = requestAnimationFrame(() => { input.frame = 0; seek(input.seconds) })
+  }
+
+  function followTimelinePointer(event: ReactPointerEvent<HTMLDivElement>) {
+    const press = timelineClick.current
+    if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) timelineClick.current = null
+    if (!followMouse || playheadPinned || playing || exportProgress !== null || dragRef.current || event.buttons || event.pointerType !== 'mouse') return
+    if (!(event.target instanceof Element) || !event.target.closest('.apx-editor-ruler, .apx-editor-lane-content')) return
+    const offset = event.clientX - event.currentTarget.getBoundingClientRect().left - 126
+    if (offset >= 0) scheduleScrub(offset / zoom)
+  }
+
+  function pinTimelinePointer(event: ReactPointerEvent<HTMLDivElement>) {
+    const press = timelineClick.current
+    timelineClick.current = null
+    if (!press || press.pointerId !== event.pointerId || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return
+    if (!(event.target instanceof Element) || !event.target.closest('.apx-editor-ruler, .apx-editor-lane-content')) return
+    const offset = event.clientX - event.currentTarget.getBoundingClientRect().left - 126
+    if (offset < 0) return
+    videoRef.current?.pause()
+    audioRef.current?.pause()
+    clipAudioRef.current?.pause()
+    outgoingVideoRef.current?.pause()
+    setPlaying(false)
+    scheduleScrub(offset / zoom, true)
+    setPlayheadPinned(true)
+  }
+
+  function selectClip(clip: EditorClip, additive: boolean) {
+    setSelectedClipIds((previous) => !additive ? [clip.id]
+      : previous.includes(clip.id) ? previous.filter((id) => id !== clip.id) : [...previous, clip.id])
+  }
+
+  function startClipDrag(event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: ClipDragMode) {
+    if (event.button !== 0 || !project || exportProgress !== null) return
     event.stopPropagation()
-    const ids = selectedClipIds.includes(clip.id) && event.shiftKey ? selectedClipIds : selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id]
-    if (event.shiftKey) setSelectedClipIds((previous) => previous.includes(clip.id) ? previous.filter((id) => id !== clip.id) : [...previous, clip.id])
-    else if (!selectedClipIds.includes(clip.id)) setSelectedClipIds([clip.id])
-    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, clip, mode, ids: event.shiftKey ? ids : selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id] }
+    if (event.shiftKey) { selectClip(clip, true); return }
+    const isFade = mode === 'fadeIn' || mode === 'fadeOut'
+    const ids = !isFade && selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id]
+    if (ids !== selectedClipIds) setSelectedClipIds(ids)
+    const linked = linkedClipIds(project, mode === 'move' ? ids : [clip.id])
+    const lane = laneScrollRef.current
+    const points = timelineSnapPoints(project, playheadRef.current, linked)
+    for (const track of project.tracks) for (const item of track.clips) {
+      if (!linked.has(item.id)) points.push(item.positionSeconds, item.positionSeconds + clipDuration(project, item))
+    }
+    dragRef.current = {
+      pointerId: event.pointerId, startX: event.clientX, latestX: event.clientX, startScroll: lane?.scrollLeft ?? 0,
+      clipId: clip.id, mode, ids, project, snapPoints: points, frame: 0, painted: new Set(),
+      nodes: new Map(Array.from(lane?.querySelectorAll<HTMLElement>('[data-clip-id]') ?? [], (node) => [node.dataset.clipId!, node])),
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function projectForDrag(drag: NonNullable<typeof dragRef.current>) {
+    const pixels = drag.latestX - drag.startX + (laneScrollRef.current?.scrollLeft ?? 0) - drag.startScroll
+    if (Math.abs(pixels) < 3) return drag.project
+    const tolerance = snapEnabled ? Math.min(1.1, 22 / zoom) : 0
+    const delta = pixels / zoom
+    if (drag.mode === 'fadeIn' || drag.mode === 'fadeOut') {
+      const clip = drag.project.tracks.flatMap((track) => track.clips).find((item) => item.id === drag.clipId)
+      if (!clip) return drag.project
+      const fade = clipEdgeFade(clip, drag.mode)
+      return setClipFade(drag.project, clip.id, drag.mode, { ...fade, durationSeconds: fade.durationSeconds + (drag.mode === 'fadeIn' ? delta : -delta) })
+    }
+    return drag.mode === 'move'
+      ? rearrangeClips(drag.project, drag.ids, delta, drag.snapPoints, tolerance)
+      : trimClips(drag.project, drag.clipId, drag.mode === 'trim-start' ? 'start' : 'end', delta, drag.snapPoints, tolerance)
+  }
+
+  function clearDrag(drag: NonNullable<typeof dragRef.current>) {
+    for (const node of drag.painted) {
+      node.style.removeProperty('transform')
+      node.style.width = `${node.dataset.width}px`
+      node.style.removeProperty('--apx-preview-fade-in')
+      node.style.removeProperty('--apx-preview-fade-out')
+      node.classList.remove('is-dragging')
+    }
+    drag.painted.clear()
   }
 
   function moveClipDrag(event: ReactPointerEvent<HTMLElement>) {
     const drag = dragRef.current
-    if (!drag || drag.pointerId !== event.pointerId || !(event.buttons & 1)) return
-    const delta = (event.clientX - drag.startX) / zoom
-    setDragPreview({ ids: drag.ids, deltaSeconds: delta, clipId: drag.clip.id, mode: drag.mode, startSeconds: drag.clip.sourceStartSeconds, endSeconds: drag.clip.sourceEndSeconds ?? drag.clip.sourceStartSeconds })
+    if (!drag || drag.pointerId !== event.pointerId) return
+    drag.latestX = event.clientX
+    if (drag.frame) return
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0
+      const next = projectForDrag(drag)
+      clearDrag(drag)
+      if (next === drag.project) return
+      for (const track of next.tracks) for (const clip of track.clips) {
+        const node = drag.nodes.get(clip.id)
+        if (!node) continue
+        if (drag.mode === 'fadeIn' || drag.mode === 'fadeOut') {
+          if (clip.id !== drag.clipId) continue
+          const property = drag.mode === 'fadeIn' ? '--apx-preview-fade-in' : '--apx-preview-fade-out'
+          node.style.setProperty(property, `${clipEdgeFade(clip, drag.mode).durationSeconds * zoom}px`)
+          drag.painted.add(node)
+          continue
+        }
+        const left = clip.positionSeconds * zoom
+        const width = Math.max(3, clipDuration(next, clip) * zoom)
+        const offset = left - Number(node.dataset.left)
+        if (Math.abs(offset) < .01 && Math.abs(width - Number(node.dataset.width)) < .01) continue
+        node.style.transform = `translateX(${offset}px)`
+        node.style.width = `${width}px`
+        node.classList.add('is-dragging')
+        drag.painted.add(node)
+      }
+    })
   }
 
-  function finishClipDrag(event: ReactPointerEvent<HTMLElement>) {
+  function finishClipDrag(event: ReactPointerEvent<HTMLElement>, cancel = false) {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    const delta = (event.clientX - drag.startX) / zoom
-    if (Math.abs(delta) < .025) {
-      dragRef.current = null
-      setDragPreview(null)
-      return
-    }
-    if (drag.mode === 'move') editProject((current) => moveClips(current, drag.ids, delta, true, timelineSnapPoints(current, playhead)))
-    else {
-      const asset = projectRef.current?.assets.find((item) => item.id === drag.clip.assetId)
-      const maximum = asset?.durationSeconds ?? Infinity
-      if (drag.mode === 'trim-start') {
-        const nextStart = Math.max(0, Math.min(drag.clip.sourceStartSeconds + delta, (drag.clip.sourceEndSeconds ?? maximum) - .1))
-        editProject((current) => updateClip(current, drag.clip.id, { sourceStartSeconds: nextStart, positionSeconds: Math.max(0, drag.clip.positionSeconds + nextStart - drag.clip.sourceStartSeconds) }))
-      } else {
-        const nextEnd = Math.max(drag.clip.sourceStartSeconds + .1, Math.min((drag.clip.sourceEndSeconds ?? maximum) + delta, maximum))
-        editProject((current) => updateClip(current, drag.clip.id, { sourceEndSeconds: nextEnd }))
-      }
-    }
     dragRef.current = null
-    setDragPreview(null)
+    if (drag.frame) cancelAnimationFrame(drag.frame)
+    clearDrag(drag)
+    drag.latestX = event.clientX
+    if (cancel || projectRef.current !== drag.project) return
+    const next = projectForDrag(drag)
+    if (next !== drag.project) {
+      setCurrent(next, true)
+      if (drag.mode === 'fadeIn' || drag.mode === 'fadeOut') setRightCollapsed(false)
+    }
   }
 
   function togglePlay() {
-    if (playhead >= duration && duration > 0) seek(0)
+    if (!duration || exportProgress !== null) return
+    if (playheadRef.current >= duration && duration > 0) seek(0)
     setPlaying((value) => !value)
   }
 
   async function exportProject() {
+    if (exportCancelRef.current || !exportDestination) return
     if (!project || !duration) { setError('Add media to the timeline before exporting.'); return }
     const resolutionWarning = exportResolutionWarning(project.output.width, project.output.height)
-    if (resolutionWarning) { setError(resolutionWarning); return }
-    if (typeof MediaRecorder === 'undefined' || !canvasRef.current || typeof canvasRef.current.captureStream !== 'function') { setError('This browser does not support Studio project export.'); return }
-    if (project.tracks.some((track) => track.clips.some((clip) => clip.transitionOut && !['fade-to-black', 'fade-from-black'].includes(clip.transitionOut.type)))) { setError('This browser export supports fade transitions. Remove any crossfade or dissolve before exporting.'); return }
+    if (!selectedOriginal && resolutionWarning) { setError(resolutionWarning); return }
+    if (!selectedOriginal && !selectedOffline && (typeof MediaRecorder === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function')) { setError('Studio project export is unavailable on this system.'); return }
+    const format = project.output.format ?? 'webm'
+    const preferredCodec = project.output.codec ?? 'auto'
+    const supportedTypes = supportedExportMimeTypes()
+    const mimeType = format === 'mp4' ? supportedMp4MimeType() : (preferredCodec === 'auto' ? supportedTypes[0] : supportedTypes.find((option) => option.codec === preferredCodec))?.mimeType ?? 'video/webm'
+    if (!selectedOriginal && !selectedOffline && !mimeType) { setError('MP4 export with H.264 and Opus is unavailable on this system. Choose WebM.'); return }
+    if (project.tracks.some((track) => track.clips.some((clip) => clip.transitionOut && !['fade-to-black', 'fade-from-black'].includes(clip.transitionOut.type)))) { setError('Remove the legacy transition before exporting. Studio creates crossfades from overlapping video clips.'); return }
     setError(null)
-    setExportStage('Preparing project')
+    setExportStage('Preparing export')
     setExportProgress(0)
-    let fileHandle: SaveHandle | null = null
-    let writer: Awaited<ReturnType<SaveHandle['createWritable']>> | null = null
-    let audioContext: AudioContext | null = null
-    let recorder: MediaRecorder | null = null
-    let cancelled = false
-    let writeChain = Promise.resolve()
-    const chunks: Blob[] = []
-    const startedAt = Date.now()
-    let finish!: () => void
-    let fail!: (error: Error) => void
-    const stopped = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
+    setExportElapsed(0)
+    setOfflineStats(null)
+    setRunningExportPath(exportDestination)
+    setExportDetailsHidden(false)
+    setCompletedExport(null)
+    let output: Awaited<ReturnType<typeof desktopBridge.studio.startExport>> = null
+    const controller = new AbortController()
+    let processingNative = false
+    setPlaying(false)
+    exportCancelRef.current = () => {
+      controller.abort()
+      if (processingNative) void output?.abort().catch(() => undefined)
+    }
+    let lastProgress = -1
+    const started = performance.now()
     try {
-      const outputFilename = safeExportName(exportFilename || project.name)
-      const picker = window as SavePickerWindow
-      if (picker.showSaveFilePicker) {
-        fileHandle = await picker.showSaveFilePicker({ suggestedName: outputFilename, types: [{ description: 'Web video', accept: { 'video/webm': ['.webm'] } }] })
-        writer = await fileHandle.createWritable()
-      }
-      const video = videoRef.current
-      const audio = audioRef.current
-      const canvas = canvasRef.current
-      if (!canvas) throw new Error('The preview renderer is not ready.')
-      setRenderingExport(true)
-      canvas.width = project.output.width
-      canvas.height = project.output.height
-      seek(0)
-      setPlaying(true)
-      const videoStream = video && activeVideoClip ? (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.() : null
-      const audioStream = audio && activeAudioClip ? (audio as HTMLAudioElement & { captureStream?: () => MediaStream }).captureStream?.() : null
-      const mediaStreams = [videoStream, audioStream].filter((stream): stream is MediaStream => Boolean(stream))
-      const audioTracks = mediaStreams.flatMap((stream) => stream.getAudioTracks())
-      audioContext = new AudioContext()
-      await audioContext.resume()
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      const audioDestination = audioContext.createMediaStreamDestination()
-      for (const stream of mediaStreams) {
-        const tracks = stream.getAudioTracks()
-        if (!tracks.length) continue
-        const source = audioContext.createMediaStreamSource(new MediaStream(tracks))
-        source.connect(audioDestination)
-      }
-      void audioTracks
-      const videoTrackStream = canvas.captureStream(project.output.frameRate)
-      const exportStream = new MediaStream([...videoTrackStream.getVideoTracks(), ...audioDestination.stream.getAudioTracks()])
-      const supportedTypes = supportedExportMimeTypes()
-      const preferredCodec = project.output.codec ?? 'auto'
-      const chosenType = preferredCodec === 'auto' ? supportedTypes[0] : supportedTypes.find((option) => option.codec === preferredCodec)
-      const mimeType = chosenType?.mimeType ?? ['video/webm', 'video/webm;codecs=opus'].find((candidate) => MediaRecorder.isTypeSupported(candidate))
-      const recorderOptions: MediaRecorderOptions = { videoBitsPerSecond: exportVideoBitrate(project), audioBitsPerSecond: 128_000 }
-      recorder = mimeType ? new MediaRecorder(exportStream, { ...recorderOptions, mimeType }) : new MediaRecorder(exportStream, recorderOptions)
-      recorder.ondataavailable = (event) => {
-        if (!event.data.size) return
-        if (writer) writeChain = writeChain.then(() => writer!.write(event.data))
-        else chunks.push(event.data)
-      }
-      recorder.onerror = () => fail(new Error('The browser encoder stopped unexpectedly.'))
-      recorder.onstop = () => finish()
-      recorder.start(1000)
-      setExportStage('Rendering timeline')
-      setExportProgress(0)
-      const progressTimer = window.setInterval(() => {
-        const progress = duration ? Math.min(100, Math.round((playheadRef.current / duration) * 100)) : 0
+      output = await desktopBridge.studio.startExport(exportDestination, format, estimatedExportBytes, replaceExport)
+      if (!output) throw new DOMException('Export cancelled', 'AbortError')
+      controller.signal.throwIfAborted()
+      const updateProgress = (fraction: number) => {
+        const progress = Math.min(100, Math.floor(fraction * 100))
+        if (lastProgress === progress) return
+        lastProgress = progress
         setExportProgress(progress)
-        const elapsed = (Date.now() - startedAt) / 1000
-        const remaining = progress > 0 ? Math.max(0, Math.round(elapsed * (100 - progress) / progress)) : null
-        setExportStage(remaining === null ? 'Rendering timeline' : `Rendering timeline · about ${formatTime(remaining)} left`)
-        if (playheadRef.current >= duration) { window.clearInterval(progressTimer); setPlaying(false); if (recorder?.state !== 'inactive') recorder?.stop() }
-      }, 200)
-      exportCancelRef.current = () => { cancelled = true; window.clearInterval(progressTimer); setPlaying(false); if (recorder?.state !== 'inactive') recorder?.stop() }
-      await stopped
-      window.clearInterval(progressTimer)
-      await writeChain
-      if (cancelled) {
-        if (writer) await writer.abort()
-        setExportStage('Export cancelled')
-        setExportProgress(null)
-        return
+        setExportElapsed((performance.now() - started) / 1000)
       }
-      let result: Blob | File | null = null
-      if (writer && fileHandle) {
-        await writer.close()
-        result = await fileHandle.getFile?.() ?? null
-      } else result = new Blob(chunks, { type: recorder.mimeType || 'video/webm' })
-      if (!result || result.size <= 0 || !result.type.includes('video/')) throw new Error('The encoder returned an invalid or empty video file.')
+      let usedOffline = false
+      if (selectedOriginal) {
+        setExportStage('Copying original recording')
+        await copyOriginalExport(await getAssetBlob(selectedOriginal), selectedOriginal.sizeBytes, controller.signal, output.write, updateProgress)
+      } else if (selectedOffline) {
+        setExportStage('Preparing offline cut render')
+        const nativeOutput = output
+        const totalFrames = offlineFrameCount(selectedOffline)
+        const statsTimer = window.setInterval(() => {
+          void nativeOutput.offlineProgress().then((stats) => {
+            if (!stats || controller.signal.aborted) return
+            setExportStage(`Offline rendering · ${stats.encoder}${stats.gpuResident ? ' · GPU frames' : stats.cudaDecode ? ' · CUDA decode' : ''}`)
+            setOfflineStats({ ...stats, totalFrames, frameRate: selectedOffline.frameRate })
+            updateProgress(stats.frames / totalFrames)
+          }).catch(() => undefined)
+        }, 350)
+        processingNative = true
+        try {
+          const titles = await renderOfflineTitles(project, selectedOffline, controller.signal)
+          controller.signal.throwIfAborted()
+          usedOffline = await nativeOutput.renderOffline(selectedOffline, titles)
+          if (usedOffline) updateProgress(1)
+        } finally {
+          processingNative = false
+          window.clearInterval(statsTimer)
+        }
+      }
+      if (!selectedOriginal && !usedOffline) {
+        if (!mimeType || typeof MediaRecorder === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+          throw new Error('The source did not qualify for offline rendering, and Studio could not start the regular renderer.')
+        }
+        setExportStage('Rendering timeline')
+        await renderEditorExport({
+          project,
+          getBlob: getAssetBlob,
+          signal: controller.signal,
+          recorder: { mimeType, videoBitsPerSecond: exportVideoBitrate(project), audioBitsPerSecond: 128_000 },
+          onChunk: output.write,
+          onProgress: (seconds) => updateProgress(seconds / duration),
+        })
+      }
+      controller.signal.throwIfAborted()
+      if (format === 'mp4' && offlineAvailable && !selectedOriginal && !usedOffline) {
+        setExportStage('Finalizing H.264 / AAC MP4')
+        processingNative = true
+        try {
+          await output.finalizeMp4()
+        } finally {
+          processingNative = false
+        }
+      }
+      controller.signal.throwIfAborted()
       setExportStage('Checking exported video')
-      await validateVideoFile(result)
-      if (!fileHandle) {
-        const url = URL.createObjectURL(result)
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = outputFilename
-        anchor.click()
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      }
+      const { url, size } = await output.seal(format === 'webm' && !selectedOriginal)
+      await validateVideoFile(url, duration, project.output, controller.signal)
+      controller.signal.throwIfAborted()
+      setExportStage('Saving verified export')
+      await output.publish(exportPreferences.notify, exportPreferences.openFolder, exportPreferences.sound)
+      setCompletedExport({ path: exportDestination, size, duration, elapsed: (performance.now() - started) / 1000, action: output.action })
+      output = null
       setExportStage('Export complete')
-      setExportProgress(100)
     } catch (cause) {
-      if (writer) await writer.abort().catch(() => undefined)
-      const cancelledByPicker = cause instanceof DOMException && cause.name === 'AbortError'
-      if (!cancelledByPicker) setError(cause instanceof Error ? cause.message : 'The project export failed.')
-      setExportStage(cancelledByPicker ? 'Export cancelled' : 'Export failed')
-      setExportProgress(null)
+      if (output) await output.abort().catch(() => undefined)
+      const cancelled = controller.signal.aborted || (cause instanceof DOMException && cause.name === 'AbortError')
+      if (!cancelled) {
+        setError(cause instanceof Error ? cause.message : 'The project export failed.')
+        if (exportPreferences.notifyFailure) void desktopBridge.studio.notifyExportFailed().catch(() => undefined)
+      }
+      setExportStage(cancelled ? 'Export cancelled' : 'Export failed')
     } finally {
       exportCancelRef.current = null
-      setRenderingExport(false)
-      recorder?.stream.getTracks().forEach((track) => track.stop())
-      if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => undefined)
       setExportProgress(null)
     }
   }
 
-  if (loading) return <div className="grid h-full place-items-center bg-[#0b0b0d] text-xs text-[#9a9aa4]" role="status">Loading Studio projects…</div>
+  async function chooseExportFolder() {
+    setExportPickerOpen(true)
+    try {
+      const folder = await desktopBridge.studio.exportFolder(exportFolder, true)
+      if (folder) setExportFolder(folder)
+    } catch (cause) {
+      setExportPlanError(cause instanceof Error ? cause.message : 'Could not open the export folder picker.')
+    } finally {
+      setExportPickerOpen(false)
+    }
+  }
 
-  if (!project) return <ProjectBrowser projects={projects} initialProject={initialProject} error={error} onClearError={() => setError(null)} onOpen={openProject} onNew={() => void createProject()} onDuplicate={async (id) => { const source = await readEditorProject(id); if (!source) return; const next = duplicateProject(source); await saveEditorProject(next); await refreshProjects() }} onDelete={(id) => void deleteProjectById(id)} onBack={onBack} />
+  if (loading) return <div className="grid h-full place-items-center bg-background/75 text-xs text-muted" role="status">Loading Studio projects…</div>
 
+  if (!project) return <>
+    <ProjectBrowser projects={projects} initialProject={initialProject} error={error} onClearError={() => setError(null)} onOpen={openProject} onNew={() => setNewProjectOpen(true)} onDuplicate={async (id) => { const source = await readEditorProject(id); if (!source) return; const next = duplicateProject(source); await saveEditorProject(next); await refreshProjects() }} onDelete={(id) => void deleteProjectById(id)} onBack={onBack} />
+    {active && newProjectOpen ? <NewProjectDialog onCreate={createProject} onClose={() => setNewProjectOpen(false)} /> : null}
+  </>
+
+  const selectedGroup = linkedClipIds(project, selectedClipIds)
+  const selectedKinds = new Set(project.tracks.flatMap((track) => track.clips.filter((clip) => selectedGroup.has(clip.id)).map((clip) => clip.kind)))
+  const canLinkSelection = selectedKinds.has('video') && selectedKinds.has('audio')
   const longest = Math.max(30, safeDuration)
-  const timelineWidth = Math.max(900, Math.ceil(longest * zoom))
+  const timelineWidth = Math.max(900, Math.ceil(timelineViewport.widthSeconds * zoom), Math.ceil(longest * zoom))
   const assetForClip = (clip: EditorClip) => project.assets.find((asset) => asset.id === clip.assetId)
   const selectedProjectAsset = project.assets.find((asset) => asset.id === selectedAssetId)
   const rightSelectedAsset = selectedClip ? assetForClip(selectedClip) ?? null : null
-  const hasLongWarning = duration > 600 && !('showSaveFilePicker' in window)
   const supportedCodecs = supportedExportMimeTypes()
   const outputSizeChoices = project.output.aspectRatio === '9:16' ? [[1080, 1920], [720, 1280], [2160, 3840]] : project.output.aspectRatio === '1:1' ? [[1080, 1080], [720, 720], [2160, 2160]] : [[1920, 1080], [2560, 1440], [3840, 2160]]
-  const estimatedExportSizeMb = ((exportVideoBitrate(project) + 128_000) * duration) / 8 / 1_000_000
+  const estimatedExportSizeMb = estimatedExportBytes / 1_000_000
+  const offlineFps = offlineStats && offlineStats.elapsed > 0 ? offlineStats.frames / offlineStats.elapsed : 0
   const exportResolutionIssue = exportResolutionWarning(project.output.width, project.output.height)
   const rulerStep = Math.max(1, Math.ceil(80 / zoom))
   const rulerStart = Math.max(0, Math.floor(timelineViewport.leftSeconds / rulerStep) * rulerStep - rulerStep)
   const rulerEnd = Math.min(longest, timelineViewport.leftSeconds + timelineViewport.widthSeconds + rulerStep)
   const rulerTickCount = Math.max(1, Math.ceil((rulerEnd - rulerStart) / rulerStep) + 1)
 
-  return <div className="apx-studio-editor flex h-full min-h-0 flex-col overflow-hidden bg-[#0b0b0d] text-[#ededf0]" style={{ '--editor-left-width': leftCollapsed ? '36px' : `${leftWidth}px`, '--editor-right-width': rightCollapsed ? '36px' : `${rightWidth}px`, '--editor-timeline-height': `${timelineHeight}px` } as React.CSSProperties}>
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-[#2b2b31] bg-[#111114] px-2.5">
+  return <div key={project.id} className="apx-studio-editor apx-editor-project-enter flex h-full min-h-0 flex-col overflow-hidden text-ink" style={{ '--editor-left-width': leftCollapsed ? '36px' : `${leftWidth}px`, '--editor-right-width': rightCollapsed ? '36px' : `${rightWidth}px`, '--editor-timeline-height': timelineHeight ? `${timelineHeight}px` : '34%' } as React.CSSProperties}>
+    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-card/75 px-2.5">
       <button type="button" className="apx-studio-tool-button" onClick={() => { const current = projectRef.current; if (!current) return; void saveEditorProject(current).then(refreshProjects).then(() => { projectRef.current = null; setProject(null); setPlaying(false); setExportProgress(null) }).catch((cause) => setError(cause instanceof Error ? cause.message : 'The project could not be saved before leaving.')) }} aria-label="Return to project list"><ChevronLeft size={14} />Projects</button>
       <button type="button" className="apx-editor-mobile-panel-button" aria-pressed={mobilePanel === 'media'} onClick={() => setMobilePanel((value) => value === 'media' ? null : 'media')}>Media</button>
       <button type="button" className="apx-editor-mobile-panel-button" aria-pressed={mobilePanel === 'properties'} onClick={() => setMobilePanel((value) => value === 'properties' ? null : 'properties')}>Properties</button>
-      <div className="mx-1 h-5 w-px bg-[#2b2b31]" />
+      <div className="mx-1 h-5 w-px bg-line" />
       <input aria-label="Project name" value={project.name} maxLength={80} onChange={(event) => editProject((current) => withProjectName(current, event.target.value))} className="apx-editor-name min-w-0 max-w-64 flex-1" />
-      <span className={`hidden items-center gap-1 text-[10px] sm:flex ${saveState === 'failed' ? 'text-amber-300' : 'text-[#85858f]'}`} role="status">{saveState === 'saving' ? <><span className="apx-editor-saving-dot" />Saving…</> : saveState === 'failed' ? 'Save failed' : 'Saved locally'}</span>
+      <span className={`hidden items-center gap-1 text-[0.625rem] sm:flex ${saveState === 'failed' ? 'text-amber-300' : 'text-muted'}`} role="status">{saveState === 'saving' ? <><span className="apx-editor-saving-dot" />Saving…</> : saveState === 'failed' ? 'Save failed' : 'Saved locally'}</span>
       <div className="ml-auto flex items-center gap-1">
         <button type="button" className="apx-studio-icon-button" disabled={!past.length || exportProgress !== null} onClick={undo} aria-label="Undo" title="Undo · Ctrl/Cmd+Z"><Undo2 size={14} /></button>
         <button type="button" className="apx-studio-icon-button" disabled={!future.length || exportProgress !== null} onClick={redo} aria-label="Redo" title="Redo · Ctrl/Cmd+Shift+Z"><Redo2 size={14} /></button>
-        <button type="button" className="apx-studio-primary-button apx-editor-export" disabled={!duration || exportProgress !== null} onClick={() => { setExportFilename(safeExportName(project.name)); setExportDialogOpen(true) }}><Film size={13} />{exportProgress === null ? 'Export' : `${Math.round(exportProgress)}%`}</button>
+        <button type="button" className="apx-studio-primary-button apx-editor-export" disabled={!duration} onClick={() => {
+          if (exportProgress !== null) { setExportDetailsHidden((hidden) => !hidden); return }
+          setExportPlan(null)
+          setCopyOriginal(false)
+          setReplaceExportKey('')
+          setExportFilename(safeExportName(project.name))
+          setExportDialogOpen(true)
+        }}><Film size={13} />{exportProgress === null ? 'Export' : `${Math.round(exportProgress)}%`}</button>
       </div>
     </header>
 
     <div className="apx-editor-main min-h-0 flex-1" style={{ gridTemplateColumns: 'var(--editor-left-width) 5px minmax(0,1fr) 5px var(--editor-right-width)' }}>
       <aside className={`apx-editor-panel apx-editor-media ${leftCollapsed ? 'is-collapsed' : ''} ${mobilePanel === 'media' ? 'is-mobile-open' : ''}`} aria-label="Media and highlights">
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#29292f] px-2.5"><h2 className="text-[10px] font-semibold uppercase tracking-[.15em] text-[#b7b7c0]">Media</h2><div className="flex gap-1"><button type="button" className="apx-studio-icon-button h-6 w-6" aria-label="Collapse media panel" onClick={() => setLeftCollapsed((value) => !value)}><ChevronLeft size={12} /></button><label className="apx-studio-icon-button h-6 w-6 cursor-pointer" title="Import local media"><Plus size={12} /><input className="sr-only" type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { if (event.target.files) void importLocalFiles(event.target.files); event.currentTarget.value = '' }} /></label></div></div>
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-2.5"><h2 className="text-[0.625rem] font-semibold uppercase tracking-[.15em] text-muted">Media</h2><div className="flex gap-1"><button type="button" className="apx-studio-icon-button h-6 w-6" aria-label="Collapse media panel" onClick={() => setLeftCollapsed((value) => !value)}><ChevronLeft size={12} /></button><label className="apx-studio-icon-button h-6 w-6 cursor-pointer" title="Import local media"><Plus size={12} /><input className="sr-only" type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { if (event.target.files) void importLocalFiles(event.target.files); event.currentTarget.value = '' }} /></label></div></div>
         {!leftCollapsed ? <div className="flex min-h-0 flex-1 flex-col">
-          <label className="relative m-2"><Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[#787882]" /><input className="apx-editor-input w-full pl-7" placeholder="Search project media" aria-label="Search project media" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+          <label className="relative m-2"><Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted" /><input className="apx-editor-input w-full pl-7" placeholder="Search project media" aria-label="Search project media" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
           <div className="flex gap-1 px-2 pb-2">{(['all', 'video', 'audio', 'image'] as const).map((kind) => <button type="button" key={kind} aria-pressed={assetKind === kind} className={`apx-editor-filter ${assetKind === kind ? 'is-active' : ''}`} onClick={() => setAssetKind(kind)}>{kind === 'all' ? 'All' : kind}</button>)}</div>
           <label className="sr-only" htmlFor="apx-studio-media-sort">Sort project media</label><select id="apx-studio-media-sort" className="apx-editor-select mx-2 mb-2 w-[calc(100%-1rem)]" value={assetSort} onChange={(event) => setAssetSort(event.target.value as typeof assetSort)}><option value="recent">Recently added</option><option value="name">Name · A to Z</option><option value="type">Media type</option></select>
-          {isElectron ? <p className="mx-2 mb-2 rounded border border-[#3a2c19] bg-[#1d1710] p-2 text-[9px] leading-4 text-[#d7bd91]">Import media files to edit. APX Desktop recordings are not yet exposed to this editor.</p> : null}
           <div className="min-h-0 flex-1 space-y-1.5 overflow-auto px-2 pb-3" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (event.dataTransfer.files.length) void importLocalFiles(event.dataTransfer.files) }}>
-            {visibleAssets.length ? visibleAssets.map((asset) => <div key={asset.id} onClick={() => setSelectedAssetId(asset.id)} className={selectedAssetId === asset.id ? 'rounded-sm outline outline-1 outline-[#8e263e]' : ''}><MediaAssetCard asset={asset} getBlob={getAssetBlob} onAdd={() => addAsset(asset.id)} /></div>) : <div className="px-2 py-5 text-center"><ImagePlus size={17} className="mx-auto text-[#64646e]" /><p className="mt-2 text-[10px] text-[#888891]">No media in this project.</p><p className="mt-1 text-[9px] text-[#666670]">Import files or add an APX recording.</p></div>}
-            {recordings.length ? <details className="mt-3 border-t border-[#29292f] pt-2"><summary className="cursor-pointer text-[9px] font-semibold uppercase tracking-[.12em] text-[#96969f]">APX recordings</summary><div className="mt-2 space-y-1">{recordings.map((recording) => <button type="button" key={recording.id} disabled={isElectron} title={isElectron ? 'APX Desktop recordings are not exposed to the editor yet' : undefined} className="flex w-full items-center gap-2 border border-[#28282e] bg-[#111114] p-2 text-left hover:border-[#693040] disabled:cursor-not-allowed disabled:opacity-45" onClick={() => void importRecording(recording)}><FileVideo2 size={13} className="shrink-0 text-[#a2a2ab]" /><span className="min-w-0 flex-1 truncate text-[9px]">{recording.name}</span><Plus size={12} /></button>)}</div></details> : null}
-          {selectedProjectAsset?.highlights.length ? <section className="mt-3 border-t border-[#29292f] pt-2"><div className="flex items-center justify-between gap-1"><button type="button" aria-expanded={showHighlights} className="text-[9px] font-semibold uppercase tracking-[.12em] text-[#c0c0c7]" onClick={() => setShowHighlights((value) => !value)}>Highlights · {selectedProjectAsset.highlights.length}</button>{showHighlights && selectedHighlights.length ? <button type="button" className="text-[9px] text-[#ed1744]" onClick={addHighlights}>Add selected</button> : null}</div>{showHighlights ? <div className="mt-2 space-y-1">{selectedProjectAsset.highlights.map((time, index) => { const key = `${selectedProjectAsset.id}|${time}`; const marker = selectedProjectAsset.eventMarkers?.find((event) => event.recordingTimestampSeconds === time); const label = marker?.eventType === 'manual_highlight' ? 'Manual marker' : marker?.eventType.replaceAll('_', ' ') ?? 'Highlight'; return <label className="flex items-center gap-2 border border-[#29292f] px-2 py-1.5 text-[9px]" key={`${key}-${index}`}><input type="checkbox" checked={selectedHighlights.includes(key)} onChange={(event) => setSelectedHighlights((values) => event.target.checked ? [...values, key] : values.filter((value) => value !== key))} /><button type="button" className="text-[#c1a7ad] hover:text-white" onClick={() => { const match = videoTrack?.clips.find((clip) => clip.assetId === selectedProjectAsset.id && time >= clip.sourceStartSeconds && time <= (clip.sourceEndSeconds ?? Infinity)); if (match) seek(match.positionSeconds + time - match.sourceStartSeconds) }}>{label} · {formatTime(time)}</button><span className="ml-auto text-[#676771]">−30s / +10s</span></label> })}</div> : null}</section> : null}
+            {visibleAssets.length ? visibleAssets.map((asset) => <div key={asset.id} onClick={() => setSelectedAssetId(asset.id)} className={selectedAssetId === asset.id ? 'rounded-sm outline outline-1 outline-accent/55' : ''}><MediaAssetCard asset={asset} getBlob={getAssetBlob} onAdd={() => addAsset(asset.id)} /></div>) : <div className="px-2 py-5 text-center"><ImagePlus size={17} className="mx-auto text-muted" /><p className="mt-2 text-[0.625rem] text-muted">No media in this project.</p><p className="mt-1 text-[0.5625rem] text-muted">Import files or add an APX recording.</p></div>}
+            {recordings.length ? <details className="mt-3 border-t border-line pt-2"><summary className="cursor-pointer text-[0.5625rem] font-semibold uppercase tracking-[.12em] text-muted">APX recordings</summary><div className="mt-2 space-y-1">{recordings.map((recording) => <button type="button" key={recording.id} className="flex w-full items-center gap-2 border border-line bg-card/75 p-2 text-left hover:border-accent/35 disabled:cursor-not-allowed disabled:opacity-45" onClick={() => void importRecording(recording)}><FileVideo2 size={13} className="shrink-0 text-muted" /><span className="min-w-0 flex-1 truncate text-[0.5625rem]">{recording.name}</span><Plus size={12} /></button>)}</div></details> : null}
+          {selectedProjectAsset?.highlights.length ? <section className="mt-3 border-t border-line pt-2"><div className="flex items-center justify-between gap-1"><button type="button" aria-expanded={showHighlights} className="text-[0.5625rem] font-semibold uppercase tracking-[.12em] text-ink" onClick={() => setShowHighlights((value) => !value)}>Highlights · {selectedProjectAsset.highlights.length}</button>{showHighlights && selectedHighlights.length ? <button type="button" className="text-[0.5625rem] text-accent" onClick={addHighlights}>Add selected</button> : null}</div>{showHighlights ? <div className="mt-2 space-y-1">{selectedProjectAsset.highlights.map((time, index) => { const key = `${selectedProjectAsset.id}|${time}`; const marker = selectedProjectAsset.eventMarkers?.find((event) => event.recordingTimestampSeconds === time); const label = marker?.eventType === 'manual_highlight' ? 'Manual marker' : marker?.eventType.replaceAll('_', ' ') ?? 'Highlight'; return <label className="flex items-center gap-2 border border-line px-2 py-1.5 text-[0.5625rem]" key={`${key}-${index}`}><input type="checkbox" checked={selectedHighlights.includes(key)} onChange={(event) => setSelectedHighlights((values) => event.target.checked ? [...values, key] : values.filter((value) => value !== key))} /><button type="button" className="text-ink hover:text-white" onClick={() => { const match = videoTrack?.clips.find((clip) => clip.assetId === selectedProjectAsset.id && time >= clip.sourceStartSeconds && time <= (clip.sourceEndSeconds ?? Infinity)); if (match) seek(match.positionSeconds + time - match.sourceStartSeconds) }}>{label} · {formatTime(time)}</button><span className="ml-auto text-muted">−30s / +10s</span></label> })}</div> : null}</section> : null}
           </div>
         </div> : null}
       </aside>
       <EditorSplitter label="Resize media panel" onResize={(delta) => setLeftWidth((value) => clamp(value + delta, 170, 360))} />
 
-      <section className="apx-editor-center min-w-0" aria-label="Video preview and timeline">
+      <section className="apx-editor-center min-w-0" aria-label="Video preview">
         <div className="apx-editor-preview-wrap">
-          <div ref={previewStageRef} className="apx-editor-preview-stage" style={{ aspectRatio: `${project.output.width}/${project.output.height}` }}>
-            {activeVideoClip?.kind === 'image' && previewUrl ? <img ref={imageRef} src={previewUrl} alt="" aria-hidden="true" className="apx-editor-media-source" /> : null}
-            <video ref={videoRef} key={`${activeVideoClip?.assetId ?? 'empty'}-video`} src={activeVideoClip?.kind === 'video' ? previewUrl ?? undefined : undefined} playsInline preload="metadata" onLoadedMetadata={(event) => updateMediaDuration(activeVideoClip?.assetId ?? null, event.currentTarget.duration, event.currentTarget.videoWidth, event.currentTarget.videoHeight)} onTimeUpdate={(event) => { if (!playing || activeVideoClip?.kind !== 'video') return; const time = activeVideoClip.positionSeconds + event.currentTarget.currentTime - activeVideoClip.sourceStartSeconds; const end = activeVideoClip.positionSeconds + clipDuration(project, activeVideoClip); setPlayhead(Math.min(end, time)); if (event.currentTarget.currentTime >= (activeVideoClip.sourceEndSeconds ?? event.currentTarget.duration) - .04 && time >= end - .04) { const nextClip = videoTrack?.clips.find((clip) => clip.positionSeconds >= end - .02); if (!nextClip) setPlaying(false); setPlayhead(end) } }} onEnded={() => { if (!activeVideoClip) return; const end = activeVideoClip.positionSeconds + clipDuration(project, activeVideoClip); setPlayhead(end); if (!videoTrack?.clips.some((clip) => clip.positionSeconds >= end - .02)) setPlaying(false) }} className="apx-editor-media-source" aria-hidden="true" />
-            <canvas ref={canvasRef} className="apx-editor-preview-canvas" role="img" aria-label="Composited video preview" />
+          <div className={`apx-editor-preview-stage ${fitPreview ? 'is-fit' : 'is-native-scale'}`}
+            tabIndex={fitPreview ? undefined : 0} aria-label={fitPreview ? undefined : 'Scrollable video preview'}>
+            {activeVideoClip?.kind === 'image' && previewUrl ? <img crossOrigin="anonymous" ref={imageRef} src={previewUrl} onLoad={() => setMediaRevision((value) => value + 1)} alt="" aria-hidden="true" className="apx-editor-media-source" /> : null}
+            <video crossOrigin="anonymous" ref={videoRef} src={activeVideoClip?.kind === 'video' ? previewUrl ?? undefined : undefined} playsInline preload="auto"
+              onError={() => { if (previewUrl) { setPlaying(false); setError('Studio could not open this clip. Check that the original file is still in its import location.')}}}
+              onLoadedMetadata={(event) => { updateMediaDuration(activeVideoClip?.assetId ?? null, event.currentTarget.duration, event.currentTarget.videoWidth, event.currentTarget.videoHeight); setMediaRevision((value) => value + 1) }}
+              onLoadedData={() => setMediaRevision((value) => value + 1)}
+              onSeeked={() => { if (!playing) setMediaRevision((value) => value + 1) }}
+              onEnded={() => { if (playing && activeVideoClip) updatePlayhead(Math.min(duration, activeVideoClip.positionSeconds + clipDuration(project, activeVideoClip))) }}
+              className="apx-editor-media-source" aria-hidden="true" />
+            <video crossOrigin="anonymous" ref={outgoingVideoRef} src={outgoingUrl ?? undefined} playsInline preload="auto"
+              onLoadedData={() => setMediaRevision((value) => value + 1)} onSeeked={() => setMediaRevision((value) => value + 1)}
+              className="apx-editor-media-source" aria-hidden="true" />
+            <canvas ref={canvasRef} className="apx-editor-preview-canvas" role="img" aria-label="Composited video preview"
+              style={fitPreview ? undefined : { width: previewWidth, height: previewHeight }} />
             {!activeVideoClip ? <div className="apx-editor-preview-empty"><Clapperboard size={20} /><span>Select a clip or move the playhead to media.</span></div> : activeVideoClip.kind === 'video' && !previewUrl ? <div className="apx-editor-preview-empty"><Clapperboard size={20} /><span>Loading preview…</span></div> : null}
           </div>
-          <audio ref={audioRef} preload="metadata" onTimeUpdate={(event) => { if (!activeVideoClip && playing && activeAudioClip) setPlayhead(activeAudioClip.positionSeconds + event.currentTarget.currentTime - activeAudioClip.sourceStartSeconds) }} />
+          <audio crossOrigin="anonymous" ref={clipAudioRef} src={clipAudioUrl ?? undefined} preload="auto"
+            onLoadedData={() => setMediaRevision((value) => value + 1)} onSeeked={() => setMediaRevision((value) => value + 1)} />
+          <audio crossOrigin="anonymous" ref={audioRef} src={audioUrl ?? undefined} preload="auto" onLoadedMetadata={() => setMediaRevision((value) => value + 1)}
+            onError={() => { if (audioUrl) { setPlaying(false); setError('Studio could not open this audio. Check that the original file is still in its import location.') } }} />
           <div className="apx-editor-preview-controls">
             <div className="flex items-center gap-1"><button className="apx-studio-icon-button" aria-label="Jump to start" onClick={() => seek(0)}><ChevronLeft size={13} /></button><button className="apx-studio-icon-button" aria-label="Previous frame" onClick={() => seek(playhead - 1 / project.output.frameRate)}><Scissors size={13} className="rotate-180" /></button><button className="apx-studio-icon-button apx-editor-play" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Pause size={14} /> : <Play size={14} />}</button><button className="apx-studio-icon-button" aria-label="Next frame" onClick={() => seek(playhead + 1 / project.output.frameRate)}><Scissors size={13} /></button><button className="apx-studio-icon-button" aria-label="Jump to end" onClick={() => seek(duration)}><ChevronLeft size={13} className="rotate-180" /></button></div>
-            <span className="font-mono text-[10px] tabular-nums text-[#c8c8cf]">{formatTime(playhead)} <span className="text-[#65656e]">/</span> {formatTime(duration)}</span>
-            <label className="flex items-center gap-1.5 text-[#85858f]" title="Preview volume"><Volume2 size={13} /><input className="apx-editor-volume" aria-label="Preview volume" type="range" min="0" max="1" step=".05" value={previewVolume} onChange={(event) => setPreviewVolume(Number(event.target.value))} /></label>
-            <select className="apx-editor-select" aria-label="Preview quality" value={previewQuality} onChange={(event) => setPreviewQuality(event.target.value as typeof previewQuality)}><option value="fit">Preview · Fit</option><option value="half">Preview · Half</option><option value="full">Preview · Full</option></select>
+            <span className="font-mono text-[0.625rem] tabular-nums text-ink">{formatTimecode(playhead, project.output.frameRate)} <span className="text-muted">/</span> {formatTimecode(duration, project.output.frameRate)}</span>
+            <label className="flex items-center gap-1.5 text-muted" title="Preview volume"><Volume2 size={13} /><input className="apx-editor-volume" aria-label="Preview volume" type="range" min="0" max="1" step=".05" value={previewVolume} onChange={(event) => setPreviewVolume(Number(event.target.value))} /></label>
+            <select className="apx-editor-select" aria-label="Preview scale" value={previewScale} title={`Preview · ${previewWidth} × ${previewHeight}`}
+              onChange={(event) => setPreviewScale(event.target.value as typeof previewScale)}>
+              <option value="native">Native · {sourceWidth} × {sourceHeight}</option>
+              <option value="fit">Fit preview</option>
+              <option value="half">50% scale</option>
+              <option value="quarter">25% scale</option>
+              <option value="project">Project framing</option>
+            </select>
           </div>
         </div>
-        {exportProgress !== null ? <div className="flex shrink-0 items-center gap-2 border-y border-[#35252a] bg-[#181215] px-3 py-2"><div className="h-1.5 flex-1 overflow-hidden rounded bg-white/10"><div className="h-full bg-[#ed1744] transition-[width]" style={{ width: `${exportProgress}%` }} /></div><span className="w-48 truncate text-[9px] text-[#c5b5ba]">{exportStage}</span><button type="button" className="apx-editor-small-button" onClick={() => exportCancelRef.current?.()} aria-label="Cancel export"><Pause size={12} />Cancel</button></div> : exportStage ? <div role={exportStage === 'Export failed' ? 'alert' : 'status'} className="shrink-0 border-y border-[#29292f] px-3 py-1.5 text-[9px] text-[#9b9ba4]">{exportStage}</div> : null}
-        {hasLongWarning ? <p className="shrink-0 border-b border-[#554018] bg-[#1b160c] px-3 py-1.5 text-[9px] text-[#d7bd91]">This browser lacks file streaming. Exporting a long project may use substantial memory.</p> : null}
-        <section className="apx-editor-timeline" style={{ height: timelineHeight }} aria-label="Multitrack timeline">
-          <div className="flex h-9 shrink-0 items-center gap-1 border-b border-[#29292f] px-2">
-            <button type="button" className="apx-studio-icon-button" title="Split selected clip at playhead · S" aria-label="Split selected clip at playhead" disabled={!selectedClipIds.length || exportProgress !== null} onClick={splitSelected}><Scissors size={13} /></button>
-            <button type="button" className="apx-studio-icon-button" title="Duplicate selected" aria-label="Duplicate selected clips" disabled={!selectedClipIds.length} onClick={duplicateSelected}><Copy size={13} /></button>
-            <button type="button" className="apx-studio-icon-button" title={includeRipple ? 'Ripple delete enabled' : 'Remove selected clip'} aria-label="Delete selected clips" disabled={!selectedClipIds.length} onClick={deleteSelected}><Trash2 size={13} /></button>
-            <label className="ml-1 flex items-center gap-1 text-[9px] text-[#85858f]"><input type="checkbox" checked={includeRipple} onChange={(event) => setIncludeRipple(event.target.checked)} />Ripple</label>
-            <span className="mx-1 h-4 w-px bg-[#2a2a30]" />
-            <button type="button" className="apx-studio-icon-button" aria-label="Add title" title="Add title overlay" onClick={() => editProject((current) => addTextClip(current, playhead))}><Type size={13} /></button>
-            <button type="button" className="apx-studio-icon-button" aria-label="Add a video clip" title="Add video clip from project media" onClick={() => { const asset = project.assets.find((item) => item.kind === 'video' || item.kind === 'image'); if (asset) addAsset(asset.id) }}><Plus size={13} /></button>
-            <span className="ml-auto text-[9px] text-[#707079]">Snap</span><span className="text-[9px] text-emerald-300">On</span>
-            <button type="button" className="apx-studio-icon-button ml-2" aria-label="Zoom timeline out" onClick={() => setZoom((value) => Math.max(4, value / 1.25))}>−</button><input aria-label="Timeline zoom" className="apx-editor-zoom" type="range" min="4" max="120" step="1" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} /><button type="button" className="apx-studio-icon-button" aria-label="Zoom timeline in" onClick={() => setZoom((value) => Math.min(120, value * 1.25))}>+</button>
-            <button type="button" className="apx-studio-icon-button ml-1" aria-label="Resize timeline" title="Drag the timeline edge to resize" onPointerDown={(event) => { event.preventDefault(); const startY = event.clientY; const startHeight = timelineHeight; const move = (moveEvent: PointerEvent) => setTimelineHeight(clamp(startHeight + startY - moveEvent.clientY, 170, 520)); const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }; window.addEventListener('pointermove', move); window.addEventListener('pointerup', up, { once: true }) }}><Grid2X2 size={12} /></button>
+        {exportProgress !== null && !exportDetailsHidden ? <div className="flex shrink-0 items-center gap-2 border-y border-line bg-accent-muted px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <progress className="block h-1.5 w-full accent-[var(--accent)]" max={100} value={exportProgress} aria-label="Timeline rendered" />
+            <p className="mt-1 text-[0.625rem]">{exportStage} · {exportPercent}% · {formatTime(exportElapsed)} elapsed
+              {exportStage === 'Rendering timeline' && exportProgress >= 5 && exportProgress < 100 ? ` · ~${formatTime(exportElapsed * (100 - exportProgress) / exportProgress)} left to render` : ''}
+            </p>
+            {offlineStats && offlineFps > 0 ? <p className="text-[0.625rem] text-muted">
+              {offlineStats.frames}/{offlineStats.totalFrames} frames · {offlineFps.toFixed(1)} fps · {(offlineFps / offlineStats.frameRate).toFixed(2)}× real time
+              {offlineStats.frames < offlineStats.totalFrames ? ` · ~${formatTime((offlineStats.totalFrames - offlineStats.frames) / offlineFps)} left to render` : ''}
+            </p> : null}
+            <p className="truncate text-[0.625rem] text-muted" title={runningExportPath}>{runningExportPath}</p>
           </div>
-          <div className="apx-editor-timeline-scroller" ref={laneScrollRef}>
-            <div className="apx-editor-timeline-content" style={{ width: timelineWidth + 126 }}>
-              <div className="apx-editor-timeline-ruler-row"><div className="apx-editor-track-label">TIME</div><div className="apx-editor-ruler" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); seek((event.clientX - rect.left) / zoom) }} onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); const rect = event.currentTarget.getBoundingClientRect(); seek((event.clientX - rect.left) / zoom) }} onPointerMove={(event) => { if (event.buttons & 1) { const rect = event.currentTarget.getBoundingClientRect(); seek((event.clientX - rect.left) / zoom) } }}>
-                {Array.from({ length: rulerTickCount }, (_, index) => { const time = rulerStart + index * rulerStep; return <div key={time} className="apx-editor-ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time)}</span></div> })}
-              </div></div>
-              <div className="apx-editor-track-lanes" onPointerMove={(event) => { if (dragRef.current) moveClipDrag(event) }} onPointerUp={(event) => { if (dragRef.current) finishClipDrag(event) }} onPointerCancel={(event) => { if (dragRef.current?.pointerId === event.pointerId) { dragRef.current = null; setDragPreview(null) } }}>
-                {project.tracks.map((track) => <TrackLane key={track.id} project={project} track={track} zoom={zoom} durationWidth={timelineWidth} visibleFromSeconds={timelineViewport.leftSeconds - 10} visibleToSeconds={timelineViewport.leftSeconds + timelineViewport.widthSeconds + 10} selectedClipIds={selectedClipIds} dragPreview={dragPreview} getBlob={getAssetBlob} onSelect={(clip, additive) => { setSelectedClipIds((previous) => additive ? previous.includes(clip.id) ? previous.filter((id) => id !== clip.id) : [...previous, clip.id] : [clip.id]); seek(clip.positionSeconds) }} onStartDrag={startClipDrag} onDrop={(event) => handleAssetDrop(event, track)} onToggle={(patch) => editProject((current) => updateTrack(current, track.id, patch))} />)}
-                <div className="apx-editor-playhead" style={{ left: 126 + playhead * zoom }} aria-label={`Playhead at ${formatTime(playhead)}`} />
-              </div>
-            </div>
-          </div>
-        </section>
+          <button type="button" className="apx-editor-small-button" onClick={() => setExportDetailsHidden(true)}>Hide</button>
+          <button type="button" className="apx-editor-small-button" disabled={exportStage === 'Saving verified export'} onClick={() => exportCancelRef.current?.()} aria-label="Cancel export"><Pause size={12} />Cancel</button>
+        </div> : exportProgress === null && exportStage && !completedExport ? <div role={exportStage === 'Export failed' ? 'alert' : 'status'} className="shrink-0 border-y border-line px-3 py-1.5 text-[0.5625rem] text-muted">{exportStage}</div> : null}
       </section>
 
-      <EditorSplitter label="Resize properties panel" onResize={(delta) => setRightWidth((value) => clamp(value - delta, 190, 380))} />
+      <EditorSplitter label="Resize properties panel" onResize={(delta) => setRightWidth((value) => clamp(value - delta, 220, 380))} />
       <aside className={`apx-editor-panel apx-editor-properties ${rightCollapsed ? 'is-collapsed' : ''} ${mobilePanel === 'properties' ? 'is-mobile-open' : ''}`} aria-label="Properties">
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#29292f] px-2.5"><h2 className="text-[10px] font-semibold uppercase tracking-[.15em] text-[#b7b7c0]">{selectedClip ? 'Clip properties' : 'Project settings'}</h2><button type="button" className="apx-studio-icon-button h-6 w-6" aria-label="Collapse properties panel" onClick={() => setRightCollapsed((value) => !value)}><ChevronLeft size={12} className="rotate-180" /></button></div>
-        {!rightCollapsed ? selectedClip ? <ClipProperties clip={selectedClip} asset={rightSelectedAsset} onChange={updateSelected} /> : <ProjectProperties project={project} onChange={(patch) => editProject((current) => ({ ...current, output: { ...current.output, ...patch }, modifiedAt: new Date().toISOString() }))} /> : null}
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-2.5"><h2 className="text-[0.625rem] font-semibold uppercase tracking-[.15em] text-muted">{selectedClip ? 'Clip properties' : 'Project settings'}</h2><button type="button" className="apx-studio-icon-button h-6 w-6" aria-label="Collapse properties panel" onClick={() => setRightCollapsed((value) => !value)}><ChevronLeft size={12} className="rotate-180" /></button></div>
+        {!rightCollapsed ? selectedClip ? <ClipProperties clip={selectedClip} asset={rightSelectedAsset} duration={clipDuration(project, selectedClip)} onChange={updateSelected} onFadeChange={(edge, fade) => editProject((current) => setClipFade(current, selectedClip.id, edge, fade))} /> : <ProjectProperties project={project} onChange={(patch) => editProject((current) => ({ ...current, output: { ...current.output, ...patch }, modifiedAt: new Date().toISOString() }))} /> : null}
       </aside>
     </div>
+    <section className="apx-editor-timeline" aria-label="Multitrack timeline">
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
+        <button type="button" className="apx-studio-icon-button" title="Split selected clip at playhead · S" aria-label="Split selected clip at playhead" disabled={!selectedClipIds.length || exportProgress !== null} onClick={splitSelected}><Scissors size={13} /></button>
+        <button type="button" className="apx-studio-icon-button" title="Duplicate selected" aria-label="Duplicate selected clips" disabled={!selectedClipIds.length} onClick={duplicateSelected}><Copy size={13} /></button>
+        <button type="button" className="apx-studio-icon-button" title={includeRipple ? 'Ripple delete enabled' : 'Remove selected clip'} aria-label="Delete selected clips" disabled={!selectedClipIds.length} onClick={deleteSelected}><Trash2 size={13} /></button>
+        <button type="button" className="apx-studio-icon-button" aria-label="Link or unlink selected video and audio clips"
+          title="Shift-select video and audio to link their edits" disabled={!canLinkSelection || exportProgress !== null}
+          onClick={() => editProject((current) => toggleClipLink(current, selectedClipIds))}><Link2 size={13} /></button>
+        <label className="ml-1 flex items-center gap-1 text-[0.5625rem] text-muted"><input type="checkbox" checked={includeRipple} onChange={(event) => setIncludeRipple(event.target.checked)} />Ripple</label>
+        <span className="mx-1 h-4 w-px bg-line" />
+        <button type="button" className="apx-studio-icon-button" aria-label="Add title" title="Add title overlay" onClick={() => editProject((current) => addTextClip(current, playhead))}><Type size={13} /></button>
+        <button type="button" className="apx-studio-icon-button" aria-label="Add a video clip" title="Add video clip from project media" disabled={!project.assets.some((asset) => asset.kind === 'video' || asset.kind === 'image')} onClick={() => { const asset = project.assets.find((item) => item.kind === 'video' || item.kind === 'image'); if (asset) addAsset(asset.id) }}><Plus size={13} /></button>
+        <button type="button" className="apx-studio-tool-button ml-auto" aria-pressed={snapEnabled} onClick={() => setSnapEnabled((value) => !value)}>Snap {snapEnabled ? "on" : "off"}</button>
+        <button type="button" className="apx-studio-icon-button apx-editor-follow-mouse" aria-pressed={followMouse}
+          aria-label={playheadPinned ? 'Resume follow mouse' : 'Follow mouse'}
+          title={playheadPinned ? 'Resume following the mouse' : 'Move the playhead with the mouse while paused. Left-click to pin it.'} onClick={() => {
+          if (playheadPinned) { setPlayheadPinned(false); return }
+          const next = !followMouse
+          setFollowMouse(next)
+          try { localStorage.setItem('apx-editor-follow-mouse', next ? 'on' : 'off') } catch { /* The toggle still applies to this session. */ }
+        }}>{playheadPinned ? <Pin size={15} aria-hidden="true" /> : <MousePointer2 size={15} aria-hidden="true" />}</button>
+        <button type="button" className="apx-studio-icon-button ml-2" aria-label="Zoom timeline out" onClick={() => changeZoom(zoom / 1.5)}>−</button><input aria-label="Timeline zoom" className="apx-editor-zoom" type="range" min={Math.log(minimumZoom)} max={Math.log(240)} step=".01" value={Math.log(zoom)} onChange={(event) => changeZoom(Math.exp(Number(event.target.value)))} /><button type="button" className="apx-studio-icon-button" aria-label="Zoom timeline in" onClick={() => changeZoom(zoom * 1.5)}>+</button>
+        <button type="button" className="apx-studio-icon-button ml-1" aria-label="Resize timeline" title="Drag the timeline edge to resize" onPointerDown={(event) => { event.preventDefault(); const startY = event.clientY; const startHeight = event.currentTarget.closest('.apx-editor-timeline')?.getBoundingClientRect().height ?? 270; const move = (moveEvent: PointerEvent) => setTimelineHeight(clamp(startHeight + startY - moveEvent.clientY, 170, 520)); const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }; window.addEventListener('pointermove', move); window.addEventListener('pointerup', up, { once: true }) }}><Grid2X2 size={12} /></button>
+      </div>
+      <div className="apx-editor-timeline-scroller" ref={laneScrollRef}>
+        <div className="apx-editor-timeline-content" style={{ width: timelineWidth + 126 }} onPointerMove={followTimelinePointer}
+          onPointerDownCapture={(event) => {
+            cancelAnimationFrame(scrubRef.current.frame)
+            scrubRef.current.frame = 0
+            timelineClick.current = followMouse && exportProgress === null && event.button === 0 && event.pointerType === 'mouse'
+              && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+              ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null
+          }}
+          onPointerUp={pinTimelinePointer} onPointerCancel={() => { timelineClick.current = null }}>
+          <div className="apx-editor-timeline-ruler-row"><div className="apx-editor-track-label">TIME</div><div className="apx-editor-ruler" onPointerDown={(event) => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); setPlaying(false); scrub(event, true) }} onPointerMove={(event) => { if (event.buttons & 1) scrub(event) }} onPointerUp={(event) => scrub(event, true)} onPointerCancel={() => { cancelAnimationFrame(scrubRef.current.frame); scrubRef.current.frame = 0 }}>
+            {Array.from({ length: rulerTickCount }, (_, index) => { const time = rulerStart + index * rulerStep; return <div key={time} className="apx-editor-ruler-tick" style={{ left: time * zoom }}><span>{formatTime(time)}</span></div> })}
+          </div></div>
+          <div className="apx-editor-track-lanes" onPointerMove={(event) => { if (dragRef.current) moveClipDrag(event) }} onPointerUp={(event) => { if (dragRef.current) finishClipDrag(event) }} onPointerCancel={(event) => finishClipDrag(event, true)} onLostPointerCapture={(event) => finishClipDrag(event, true)}>
+            {project.tracks.map((track) => <TrackLane key={track.id} project={project} track={track} zoom={zoom} durationWidth={timelineWidth} visibleFromSeconds={timelineViewport.leftSeconds - 10} visibleToSeconds={timelineViewport.leftSeconds + timelineViewport.widthSeconds + 10} selectedClipIds={selectedGroup} getBlob={getAssetBlob} onSelect={selectClip} onStartDrag={startClipDrag} onDrop={(event) => handleAssetDrop(event, track)} onToggle={(patch) => editProject((current) => updateTrack(current, track.id, patch))} />)}
+            <div className="apx-editor-playhead" style={{ left: 126 + playhead * zoom }} aria-label={`Playhead at ${formatTimecode(playhead, project.output.frameRate)}`} />
+          </div>
+        </div>
+      </div>
+    </section>
     {error ? <div className="apx-editor-toast" role="alert"><span>{error}</span><button type="button" onClick={() => setError(null)} aria-label="Dismiss error"><Trash2 size={12} /></button></div> : null}
     {exportDialogOpen && exportProgress === null ? <div className="fixed inset-0 z-[120] grid place-items-center bg-black/75 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setExportDialogOpen(false) }}>
-      <section ref={exportDialogRef} role="dialog" aria-modal="true" aria-labelledby="apx-editor-export-title" className="w-full max-w-md border border-[#38383f] bg-[#111114] p-4 shadow-2xl shadow-black/60">
-        <header className="mb-4 flex items-start justify-between gap-3"><div><p className="text-[9px] font-semibold uppercase tracking-[.16em] text-[#e32a4c]">APX Studio</p><h2 id="apx-editor-export-title" className="mt-1 text-sm font-semibold">Export video</h2><p className="mt-1 text-[10px] text-[#8f8f99]">Your source files stay unchanged.</p></div><button type="button" className="apx-editor-small-button" aria-label="Close export settings" onClick={() => setExportDialogOpen(false)}>×</button></header>
+      <section ref={exportDialogRef} role="dialog" aria-modal="true" aria-labelledby="apx-editor-export-title" className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-line bg-card p-4">
+        <header className="mb-4 flex items-start justify-between gap-3"><div><p className="text-[0.5625rem] font-semibold uppercase tracking-[.16em] text-accent">APX Studio</p><h2 id="apx-editor-export-title" className="mt-1 text-sm font-semibold">Export video</h2><p className="mt-1 text-[0.625rem] text-muted">Choose settings and a destination for this export.</p></div><button type="button" className="apx-editor-small-button" aria-label="Close export settings" onClick={() => setExportDialogOpen(false)}>×</button></header>
         <div className="space-y-3">
-          <label className="apx-editor-property-label">File name<input className="apx-editor-input mt-1 w-full" value={exportFilename.replace(/\.webm$/i, '')} onChange={(event) => setExportFilename(event.target.value)} autoFocus /></label>
+          <label className="apx-editor-property-label">File name<input className="apx-editor-input mt-1 w-full" value={exportFilename.replace(/\.(webm|mp4)$/i, '')} onChange={(event) => setExportFilename(event.target.value)} autoFocus /></label>
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 text-[0.625rem]"><p className="text-muted">Destination folder</p><p className="break-all">{exportFolder || 'Choose a folder'}</p></div>
+            <button type="button" className="apx-editor-small-button" disabled={exportPickerOpen} onClick={() => void chooseExportFolder()}>Browse…</button>
+          </div>
+          <div className="rounded-md border border-line p-2 text-[0.625rem]">
+            <p className="text-muted">Output path</p>
+            <p className="break-all" aria-live="polite">{exportPlanError || exportDestination || 'Checking destination…'}</p>
+          </div>
+          <label className="flex items-center gap-1.5 text-[0.625rem]">
+            <input type="checkbox" checked={replaceExport} onChange={(event) => setReplaceExportKey(event.target.checked ? requestedExportPath : '')} />
+            Confirm replacement of a verified export with this name
+          </label>
+          <label className="apx-editor-property-label">File format<select className="apx-editor-select mt-1 w-full" value={project.output.format ?? 'webm'}
+            onChange={(event) => {
+              const format = event.target.value as 'mp4' | 'webm'
+              editProject((current) => ({ ...current, output: { ...current.output, format }, modifiedAt: new Date().toISOString() }))
+            }}>
+            <option value="webm">WebM</option><option value="mp4" disabled={!supportedMp4MimeType()}>MP4 · H.264 + {offlineAvailable ? 'AAC' : 'Opus'}{supportedMp4MimeType() ? '' : ' (unavailable)'}</option>
+          </select></label>
+          {originalAsset ? <label className="flex items-center gap-1.5 text-[0.625rem]">
+            <input type="checkbox" checked={copyOriginal} onChange={(event) => setCopyOriginal(event.target.checked)} />
+            Original quality · keep the source frame rate and codecs
+          </label> : null}
+          {offlinePlan && !selectedOriginal ? <label className="flex items-center gap-1.5 text-[0.625rem]">
+            <input type="checkbox" checked={useOfflineExport} onChange={(event) => setUseOfflineExport(event.target.checked)} />
+            Offline rendering · H.264 / AAC
+          </label> : null}
+          {offlineMp4Plan && exportFormat !== 'mp4' ? <button type="button" className="apx-editor-small-button"
+            onClick={() => editProject((current) => ({ ...current, output: { ...current.output, format: 'mp4' }, modifiedAt: new Date().toISOString() }))}>
+            Use faster MP4 export
+          </button> : null}
+          {checkingOriginalSources ? <p role="status" className="text-[0.625rem] text-muted">Verifying an original recording for offline export…</p> : null}
+          {offlineAvailable && !checkingOriginalSources && !offlineMp4Plan && !selectedOriginal ? <p className="text-[0.625rem] text-muted">
+            Studio will render this timeline at playback speed because its sources or edits need the regular renderer.
+          </p> : null}
           <div className="grid grid-cols-2 gap-2">
             <label className="apx-editor-property-label">Aspect ratio<select className="apx-editor-select mt-1 w-full" value={project.output.aspectRatio} onChange={(event) => { const ratio = event.target.value as EditorProject['output']['aspectRatio']; const dimensions = ratio === '9:16' ? [1080, 1920] : ratio === '1:1' ? [1080, 1080] : ratio === 'custom' ? [project.output.width, project.output.height] : [1920, 1080]; editProject((current) => ({ ...current, output: { ...current.output, aspectRatio: ratio, width: dimensions[0], height: dimensions[1] }, modifiedAt: new Date().toISOString() })) }}><option value="16:9">16:9 Landscape</option><option value="9:16">9:16 Vertical</option><option value="1:1">1:1 Square</option><option value="custom">Custom dimensions</option></select></label>
             {project.output.aspectRatio === 'custom' ? <><label className="apx-editor-property-label">Width<input className="apx-editor-input mt-1 w-full" type="number" min="320" max="7680" step="2" value={project.output.width} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, width: normalizeOutputDimension(Number(event.target.value)) }, modifiedAt: new Date().toISOString() }))} /></label><label className="apx-editor-property-label">Height<input className="apx-editor-input mt-1 w-full" type="number" min="320" max="7680" step="2" value={project.output.height} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, height: normalizeOutputDimension(Number(event.target.value)) }, modifiedAt: new Date().toISOString() }))} /></label></> : <label className="apx-editor-property-label">Resolution<select className="apx-editor-select mt-1 w-full" value={`${project.output.width}x${project.output.height}`} onChange={(event) => { const [width, height] = event.target.value.split('x').map(Number); editProject((current) => ({ ...current, output: { ...current.output, width, height }, modifiedAt: new Date().toISOString() })) }}>{outputSizeChoices.map(([width, height]) => <option key={`${width}x${height}`} value={`${width}x${height}`}>{width} × {height}</option>)}</select></label>}
-            <label className="apx-editor-property-label">Frame rate<select className="apx-editor-select mt-1 w-full" value={project.output.frameRate} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, frameRate: Number(event.target.value) as 30 | 60 }, modifiedAt: new Date().toISOString() }))}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
-            <label className="apx-editor-property-label">Quality<select className="apx-editor-select mt-1 w-full" value={project.output.quality ?? 'balanced'} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, quality: event.target.value as NonNullable<EditorProject['output']['quality']> }, modifiedAt: new Date().toISOString() }))}><option value="compact">Smaller file</option><option value="balanced">Balanced</option><option value="high">High quality</option></select></label>
-            <label className="apx-editor-property-label">Codec<select className="apx-editor-select mt-1 w-full" value={project.output.codec ?? 'auto'} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, codec: event.target.value as NonNullable<EditorProject['output']['codec']> }, modifiedAt: new Date().toISOString() }))}><option value="auto">Auto · WebM</option>{supportedCodecs.map((codec) => <option key={codec.codec} value={codec.codec}>{codec.label} · WebM</option>)}</select></label>
+            <label className="apx-editor-property-label">Frame rate<select className="apx-editor-select mt-1 w-full" disabled={Boolean(selectedOriginal)} value={project.output.frameRate} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, frameRate: Number(event.target.value) as 30 | 60 }, modifiedAt: new Date().toISOString() }))}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
+            <label className="apx-editor-property-label">Quality<select className="apx-editor-select mt-1 w-full" disabled={Boolean(selectedOriginal)} value={project.output.quality ?? 'balanced'} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, quality: event.target.value as NonNullable<EditorProject['output']['quality']> }, modifiedAt: new Date().toISOString() }))}><option value="compact">Smaller file</option><option value="balanced">Balanced</option><option value="high">High quality</option></select></label>
+            {project.output.format !== 'mp4' ? <label className="apx-editor-property-label">Codec<select className="apx-editor-select mt-1 w-full" disabled={Boolean(selectedOriginal)} value={project.output.codec ?? 'auto'} onChange={(event) => editProject((current) => ({ ...current, output: { ...current.output, codec: event.target.value as NonNullable<EditorProject['output']['codec']> }, modifiedAt: new Date().toISOString() }))}><option value="auto">Auto · WebM</option>{supportedCodecs.map((codec) => <option key={codec.codec} value={codec.codec}>{codec.label} · WebM</option>)}</select></label> : null}
           </div>
-          <div className="border border-[#2b2b31] bg-[#0b0b0d] p-3 text-[10px] text-[#aaaab3]"><div className="flex justify-between gap-2"><span>Approx. size</span><span className="text-[#e2e2e7]">~{estimatedExportSizeMb < 1000 ? `${estimatedExportSizeMb.toFixed(0)} MB` : `${(estimatedExportSizeMb / 1000).toFixed(1)} GB`}</span></div><p className="mt-2 text-[9px] leading-4 text-[#73737d]">The estimate uses the selected bitrate; the final size varies with the footage. The browser will ask for a save location when supported, otherwise it downloads automatically.</p>{exportResolutionIssue ? <p className="mt-2 text-[9px] leading-4 text-[#ed9eac]">{exportResolutionIssue}</p> : null}</div>
+          <div className="border border-line bg-background/75 p-3 text-[0.625rem] text-muted"><div className="flex justify-between gap-2"><span>Approx. size</span><span className="text-ink">~{estimatedExportSizeMb < 1000 ? `${estimatedExportSizeMb.toFixed(0)} MB` : `${(estimatedExportSizeMb / 1000).toFixed(1)} GB`}</span></div><p className="mt-2 text-[0.5625rem] leading-4 text-muted">Choose a save location before rendering. Use a new filename to protect existing files.</p>{exportResolutionIssue ? <p className="mt-2 text-[0.5625rem] leading-4 text-ink">{exportResolutionIssue}</p> : null}</div>
         </div>
-        <footer className="mt-4 flex justify-end gap-2"><button type="button" className="apx-editor-small-button" onClick={() => setExportDialogOpen(false)}>Cancel</button><button type="button" className="apx-studio-primary-button" disabled={Boolean(exportResolutionIssue)} onClick={() => { setExportDialogOpen(false); void exportProject() }}><Film size={12} />Export {project.output.quality === 'high' ? 'high quality' : ''}</button></footer>
+        <fieldset className="mt-3 grid grid-cols-2 gap-2 text-[0.625rem]">
+          <legend className="mb-1 text-muted">Export preferences</legend>
+          {([
+            ['remember', 'Remember this destination'],
+            ['increment', 'Keep both when a filename is taken'],
+            ['notify', 'Notify when export completes'],
+            ['notifyFailure', 'Notify when export fails'],
+            ['openFolder', 'Open destination after export'],
+            ['sound', 'Play completion sound'],
+          ] as const).map(([key, label]) => <label key={key} className="flex items-center gap-1.5">
+            <input type="checkbox" checked={exportPreferences[key]} onChange={(event) => setExportPreferences((previous) => ({ ...previous, [key]: event.target.checked }))} />
+            {label}
+          </label>)}
+        </fieldset>
+        <footer className="mt-4 flex justify-end gap-2"><button type="button" className="apx-editor-small-button" onClick={() => setExportDialogOpen(false)}>Cancel</button><button type="button" className="apx-studio-primary-button" disabled={!exportDestination || (!selectedOriginal && Boolean(exportResolutionIssue)) || exportPickerOpen || checkingOriginalSources} onClick={() => { setExportDialogOpen(false); void exportProject() }}><Film size={12} />Start Export</button></footer>
+      </section>
+    </div> : null}
+    {active && completedExport ? <div className="fixed inset-0 z-[120] grid place-items-center bg-black/75 p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="apx-export-complete" className="w-full max-w-lg rounded-xl border border-line bg-card p-4">
+        <h2 id="apx-export-complete" className="text-sm font-semibold">That's a wrap.</h2>
+        <p className="mt-1 text-xs text-muted">Your moments are ready.</p>
+        <p className="mt-3 break-all text-xs">{completedExport.path}</p>
+        <p className="mt-1 text-xs text-muted">{(completedExport.size / 1_000_000).toFixed(1)} MB · {formatTime(completedExport.duration)} video · {completedExport.elapsed.toFixed(1)} s export time</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" className="apx-editor-small-button" onClick={() => void completedExport.action('play').catch((cause) => setError(cause.message))}>Play video</button>
+          <button type="button" className="apx-editor-small-button" onClick={() => void completedExport.action('folder').catch((cause) => setError(cause.message))}>Open file location</button>
+          <button type="button" className="apx-editor-small-button" onClick={() => void navigator.clipboard.writeText(completedExport.path).catch((cause) => setError(cause.message))}>Copy file path</button>
+          <button type="button" className="apx-studio-primary-button" onClick={() => setCompletedExport(null)}>Return to editing</button>
+        </div>
       </section>
     </div> : null}
     <button type="button" className="apx-editor-mobile-back" onClick={onBack}><ChevronLeft size={13} />Studio</button>
@@ -1111,77 +1686,104 @@ export function StudioVideoEditor({ initialProject, recordings, isElectron, onBa
   </div>
 }
 
-function TrackLane({ project, track, zoom, durationWidth, visibleFromSeconds, visibleToSeconds, selectedClipIds, dragPreview, getBlob, onSelect, onStartDrag, onDrop, onToggle }: { project: EditorProject; track: EditorTrack; zoom: number; durationWidth: number; visibleFromSeconds: number; visibleToSeconds: number; selectedClipIds: string[]; dragPreview: { ids: string[]; deltaSeconds: number; clipId: string; mode: 'move' | 'trim-start' | 'trim-end'; startSeconds: number; endSeconds: number } | null; getBlob: (asset: EditorAsset) => Promise<Blob>; onSelect: (clip: EditorClip, additive: boolean) => void; onStartDrag: (event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: 'move' | 'trim-start' | 'trim-end') => void; onDrop: (event: DragEvent<HTMLDivElement>) => void; onToggle: (patch: Partial<Pick<EditorTrack, 'visible' | 'muted' | 'locked'>>) => void }) {
-  const Icon = track.kind === 'text' ? Type : track.kind === 'music' ? Music2 : FileVideo2
+function TrackLane({ project, track, zoom, durationWidth, visibleFromSeconds, visibleToSeconds, selectedClipIds, getBlob, onSelect, onStartDrag, onDrop, onToggle }: { project: EditorProject; track: EditorTrack; zoom: number; durationWidth: number; visibleFromSeconds: number; visibleToSeconds: number; selectedClipIds: Set<string>; getBlob: (asset: EditorAsset) => Promise<EditorMedia>; onSelect: (clip: EditorClip, additive: boolean) => void; onStartDrag: (event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: ClipDragMode) => void; onDrop: (event: DragEvent<HTMLDivElement>) => void; onToggle: (patch: Partial<Pick<EditorTrack, 'visible' | 'muted' | 'locked'>>) => void }) {
+  const audioLane = track.kind === 'music' || track.kind === 'clip-audio'
+  const Icon = track.kind === 'text' ? Type : audioLane ? Music2 : FileVideo2
   const gridStepSeconds = 10
   const gridStartSeconds = Math.max(0, Math.floor(visibleFromSeconds / gridStepSeconds) * gridStepSeconds)
   const gridCount = Math.max(1, Math.ceil((visibleToSeconds - gridStartSeconds) / gridStepSeconds) + 1)
   const clipsInViewport = clipsInTimelineWindow(project, track.id, visibleFromSeconds, visibleToSeconds)
   return <div className="apx-editor-track-row" onDragOver={(event) => event.preventDefault()} onDrop={onDrop}>
-    <div className="apx-editor-track-label"><div className="flex min-w-0 items-center gap-1.5"><Icon size={12} className="shrink-0 text-[#a1a1aa]" /><span className="truncate">{track.name}</span></div><div className="flex items-center gap-0.5"><button type="button" className="apx-editor-track-tool" aria-label={`${track.visible ? 'Hide' : 'Show'} ${track.name}`} onClick={() => onToggle({ visible: !track.visible })}><span className={!track.visible ? 'opacity-40' : ''}>◉</span></button><button type="button" className="apx-editor-track-tool" aria-label={`${track.muted ? 'Unmute' : 'Mute'} ${track.name}`} onClick={() => onToggle({ muted: !track.muted })}>{track.muted ? <VolumeX size={10} /> : <Volume2 size={10} />}</button><button type="button" className="apx-editor-track-tool" aria-label={`${track.locked ? 'Unlock' : 'Lock'} ${track.name}`} onClick={() => onToggle({ locked: !track.locked })}>{track.locked ? <Lock size={10} /> : <Unlock size={10} />}</button></div></div>
-    <div className={`apx-editor-lane-content ${track.kind === 'text' ? 'is-text-lane' : track.kind === 'music' ? 'is-audio-lane' : 'is-video-lane'}`} style={{ width: durationWidth }} onClick={(event) => { if ((event.target as HTMLElement).closest('.apx-editor-clip')) return; const rect = event.currentTarget.getBoundingClientRect(); window.dispatchEvent(new CustomEvent('apx-editor-seek', { detail: (event.clientX - rect.left) / zoom })) }}>
+    <div className="apx-editor-track-label"><div className="flex min-w-0 items-center gap-1.5"><Icon size={12} className="shrink-0 text-muted" /><span className="truncate">{track.name}</span></div><div className="flex items-center gap-0.5"><button type="button" className="apx-editor-track-tool" aria-label={`${track.visible ? 'Hide' : 'Show'} ${track.name}`} onClick={() => onToggle({ visible: !track.visible })}><span className={!track.visible ? 'opacity-40' : ''}>◉</span></button><button type="button" className="apx-editor-track-tool" aria-label={`${track.muted ? 'Unmute' : 'Mute'} ${track.name}`} onClick={() => onToggle({ muted: !track.muted })}>{track.muted ? <VolumeX size={10} /> : <Volume2 size={10} />}</button><button type="button" className="apx-editor-track-tool" aria-label={`${track.locked ? 'Unlock' : 'Lock'} ${track.name}`} onClick={() => onToggle({ locked: !track.locked })}>{track.locked ? <Lock size={10} /> : <Unlock size={10} />}</button></div></div>
+    <div className={`apx-editor-lane-content ${track.kind === 'text' ? 'is-text-lane' : audioLane ? 'is-audio-lane' : 'is-video-lane'}`} style={{ width: durationWidth }} onClick={(event) => { if ((event.target as HTMLElement).closest('.apx-editor-clip')) return; const rect = event.currentTarget.getBoundingClientRect(); window.dispatchEvent(new CustomEvent('apx-editor-seek', { detail: (event.clientX - rect.left) / zoom })) }}>
       {Array.from({ length: gridCount }, (_, index) => { const time = gridStartSeconds + index * gridStepSeconds; return <span className="apx-editor-grid-line" key={time} style={{ left: time * zoom }} /> })}
       {clipsInViewport.map((clip) => {
         const clipLength = clipDuration(project, clip)
-        const isDragging = Boolean(dragPreview?.ids.includes(clip.id))
         const asset = project.assets.find((item) => item.id === clip.assetId)
-        const selected = selectedClipIds.includes(clip.id)
-        const dragThisClip = dragPreview?.clipId === clip.id ? dragPreview : null
-        let position = clip.positionSeconds
-        let displayedDuration = clipLength
-        if (dragThisClip?.mode === 'move' && isDragging) position = Math.max(0, clip.positionSeconds + dragThisClip.deltaSeconds)
-        if (dragThisClip?.mode === 'trim-start') {
-          const delta = clamp(dragThisClip.deltaSeconds, -clip.sourceStartSeconds, Math.max(0, clipLength - .1))
-          position = Math.max(0, clip.positionSeconds + delta)
-          displayedDuration = Math.max(.1, clipLength - delta)
-        }
-        if (dragThisClip?.mode === 'trim-end') {
-          const maximum = Math.max(.1, (asset?.durationSeconds ?? (clip.sourceEndSeconds ?? clip.sourceStartSeconds + clipLength)) - (clip.sourceEndSeconds ?? clip.sourceStartSeconds + clipLength))
-          displayedDuration = Math.max(.1, clipLength + clamp(dragThisClip.deltaSeconds, .1 - clipLength, maximum))
-        }
-        const left = position * zoom
-        const width = Math.max(36, displayedDuration * zoom)
-        return <div key={clip.id} className={`apx-editor-clip ${track.kind === 'text' ? 'is-text' : track.kind === 'music' ? 'is-music' : 'is-video'} ${selected ? 'is-selected' : ''} ${track.locked ? 'is-locked' : ''}`} style={{ left, width }} role="button" tabIndex={0} aria-label={`${asset?.name ?? clip.textStyle?.text ?? 'Timeline clip'}, ${formatTime(clip.positionSeconds)}, duration ${formatTime(clipLength)}`} onPointerDown={(event) => onStartDrag(event, clip, 'move')} onClick={(event) => { event.stopPropagation(); onSelect(clip, event.shiftKey) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onSelect(clip, event.shiftKey) }}>
-          {asset && (asset.kind === 'video' || asset.kind === 'image') ? <TimelineClipPreview asset={asset} clip={clip} duration={clipLength} getBlob={getBlob} /> : null}
-          {asset?.kind === 'audio' ? <TimelineAudioWaveform asset={asset} getBlob={getBlob} /> : null}
+        const selected = selectedClipIds.has(clip.id)
+        const left = clip.positionSeconds * zoom
+        const width = Math.max(3, clipLength * zoom)
+        return <div key={clip.id} className={`apx-editor-clip ${track.kind === 'text' ? 'is-text' : audioLane ? 'is-music' : 'is-video'} ${selected ? 'is-selected' : ''} ${track.locked ? 'is-locked' : ''} ${width < 24 ? 'is-narrow' : ''}`} style={{ left, width }} data-clip-id={clip.id} data-left={left} data-width={width} role="button" aria-pressed={selected} tabIndex={0} aria-label={`${asset?.name ?? clip.textStyle?.text ?? 'Timeline clip'}, ${formatTime(clip.positionSeconds)}, duration ${formatTime(clipLength)}`} onPointerDown={(event) => onStartDrag(event, clip, 'move')} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onSelect(clip, event.shiftKey) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(clip, event.shiftKey) } }}>
+          {asset && !audioLane && (asset.kind === 'video' || asset.kind === 'image') ? <TimelineClipPreview asset={asset} sourceStartSeconds={clip.sourceStartSeconds} sourceEndSeconds={clip.sourceEndSeconds} duration={clipLength} getBlob={getBlob} /> : null}
+          {asset && audioLane ? <TimelineAudioWaveform asset={asset} getBlob={getBlob} /> : null}
           {clip.kind !== 'text' ? <span className="apx-editor-clip-content"><span className="truncate">{asset?.name ?? clip.kind}</span><span className="apx-editor-clip-time">{formatTime(clip.sourceStartSeconds)} – {formatTime(clip.sourceEndSeconds ?? asset?.durationSeconds ?? 0)}</span></span> : <span className="apx-editor-clip-content"><Type size={11} />{clip.textStyle?.text ?? 'Text overlay'}</span>}
           {!track.locked && clip.kind !== 'text' ? <><span className="apx-editor-trim-handle is-start" role="presentation" onPointerDown={(event) => onStartDrag(event, clip, 'trim-start')} /><span className="apx-editor-trim-handle is-end" role="presentation" onPointerDown={(event) => onStartDrag(event, clip, 'trim-end')} /></> : null}
-          {clip.transitionOut ? <span className="apx-editor-transition" title={`${clip.transitionOut.type} ${clip.transitionOut.durationSeconds}s`} /> : null}
+          {clip.linkId ? <Link2 size={10} className="pointer-events-none absolute right-1 top-0.5 text-current opacity-80" aria-label="Linked clip" /> : null}
+          {(['fadeIn', 'fadeOut'] as const).map((edge) => {
+            const fade = clipEdgeFade(clip, edge)
+            const incoming = edge === 'fadeIn'
+            const curve = fadePaths[fade.curve][edge]
+            const edgeClass = incoming ? 'is-start' : 'is-end'
+            const label = incoming ? 'Fade in' : 'Fade out'
+            return <span key={edge}>
+              <svg aria-hidden="true" className={`apx-editor-fade-band ${edgeClass}`} viewBox="0 0 100 100" preserveAspectRatio="none" style={{ '--apx-fade-width': `${Math.min(clipLength, fade.durationSeconds) * zoom}px` } as React.CSSProperties}>
+                <path d={`M0 0 L${curve} L100 0 Z`} fill="black" fillOpacity=".35" />
+                <path d={`M${curve}`} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+              </svg>
+              {!track.locked && width >= 24 ? <button type="button" className={`apx-editor-fade-handle ${edgeClass}`} aria-label={`${label} handle`}
+                title={`Drag to set ${label.toLowerCase()}. Choose the curve in Properties.`}
+                onPointerDown={(event) => onStartDrag(event, clip, edge)}
+                onClick={(event) => { event.stopPropagation(); if (!event.detail) onSelect(clip, false) }}
+                onKeyDown={(event) => event.stopPropagation()} /> : null}
+            </span>
+          })}
         </div>
       })}
     </div>
   </div>
 }
 
-function ClipProperties({ clip, asset, onChange }: { clip: EditorClip; asset: EditorAsset | null; onChange: (patch: Partial<EditorClip>) => void }) {
+function ClipFadeControls({ clip, duration, onFadeChange }: { clip: EditorClip; duration: number; onFadeChange: (edge: EditorFadeEdge, fade: EditorFade) => void }) {
+  return <fieldset className="grid gap-2 border-y border-line py-2">
+    <legend className="pr-2 text-xs font-medium text-ink">Clip fades</legend>
+    {(['fadeIn', 'fadeOut'] as const).map((edge) => {
+      const fade = clipEdgeFade(clip, edge)
+      const label = edge === 'fadeIn' ? 'Fade in' : 'Fade out'
+      return <div key={edge} className="grid gap-2">
+        <label className="apx-editor-property-label">{label} · {Math.min(duration, fade.durationSeconds).toFixed(2)}s
+          <input className="apx-editor-range" type="range" min="0" max={Math.max(.001, duration)} step=".01"
+            value={Math.min(duration, fade.durationSeconds)} onChange={(event) => onFadeChange(edge, { ...fade, durationSeconds: Number(event.target.value) })} />
+        </label>
+        <label className="apx-editor-property-label">{label} curve
+          <select className="apx-editor-select mt-1 w-full" value={fade.curve} disabled={!fade.durationSeconds}
+            onChange={(event) => onFadeChange(edge, { ...fade, curve: event.target.value as EditorFadeCurve })}>
+            {fadeCurves.map(({ id, label: name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+      </div>
+    })}
+  </fieldset>
+}
+
+function ClipProperties({ clip, asset, duration, onChange, onFadeChange }: { clip: EditorClip; asset: EditorAsset | null; duration: number; onChange: (patch: Partial<EditorClip>) => void; onFadeChange: (edge: EditorFadeEdge, fade: EditorFade) => void }) {
   if (clip.kind === 'text' && clip.textStyle) return <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
     <label className="apx-editor-property-label">Text<input className="apx-editor-input mt-1 w-full" value={clip.textStyle.text} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, text: event.target.value } })} /></label>
     <label className="apx-editor-property-label">Font<select className="apx-editor-select mt-1 w-full" value={clip.textStyle.fontFamily} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, fontFamily: event.target.value } })}><option>Arial</option><option>Georgia</option><option>Impact</option><option>Verdana</option><option>Trebuchet MS</option></select></label>
     <label className="apx-editor-property-label">Font size · {clip.textStyle.fontSize}px<input className="apx-editor-range" type="range" min="20" max="120" value={clip.textStyle.fontSize} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, fontSize: Number(event.target.value) } })} /></label>
-    <label className="apx-editor-property-label">Color<input className="mt-1 h-8 w-full cursor-pointer rounded border border-[#35353c] bg-[#111114]" type="color" value={clip.textStyle.color} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, color: event.target.value } })} /></label>
+    <label className="apx-editor-property-label">Color<input className="mt-1 h-8 w-full cursor-pointer rounded border border-line bg-card/75" type="color" value={clip.textStyle.color} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, color: event.target.value } })} /></label>
     <label className="apx-editor-property-label">Alignment<select className="apx-editor-select mt-1 w-full" value={clip.textStyle.align} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, align: event.target.value as 'left' | 'center' | 'right' } })}><option>left</option><option>center</option><option>right</option></select></label>
     <div className="grid grid-cols-2 gap-2"><label className="apx-editor-property-label">Position X<input className="apx-editor-input mt-1 w-full" type="number" min="0" max="100" value={clip.textStyle.x} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, x: clamp(Number(event.target.value), 0, 100) } })} /></label><label className="apx-editor-property-label">Position Y<input className="apx-editor-input mt-1 w-full" type="number" min="0" max="100" value={clip.textStyle.y} onChange={(event) => onChange({ textStyle: { ...clip.textStyle!, y: clamp(Number(event.target.value), 0, 100) } })} /></label></div>
     <label className="apx-editor-property-label">Start · {clip.positionSeconds.toFixed(2)}s<input className="apx-editor-input mt-1 w-full" type="number" min="0" step=".1" value={clip.positionSeconds.toFixed(1)} onChange={(event) => onChange({ positionSeconds: Math.max(0, Number(event.target.value)) })} /></label>
     <label className="apx-editor-property-label">Duration<input className="apx-editor-input mt-1 w-full" type="number" min=".1" step=".1" value={((clip.sourceEndSeconds ?? 0) - clip.sourceStartSeconds).toFixed(1)} onChange={(event) => onChange({ sourceEndSeconds: clip.sourceStartSeconds + Math.max(.1, Number(event.target.value)) })} /></label>
-    <label className="apx-editor-property-label">Fade in · {(clip.textFadeInSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="2" step=".1" value={clip.textFadeInSeconds ?? 0} onChange={(event) => onChange({ textFadeInSeconds: Number(event.target.value) })} /></label>
-    <label className="apx-editor-property-label">Fade out · {(clip.textFadeOutSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="2" step=".1" value={clip.textFadeOutSeconds ?? 0} onChange={(event) => onChange({ textFadeOutSeconds: Number(event.target.value) })} /></label>
+    <ClipFadeControls clip={clip} duration={duration} onFadeChange={onFadeChange} />
   </div>
   return <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
-    <div className="border-b border-[#29292f] pb-3"><p className="text-[9px] uppercase tracking-[.14em] text-[#84848e]">{clip.kind} clip</p><p className="mt-1 break-words text-[10px] font-medium text-[#e4e4e9]">{asset?.name ?? 'Missing source media'}</p>{asset?.durationSeconds !== null && asset?.durationSeconds !== undefined ? <p className="mt-1 text-[9px] text-[#81818a]">Source · {formatTime(asset.durationSeconds)} {asset.width && asset.height ? `· ${asset.width}×${asset.height}` : ''}</p> : null}</div>
+    <div className="border-b border-line pb-3"><p className="text-[0.5625rem] uppercase tracking-[.14em] text-muted">{clip.kind} clip</p><p className="mt-1 break-words text-[0.625rem] font-medium text-ink">{asset?.name ?? 'Missing source media'}</p>{asset?.durationSeconds !== null && asset?.durationSeconds !== undefined ? <p className="mt-1 text-[0.5625rem] text-muted">Source · {formatTime(asset.durationSeconds)} {asset.width && asset.height ? `· ${asset.width}×${asset.height}` : ''}</p> : null}</div>
     <label className="apx-editor-property-label">Timeline position<input className="apx-editor-input mt-1 w-full" type="number" min="0" step=".1" value={clip.positionSeconds.toFixed(1)} onChange={(event) => onChange({ positionSeconds: Math.max(0, Number(event.target.value)) })} /></label>
     {clip.kind !== 'image' ? <><label className="apx-editor-property-label">Source in<input className="apx-editor-input mt-1 w-full" type="number" min="0" max={clip.sourceEndSeconds ?? asset?.durationSeconds ?? undefined} step=".1" value={clip.sourceStartSeconds.toFixed(1)} onChange={(event) => onChange({ sourceStartSeconds: Math.max(0, Math.min(Number(event.target.value), (clip.sourceEndSeconds ?? asset?.durationSeconds ?? Number.MAX_SAFE_INTEGER) - .1)) })} /></label><label className="apx-editor-property-label">Source out<input className="apx-editor-input mt-1 w-full" type="number" min={clip.sourceStartSeconds + .1} max={asset?.durationSeconds ?? undefined} step=".1" value={(clip.sourceEndSeconds ?? asset?.durationSeconds ?? 0).toFixed(1)} onChange={(event) => onChange({ sourceEndSeconds: Math.max(clip.sourceStartSeconds + .1, Number(event.target.value)) })} /></label></> : null}
-    {clip.kind === 'video' || clip.kind === 'image' ? <div className="space-y-3 border-y border-[#29292f] py-3">
-      <p className="text-[9px] font-semibold uppercase tracking-[.14em] text-[#85858f]">Framing</p>
+    {clip.kind === 'video' || clip.kind === 'image' ? <div className="space-y-3 border-y border-line py-3">
+      <p className="text-[0.5625rem] font-semibold uppercase tracking-[.14em] text-muted">Framing</p>
       <label className="apx-editor-property-label">Fit<select className="apx-editor-select mt-1 w-full" value={clip.fitMode ?? 'contain'} onChange={(event) => onChange({ fitMode: event.target.value as 'contain' | 'cover' })}><option value="contain">Fit · show full image</option><option value="cover">Fill · crop edges</option></select></label>
       <label className="apx-editor-property-label">Scale · {clip.scalePercent ?? 100}%<input className="apx-editor-range" type="range" min="10" max="300" step="1" value={clip.scalePercent ?? 100} onChange={(event) => onChange({ scalePercent: Number(event.target.value) })} /></label>
       <div className="grid grid-cols-2 gap-2"><label className="apx-editor-property-label">Position X · {clip.offsetXPercent ?? 0}%<input className="apx-editor-range" type="range" min="-100" max="100" step="1" value={clip.offsetXPercent ?? 0} onChange={(event) => onChange({ offsetXPercent: Number(event.target.value) })} /></label><label className="apx-editor-property-label">Position Y · {clip.offsetYPercent ?? 0}%<input className="apx-editor-range" type="range" min="-100" max="100" step="1" value={clip.offsetYPercent ?? 0} onChange={(event) => onChange({ offsetYPercent: Number(event.target.value) })} /></label></div>
       <label className="apx-editor-property-label">Rotation · {clip.rotationDegrees ?? 0}°<input className="apx-editor-range" type="range" min="-180" max="180" step="1" value={clip.rotationDegrees ?? 0} onChange={(event) => onChange({ rotationDegrees: Number(event.target.value) })} /></label>
       <label className="apx-editor-property-label">Opacity · {clip.opacityPercent ?? 100}%<input className="apx-editor-range" type="range" min="0" max="100" step="1" value={clip.opacityPercent ?? 100} onChange={(event) => onChange({ opacityPercent: Number(event.target.value) })} /></label>
     </div> : null}
-    {clip.kind !== 'image' ? <><label className="apx-editor-property-label">Volume · {Math.round(clip.volume * 100)}%<input className="apx-editor-range" type="range" min="0" max="1" step=".01" value={clip.volume} onChange={(event) => onChange({ volume: Number(event.target.value) })} /></label><label className="apx-editor-property-label">Audio fade in · {(clip.audioFadeInSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="4" step=".1" value={clip.audioFadeInSeconds ?? 0} onChange={(event) => onChange({ audioFadeInSeconds: Number(event.target.value) })} /></label><label className="apx-editor-property-label">Audio fade out · {(clip.audioFadeOutSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="4" step=".1" value={clip.audioFadeOutSeconds ?? 0} onChange={(event) => onChange({ audioFadeOutSeconds: Number(event.target.value) })} /></label></> : null}
-    {clip.kind === 'video' || clip.kind === 'image' ? <><label className="apx-editor-property-label">Video transition<select className="apx-editor-select mt-1 w-full" value={clip.transitionOut?.type ?? 'none'} onChange={(event) => { const type = event.target.value as 'none' | 'fade-to-black' | 'fade-from-black'; onChange({ transitionOut: type === 'none' ? undefined : { type, durationSeconds: clip.transitionOut?.durationSeconds ?? .6 } }) }}><option value="none">None</option><option value="fade-to-black">Fade to black</option><option value="fade-from-black">Fade from black</option></select></label>{clip.transitionOut ? <label className="apx-editor-property-label">Transition length · {clip.transitionOut.durationSeconds.toFixed(1)}s<input className="apx-editor-range" type="range" min=".1" max="2" step=".1" value={clip.transitionOut.durationSeconds} onChange={(event) => onChange({ transitionOut: { ...clip.transitionOut!, durationSeconds: Number(event.target.value) } })} /></label> : null}</> : null}
-    {clip.kind !== 'image' ? <label className="flex items-center gap-2 text-[10px] text-[#aaaab3]"><input type="checkbox" checked={clip.muted} onChange={(event) => onChange({ muted: event.target.checked })} />Mute clip audio</label> : null}
-    <p className="text-[9px] leading-4 text-[#777780]">Original media is referenced by this project and remains unchanged.</p>
+    {clip.kind !== 'image' ? <><label className="apx-editor-property-label">Volume · {Math.round(clip.volume * 100)}%<input className="apx-editor-range" type="range" min="0" max="1" step=".01" value={clip.volume} onChange={(event) => onChange({ volume: Number(event.target.value) })} /></label>{clip.kind === 'video' ? <><label className="apx-editor-property-label">Audio fade in · {(clip.audioFadeInSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="4" step=".1" value={clip.audioFadeInSeconds ?? 0} onChange={(event) => onChange({ audioFadeInSeconds: Number(event.target.value) })} /></label><label className="apx-editor-property-label">Audio fade out · {(clip.audioFadeOutSeconds ?? 0).toFixed(1)}s<input className="apx-editor-range" type="range" min="0" max="4" step=".1" value={clip.audioFadeOutSeconds ?? 0} onChange={(event) => onChange({ audioFadeOutSeconds: Number(event.target.value) })} /></label></> : null}</> : null}
+    <ClipFadeControls clip={clip} duration={duration} onFadeChange={onFadeChange} />
+    {clip.transitionOut && (clip.transitionOut.type === 'crossfade' || clip.transitionOut.type === 'dissolve') ? <button type="button" className="apx-editor-small-button" onClick={() => onChange({ transitionOut: undefined })}>Remove unsupported transition</button> : null}
+    {clip.kind !== 'image' ? <label className="flex items-center gap-2 text-[0.625rem] text-muted"><input type="checkbox" checked={clip.muted} onChange={(event) => onChange({ muted: event.target.checked })} />Mute clip audio</label> : null}
+    <p className="text-[0.5625rem] leading-4 text-muted">Original media is referenced by this project and remains unchanged.</p>
   </div>
 }
 
@@ -1191,18 +1793,18 @@ function ProjectProperties({ project, onChange }: { project: EditorProject; onCh
     <label className="apx-editor-property-label">Aspect ratio<select className="apx-editor-select mt-1 w-full" value={project.output.aspectRatio} onChange={(event) => { const ratio = event.target.value as EditorProject['output']['aspectRatio']; const dimensions = ratio === '9:16' ? [1080, 1920] : ratio === '1:1' ? [1080, 1080] : ratio === 'custom' ? [project.output.width, project.output.height] : [1920, 1080]; onChange({ aspectRatio: ratio, width: dimensions[0], height: dimensions[1] }) }}><option value="16:9">16:9 Landscape</option><option value="9:16">9:16 Vertical</option><option value="1:1">1:1 Square</option><option value="custom">Custom dimensions</option></select></label>
     {project.output.aspectRatio === 'custom' ? <div className="grid grid-cols-2 gap-2"><label className="apx-editor-property-label">Width<input className="apx-editor-input mt-1 w-full" type="number" min="320" max="7680" step="2" value={project.output.width} onChange={(event) => onChange({ width: normalizeOutputDimension(Number(event.target.value)) })} /></label><label className="apx-editor-property-label">Height<input className="apx-editor-input mt-1 w-full" type="number" min="320" max="7680" step="2" value={project.output.height} onChange={(event) => onChange({ height: normalizeOutputDimension(Number(event.target.value)) })} /></label></div> : <label className="apx-editor-property-label">Resolution<select className="apx-editor-select mt-1 w-full" value={`${project.output.width}x${project.output.height}`} onChange={(event) => { const [width, height] = event.target.value.split('x').map(Number); onChange({ width, height }) }}>{sizes.map(([width, height]) => <option key={`${width}x${height}`} value={`${width}x${height}`}>{width} × {height}</option>)}</select></label>}
     <label className="apx-editor-property-label">Frame rate<select className="apx-editor-select mt-1 w-full" value={project.output.frameRate} onChange={(event) => onChange({ frameRate: Number(event.target.value) as 30 | 60 })}><option value="30">30 FPS</option><option value="60">60 FPS</option></select></label>
-    <div className="border-t border-[#29292f] pt-3"><p className="text-[9px] uppercase tracking-[.14em] text-[#85858f]">Project</p><p className="mt-2 text-[10px] text-[#d4d4db]">{project.tracks.reduce((count, track) => count + track.clips.length, 0)} clips</p><p className="mt-1 text-[10px] text-[#85858f]">{project.assets.length} source files · {formatTime(projectDuration(project))}</p></div>
-    <div className="rounded border border-[#34343a] bg-[#141418] p-2 text-[9px] leading-4 text-[#888891]">APX Web renders project video in real time using the browser’s available codecs. Output is WebM; source files are never overwritten.</div>
+    <div className="border-t border-line pt-3"><p className="text-[0.5625rem] uppercase tracking-[.14em] text-muted">Project</p><p className="mt-2 text-[0.625rem] text-ink">{project.tracks.reduce((count, track) => count + track.clips.length, 0)} clips</p><p className="mt-1 text-[0.625rem] text-muted">{project.assets.length} source files · {formatTime(projectDuration(project))}</p></div>
+    <div className="rounded border border-line bg-surface/70 p-2 text-[0.5625rem] leading-4 text-muted">Compatible timelines can render offline as MP4. Export settings show the available options for your timeline.</div>
   </div>
 }
 
 function ProjectBrowser({ projects, initialProject, error, onClearError, onOpen, onNew, onDuplicate, onDelete, onBack }: { projects: EditorProjectSummary[]; initialProject: EditorProject | null; error: string | null; onClearError: () => void; onOpen: (id: string) => void; onNew: () => void; onDuplicate: (id: string) => void; onDelete: (id: string) => void; onBack: () => void }) {
-  return <section className="apx-editor-project-browser h-full min-h-0 overflow-auto bg-[#0b0b0d] p-4 sm:p-6" aria-label="Studio projects">
-    <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 border-b border-[#29292f] pb-4"><div><p className="text-[9px] font-semibold uppercase tracking-[.18em] text-[#d8254a]">APX Studio</p><h1 className="mt-1 text-lg font-semibold">Video projects</h1><p className="mt-1 text-[10px] text-[#85858f]">Saved locally in this browser profile.</p></div><div className="flex gap-2"><button type="button" className="apx-studio-tool-button" onClick={onBack}><ChevronLeft size={13} />Studio</button><button type="button" className="apx-studio-primary-button" onClick={onNew}><Plus size={14} />New project</button></div></header>
-    {error ? <div role="alert" className="mx-auto mt-4 max-w-5xl border border-[#693241] bg-[#211217] p-3 text-xs text-[#f1cbd2]">{error}<button type="button" className="ml-3 underline" onClick={onClearError}>Dismiss</button></div> : null}
-    <div className="mx-auto mt-4 grid max-w-5xl grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">{projects.map((item) => <article key={item.id} className="border border-[#29292f] bg-[#141417] p-3"><button type="button" className="flex w-full items-center gap-3 text-left" onClick={() => onOpen(item.id)}><span className="grid h-14 w-20 shrink-0 place-items-center border border-[#303037] bg-[#09090b] text-[#8c8c97]"><Clapperboard size={22} /></span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{item.name}</span><span className="mt-1 block text-[9px] text-[#83838d]">{item.clipCount} clips · {formatTime(item.durationSeconds)}</span><span className="mt-1 block text-[9px] text-[#696972]">Saved {new Date(item.modifiedAt).toLocaleString()}</span></span></button><div className="mt-3 flex justify-end gap-1"><button type="button" className="apx-editor-small-button" onClick={() => onDuplicate(item.id)} aria-label={`Duplicate ${item.name}`}><Copy size={12} /></button><button type="button" className="apx-editor-small-button" onClick={() => onDelete(item.id)} aria-label={`Delete ${item.name}`}><Trash2 size={12} /></button></div></article>)}
-      {!projects.length ? <div className="col-span-full grid min-h-52 place-items-center border border-dashed border-[#34343a] text-center"><div><Film size={22} className="mx-auto text-[#65656e]" /><p className="mt-2 text-xs text-[#c5c5cc]">No projects yet</p><p className="mt-1 text-[10px] text-[#7b7b85]">Open a recording from the Library or start a new project.</p><button type="button" className="apx-studio-primary-button mt-3" onClick={onNew}><Plus size={13} />Create project</button></div></div> : null}
-      {initialProject && !projects.some((item) => item.id === initialProject.id) ? <article className="border border-[#29292f] bg-[#141417] p-3"><button type="button" className="w-full text-left" onClick={() => onOpen(initialProject.id)}><span className="text-xs font-medium">{initialProject.name}</span><span className="mt-1 block text-[9px] text-[#85858f]">Recently opened project</span></button></article> : null}
+  return <section className="apx-editor-project-browser h-full min-h-0 overflow-auto bg-background/75 p-4 sm:p-6" aria-label="Studio projects">
+    <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 border-b border-line pb-4"><div><p className="text-[0.5625rem] font-semibold uppercase tracking-[.18em] text-accent">APX Studio</p><h1 className="mt-1 text-lg font-semibold">Video projects</h1><p className="mt-1 text-[0.625rem] text-muted">Saved locally in APX Desktop.</p></div><div className="flex gap-2"><button type="button" className="apx-studio-tool-button" onClick={onBack}><ChevronLeft size={13} />Studio</button><button type="button" className="apx-studio-primary-button" onClick={onNew}><Plus size={14} />New project</button></div></header>
+    {error ? <div role="alert" className="mx-auto mt-4 max-w-5xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-ink">{error}<button type="button" className="ml-3 underline" onClick={onClearError}>Dismiss</button></div> : null}
+    <div className="mx-auto mt-4 grid max-w-5xl grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">{projects.map((item) => <article key={item.id} className="border border-line bg-card p-3"><button type="button" className="flex w-full items-center gap-3 text-left" onClick={() => onOpen(item.id)}><span className="grid h-14 w-20 shrink-0 place-items-center overflow-hidden rounded border border-line bg-background/80 text-muted">{item.thumbnail ? <img src={item.thumbnail} alt="" className="size-full object-cover" /> : <Clapperboard size={22} />}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{item.name}</span><span className="mt-1 block text-[0.5625rem] text-muted">{item.clipCount} clips · {formatTime(item.durationSeconds)}</span><span className="mt-1 block text-[0.5625rem] text-muted">Saved {new Date(item.modifiedAt).toLocaleString()}</span></span></button><div className="mt-3 flex justify-end gap-1"><button type="button" className="apx-editor-small-button" onClick={() => onDuplicate(item.id)} aria-label={`Duplicate ${item.name}`}><Copy size={12} /></button><button type="button" className="apx-editor-small-button" onClick={() => onDelete(item.id)} aria-label={`Delete ${item.name}`}><Trash2 size={12} /></button></div></article>)}
+      {!projects.length ? <div className="col-span-full grid min-h-52 place-items-center border border-dashed border-line text-center"><div><Film size={22} className="mx-auto text-muted" /><p className="mt-2 text-xs text-ink">No projects yet</p><p className="mt-1 text-[0.625rem] text-muted">Open a recording from the Library or start a new project.</p><button type="button" className="apx-studio-primary-button mt-3" onClick={onNew}><Plus size={13} />Create project</button></div></div> : null}
+      {initialProject && !projects.some((item) => item.id === initialProject.id) ? <article className="border border-line bg-card p-3"><button type="button" className="w-full text-left" onClick={() => onOpen(initialProject.id)}><span className="text-xs font-medium">{initialProject.name}</span><span className="mt-1 block text-[0.5625rem] text-muted">Recently opened project</span></button></article> : null}
     </div>
   </section>
 }
@@ -1210,26 +1812,78 @@ function ProjectBrowser({ projects, initialProject, error, onClearError, onOpen,
 function readPanel(name: 'left' | 'right' | 'timeline', fallback: number) {
   try {
     const values = JSON.parse(localStorage.getItem('apx-studio-editor-layout-v1') ?? '{}') as Record<string, unknown>
-    return clamp(Number(values[name]) || fallback, name === 'timeline' ? 170 : 170, name === 'timeline' ? 520 : 380)
+    const value = Number(values[name])
+    return Number.isFinite(value) && value > 0 ? clamp(value, name === 'right' ? 220 : 170, name === 'timeline' ? 520 : 380) : fallback
   } catch { return fallback }
 }
 
 function clamp(value: number, min: number, max: number) { return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min)) }
 
-async function validateVideoFile(blob: Blob) {
-  const url = URL.createObjectURL(blob)
-  try {
-    const video = document.createElement('video')
-    video.preload = 'metadata'
-    video.src = url
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error('The exported file did not finish validating.')), 20_000)
-      video.onloadedmetadata = () => {
+async function renderOfflineTitles(project: EditorProject, plan: OfflineExportPlan, signal: AbortSignal) {
+  if (!plan.titles?.length) return []
+  await document.fonts.ready
+  const canvas = document.createElement('canvas')
+  canvas.width = plan.width
+  canvas.height = plan.height
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('Studio could not create the export title canvas.')
+  const titles: Uint8Array[] = []
+  for (const { clipId } of plan.titles) {
+    signal.throwIfAborted()
+    const clip = project.tracks.find((track) => track.kind === 'text')?.clips.find((item) => item.id === clipId)
+    if (!clip?.textStyle) throw new Error('An export title is missing.')
+    context.clearRect(0, 0, plan.width, plan.height)
+    drawEditorTitle(context, clip, plan)
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((frame) => frame ? resolve(frame) : reject(new Error('Studio could not rasterize the export title.')), 'image/png')
+    })
+    titles.push(new Uint8Array(await blob.arrayBuffer()))
+  }
+  return titles
+}
+
+async function validateVideoFile(url: string, expectedDuration: number, output: EditorProject['output'], signal: AbortSignal) {
+  const video = document.createElement('video')
+  video.preload = 'auto'
+  video.crossOrigin = 'anonymous'
+
+  function waitForFrame(event: 'loadeddata' | 'seeked') {
+    signal.throwIfAborted()
+    return new Promise<void>((resolve, reject) => {
+      const listeners = new AbortController()
+      const timeout = window.setTimeout(() => finish(new Error('The exported video did not finish validating.')), 20_000)
+      const abort = () => finish(signal.reason)
+      function finish(error?: unknown) {
         window.clearTimeout(timeout)
-        if (!Number.isFinite(video.duration) || video.duration <= 0 || video.videoWidth <= 0 || video.videoHeight <= 0) reject(new Error('The exported file is missing valid video metadata.'))
+        listeners.abort()
+        signal.removeEventListener('abort', abort)
+        if (error) reject(error)
         else resolve()
       }
-      video.onerror = () => { window.clearTimeout(timeout); reject(new Error('The exported video could not be reopened by this browser.')) }
+      signal.addEventListener('abort', abort, { once: true })
+      video.addEventListener(event, () => finish(), { once: true, signal: listeners.signal })
+      video.addEventListener('error', () => finish(new Error('Studio could not decode the exported video.')), { once: true, signal: listeners.signal })
     })
-  } finally { URL.revokeObjectURL(url) }
+  }
+
+  try {
+    const firstFrame = waitForFrame('loadeddata')
+    video.src = url
+    await firstFrame
+    if (!Number.isFinite(video.duration) || video.duration <= 0 || Math.abs(video.duration - expectedDuration) > Math.max(.5, expectedDuration * .01)) {
+      throw new Error('The exported video duration did not match the timeline.')
+    }
+    if (video.videoWidth !== output.width || video.videoHeight !== output.height) {
+      throw new Error('The exported video dimensions did not match the export settings.')
+    }
+    if (video.duration > .5) {
+      const finalFrames = waitForFrame('seeked')
+      video.currentTime = video.duration - .25
+      await finalFrames
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) throw new Error('Studio could not decode the end of the export.')
+    }
+  } finally {
+    video.removeAttribute('src')
+    video.load()
+  }
 }

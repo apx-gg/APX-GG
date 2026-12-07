@@ -18,20 +18,18 @@ export async function configurePermissions(developmentUrl?: string, getMainWindo
     const isMainWindow = webContents === getMainWindow()?.webContents
     const trusted = isMainWindow && isTrustedAppUrl(details.requestingUrl, developmentUrl)
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes ?? [] : []
-    const microphoneOnly = permission === 'media'
-      && mediaTypes.includes('audio')
-      && !mediaTypes.includes('video')
-    const screenVideoOnly = permission === 'display-capture'
-      && mediaTypes.includes('video')
-      && !mediaTypes.includes('audio')
-    callback(Boolean(trusted && (microphoneOnly || screenVideoOnly)))
+    const individualDevice = permission === 'media' && mediaTypes.length === 1
+      && (mediaTypes[0] === 'audio' || mediaTypes[0] === 'video')
+    // The capture handler still requires a user gesture and an explicit source choice.
+    const displayCapture = permission === 'display-capture' && mediaTypes.includes('video')
+    callback(Boolean(trusted && (individualDevice || displayCapture)))
   })
 
   defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     const isMainWindow = webContents !== null && webContents === getMainWindow()?.webContents
     const trusted = isMainWindow && isTrustedAppUrl(requestingOrigin, developmentUrl)
-    const microphone = permission === 'media' && details.mediaType === 'audio'
-    const screenCapture = permission === 'display-capture' && details.mediaType === 'video'
-    return Boolean(trusted && (microphone || screenCapture))
+    const captureDevice = permission === 'media' && (details.mediaType === 'audio' || details.mediaType === 'video')
+    const screenCapture = permission === 'display-capture'
+    return Boolean(trusted && (captureDevice || screenCapture))
   })
 }

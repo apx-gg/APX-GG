@@ -1,19 +1,25 @@
-import { DEFAULT_STUDIO_SETTINGS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from './types.ts'
-import { createManualHighlightEvent, gameEventEngine, normalizeGameEventPreferences } from './gameEvents.ts'
+import type { StudioCapturePreference, StudioRecordingFile, StudioSettings, StudioSnapshot } from './types.ts'
+import { recommendStudioOutput } from './recordingProfile.ts'
+import { createManualHighlightEvent, gameEventEngine } from './gameEvents.ts'
 import type { GameId } from '../types/index.ts'
+import { StudioCaptureMixer } from './studioCaptureMixer.ts'
+import { StudioCaptureComposition } from './studioCaptureComposition.ts'
+import { baseVideoLayer, needsComposition, type CaptureLayer } from './studioScenes.ts'
+import { withRecordedWebmDuration } from './webmDuration.ts'
 
 const databaseName = 'apx-studio-local-v1'
 const databaseVersion = 1
 const recordingsStore = 'recordings'
 const chunksStore = 'chunks'
-const settingsKey = 'apx-studio-settings-v1'
-const videoTypes = [
-  'video/webm;codecs=vp9,opus',
-  'video/webm;codecs=vp8,opus',
-  'video/webm',
-  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-  'video/mp4',
-]
+const videoTypes = {
+  h264: 'video/mp4;codecs=avc1,mp4a.40.2',
+  vp8: 'video/webm;codecs=vp8,opus',
+  vp9: 'video/webm;codecs=vp9,opus',
+}
+
+export function supportsRecordingCodec(codec: keyof typeof videoTypes) {
+  return typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(videoTypes[codec])
+}
 
 type StoredRecording = StudioRecordingFile & {
   mimeType: string
@@ -41,9 +47,6 @@ type ActiveCapture = {
   recorder: MediaRecorder
   sourceStream: MediaStream
   recordingStream: MediaStream
-  audioContext: AudioContext | null
-  gain: GainNode | null
-  analyser: AnalyserNode | null
   mimeType: string
   sequence: number
   bytesWritten: number
@@ -52,17 +55,24 @@ type ActiveCapture = {
   stopPromise: Promise<void>
   resolveStopped: () => void
   failure: string | null
+  interrupted?: boolean
+  saveCopy?: (recording: StudioRecordingFile, chunks: readonly Blob[]) => Promise<void>
+  copyFailure?: string
 }
 
 let databasePromise: Promise<IDBDatabase> | null = null
 let activeCapture: ActiveCapture | null = null
 let selectedStream: MediaStream | null = null
-let selectedRecordingStream: MediaStream | null = null
-let selectedAudioContext: AudioContext | null = null
-let selectedGain: GainNode | null = null
-let selectedAnalyser: AnalyserNode | null = null
+const mixer = new StudioCaptureMixer()
+let sceneLayers: readonly CaptureLayer[] = [baseVideoLayer]
+let selectedComposition: StudioCaptureComposition | null = null
+let previewVisible = false
 let audioGainValue = 1
+let microphoneGain = 1
+let microphoneDevice = ''
 const audioGainKey = 'apx-studio-audio-gain-v1'
+const microphoneGainKey = 'apx-studio-microphone-gain-v1'
+const microphoneDeviceKey = 'apx-studio-microphone-device-v1'
 
 function currentSource() {
   return activeCapture?.sourceStream ?? selectedStream
@@ -81,49 +91,11 @@ function sourceDetails(stream: MediaStream | null) {
 async function stopSelectedSource() {
   const stream = selectedStream
   selectedStream = null
-  selectedRecordingStream = null
   stream?.getTracks().forEach((track) => track.stop())
-  const context = selectedAudioContext
-  selectedAudioContext = null
-  selectedGain = null
-  selectedAnalyser = null
-  if (context && context.state !== 'closed') await context.close().catch(() => undefined)
+  selectedComposition?.close()
+  selectedComposition = null
+  mixer.clearSystem()
   notifyStudioChanged()
-}
-
-async function prepareAudio(stream: MediaStream) {
-  const audioTracks = stream.getAudioTracks()
-  const videoTracks = stream.getVideoTracks()
-  let recordingStream = new MediaStream(videoTracks)
-  let audioContext: AudioContext | null = null
-  let gain: GainNode | null = null
-  let analyser: AnalyserNode | null = null
-
-  if (audioTracks.length && typeof AudioContext !== 'undefined') {
-    try {
-      audioContext = new AudioContext()
-      await audioContext.resume()
-      const source = audioContext.createMediaStreamSource(new MediaStream(audioTracks))
-      gain = audioContext.createGain()
-      gain.gain.value = audioGainValue
-      analyser = audioContext.createAnalyser()
-      analyser.fftSize = 512
-      const destination = audioContext.createMediaStreamDestination()
-      source.connect(gain)
-      gain.connect(analyser)
-      gain.connect(destination)
-      recordingStream = new MediaStream([...videoTracks, ...destination.stream.getAudioTracks()])
-    } catch {
-      if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => undefined)
-      audioContext = null
-      gain = null
-      analyser = null
-      recordingStream = new MediaStream([...videoTracks, ...audioTracks])
-    }
-  } else if (audioTracks.length) {
-    recordingStream = new MediaStream([...videoTracks, ...audioTracks])
-  }
-  return { recordingStream, audioContext, gain, analyser }
 }
 
 function requestValue<T>(request: IDBRequest<T>): Promise<T> {
@@ -141,7 +113,7 @@ function transactionComplete(transaction: IDBTransaction): Promise<void> {
 }
 
 function openDatabase(): Promise<IDBDatabase> {
-  if (!('indexedDB' in window)) return Promise.reject(new Error('This browser does not provide local storage for Studio recordings.'))
+  if (!('indexedDB' in window)) return Promise.reject(new Error('Local storage is unavailable for Studio recordings.'))
   if (databasePromise) return databasePromise
   databasePromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, databaseVersion)
@@ -160,32 +132,13 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       resolve(request.result)
     }
-    request.onerror = () => reject(request.error ?? new Error('Studio could not open browser storage.'))
+    request.onerror = () => reject(request.error ?? new Error('Studio could not open local storage.'))
     request.onblocked = () => reject(new Error('Close another APX tab to finish updating Studio storage.'))
   }).catch((error) => {
     databasePromise = null
     throw error
   })
   return databasePromise!
-}
-
-function readSettings(): StudioSettings {
-  try {
-    const value = JSON.parse(localStorage.getItem(settingsKey) ?? 'null') as Partial<StudioSettings> | null
-    return {
-      ...DEFAULT_STUDIO_SETTINGS,
-      onboardingComplete: value?.onboardingComplete === true,
-      onboardingStep: Number.isInteger(value?.onboardingStep) ? Math.max(0, Math.min(7, Number(value?.onboardingStep))) : 0,
-      foundation: value?.foundation && ['simple', 'custom', 'advanced'].includes(value.foundation) ? value.foundation as StudioFoundation : null,
-      performancePreference: value?.performancePreference && ['gameplay-first', 'balanced', 'quality-first'].includes(value.performancePreference) ? value.performancePreference as StudioPerformancePreference : null,
-      capturePreference: value?.capturePreference && ['full-session', 'moments', 'both'].includes(value.capturePreference) ? value.capturePreference as StudioCapturePreference : null,
-      replayDurationSeconds: STUDIO_REPLAY_DURATIONS.includes(Number(value?.replayDurationSeconds) as typeof STUDIO_REPLAY_DURATIONS[number]) ? Number(value?.replayDurationSeconds) : 60,
-      gameEventPreferences: normalizeGameEventPreferences(value?.gameEventPreferences),
-      recordingsDirectory: null,
-    }
-  } catch {
-    return { ...DEFAULT_STUDIO_SETTINGS }
-  }
 }
 
 function notifyStudioChanged() {
@@ -208,8 +161,10 @@ async function updateStoredRecording(id: string, mutate: (recording: StoredRecor
   const store = transaction.objectStore(recordingsStore)
   const current = await requestValue(store.get(id)) as StoredRecording | undefined
   if (!current) throw new Error('This Studio recording is no longer available.')
-  store.put(mutate(current))
+  const updated = mutate(current)
+  store.put(updated)
   await complete
+  return updated
 }
 
 async function readChunks(id: string): Promise<StoredChunk[]> {
@@ -283,45 +238,56 @@ async function saveChunk(capture: ActiveCapture, blob: Blob) {
   capture.chunkCount = chunkCount
 }
 
-async function finishCapture(capture: ActiveCapture, interrupted = false) {
+async function finishCapture(capture: ActiveCapture, endedAt: number, interrupted = false) {
   await capture.writeQueue
   capture.sourceStream.getTracks().forEach((track) => track.stop())
   if (selectedStream?.id === capture.sourceStream.id) {
     selectedStream = null
-    selectedRecordingStream = null
   }
-  if (capture.audioContext && capture.audioContext.state !== 'closed') await capture.audioContext.close().catch(() => undefined)
-  if (selectedAudioContext === capture.audioContext) {
-    selectedAudioContext = null
-    selectedGain = null
-    selectedAnalyser = null
-  }
+  selectedComposition?.close()
+  selectedComposition = null
+  await mixer.close()
   if (capture.mode === 'moments') {
-    await deleteRecordingData(capture.id)
+    if (!capture.failure) await deleteRecordingData(capture.id)
+    else await updateStoredRecording(capture.id, (recording) => ({ ...recording, status: 'failed' }))
   } else {
+    if (!capture.failure && !capture.chunkCount) capture.failure = 'No recording data was produced.'
     const status: StudioRecordingFile['status'] = capture.failure ? 'failed' : interrupted ? 'interrupted' : 'ready'
-    await updateStoredRecording(capture.id, (recording) => ({
+    const durationSeconds = Math.max(0, (endedAt - capture.startedAt - capture.pausedDurationMs - (capture.pausedAt ? endedAt - capture.pausedAt : 0)) / 1000)
+    const recording = await updateStoredRecording(capture.id, (recording) => ({
       ...recording,
       status,
-      durationSeconds: Math.max(0, Math.floor((Date.now() - capture.startedAt - capture.pausedDurationMs) / 1000)),
+      durationSeconds,
       modifiedAt: new Date().toISOString(),
     }))
+    if (status === 'ready' && capture.saveCopy && recording) {
+      try {
+        const chunks = await readChunks(capture.id)
+        await capture.saveCopy(recording, chunks.map((chunk) => chunk.blob))
+      } catch (error) {
+        capture.copyFailure = `The recording is in Studio Library. The folder copy failed. ${error instanceof Error ? error.message : ''}`
+      }
+    }
   }
   if (activeCapture?.id === capture.id) activeCapture = null
   notifyStudioChanged()
 }
 
-function supportsBrowserCapture() {
-  return typeof navigator !== 'undefined'
+function supportsDesktopCapture() {
+  return typeof window !== 'undefined'
+    && Boolean((window as Window & { apxDesktop?: unknown }).apxDesktop)
     && Boolean(navigator.mediaDevices?.getDisplayMedia)
     && typeof MediaRecorder !== 'undefined'
 }
 
-export const browserStudio = {
-  supportsCapture: supportsBrowserCapture,
+export const desktopRecorder = {
+  getRecordingState(): StudioSnapshot['runtime']['recordingState'] {
+    if (!activeCapture) return 'idle'
+    if (activeCapture.recorder.state === 'paused') return 'paused'
+    return activeCapture.mode === 'moments' ? 'buffering' : 'recording'
+  },
 
-  async getSnapshot(): Promise<StudioSnapshot> {
-    const settings = readSettings()
+  async getSnapshot(): Promise<Pick<StudioSnapshot, 'storage' | 'runtime' | 'recordings'>> {
     const database = await openDatabase()
     const transaction = database.transaction(recordingsStore, 'readonly')
     const complete = transactionComplete(transaction)
@@ -343,34 +309,24 @@ export const browserStudio = {
       if (typeof estimate?.quota === 'number') availableBytes = Math.max(0, estimate.quota - (estimate.usage ?? 0))
     } catch { /* Browser storage estimates are optional. */ }
 
-    const captureSupported = supportsBrowserCapture()
+    const captureSupported = supportsDesktopCapture()
     const elapsed = activeCapture
       ? Math.max(0, Math.floor((Date.now() - activeCapture.startedAt - activeCapture.pausedDurationMs - (activeCapture.pausedAt ? Date.now() - activeCapture.pausedAt : 0)) / 1000))
       : 0
-    const recordingState: StudioSnapshot['runtime']['recordingState'] = !activeCapture
-      ? 'idle'
-      : activeCapture.recorder.state === 'paused' ? 'paused'
-        : activeCapture.mode === 'moments' ? 'buffering' : 'recording'
+    const recordingState = desktopRecorder.getRecordingState()
     const source = currentSource()
     const details = sourceDetails(source)
     const storedGainValue = localStorage.getItem(audioGainKey)
     const storedGain = storedGainValue === null ? 1 : Number(storedGainValue)
     audioGainValue = Number.isFinite(storedGain) ? Math.max(0, Math.min(2, storedGain)) : 1
+    microphoneDevice = localStorage.getItem(microphoneDeviceKey) ?? ''
+    const micLevel = Number(localStorage.getItem(microphoneGainKey) ?? 1)
+    microphoneGain = Number.isFinite(micLevel) ? Math.max(0, Math.min(2, micLevel)) : 1
 
     return {
-      settings,
-      system: {
-        platform: 'browser',
-        operatingSystem: navigator.userAgent,
-        cpuModel: null,
-        logicalCores: navigator.hardwareConcurrency ?? null,
-        memoryTotalBytes: null,
-        memoryAvailableBytes: null,
-        displays: [],
-      },
       storage: {
         directory: null,
-        label: 'APX browser library',
+        label: 'APX Desktop library',
         scope: 'browser-origin',
         exists: true,
         writable: true,
@@ -378,7 +334,7 @@ export const browserStudio = {
       },
       runtime: {
         engineAvailable: captureSupported,
-        captureMethod: captureSupported ? 'browser' : 'unavailable',
+        captureMethod: captureSupported ? 'desktop' : 'unavailable',
         recordingState,
         activeRecordingId: activeCapture?.id ?? null,
         activeElapsedSeconds: elapsed,
@@ -388,54 +344,57 @@ export const browserStudio = {
         sourceWidth: details.width,
         sourceHeight: details.height,
         audioGain: audioGainValue,
-        canSaveReplay: Boolean(activeCapture && activeCapture.mode !== 'full-session'),
+        microphoneGain,
+        microphoneDevice,
+        microphoneActive: mixer.microphoneActive,
+        microphoneMonitoring: mixer.monitoring,
+        bytesWritten: activeCapture?.bytesWritten ?? 0,
+        activeCaptureMode: activeCapture?.mode ?? null,
+        captureError: activeCapture?.failure ?? null,
+        canSaveReplay: Boolean(activeCapture && activeCapture.mode !== 'full-session' && activeCapture.chunkCount
+          && activeCapture.sequence === activeCapture.chunkCount
+          && Date.now() - activeCapture.startedAt < activeCapture.replayDurationSeconds * 1000),
         mimeType: activeCapture?.mimeType ?? null,
         reason: captureSupported
-          ? 'Browser screen capture is ready. Each start uses the browser’s source picker and permission prompt.'
-          : 'This browser does not support both display capture and MediaRecorder for Studio.',
+          ? 'Choose a game window or display to record.'
+          : 'Gameplay capture is available in APX Desktop.',
       },
       recordings: recordings.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 500),
     }
   },
 
-  async updateSettings(patch: Partial<StudioSettings>): Promise<StudioSettings> {
-    const allowed = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences'])
-    if (!patch || typeof patch !== 'object' || Object.keys(patch).some((key) => !allowed.has(key))) throw new TypeError('Invalid Studio settings update.')
-    const current = readSettings()
-    const next: StudioSettings = { ...current, ...patch, schemaVersion: 1, recordingsDirectory: null }
-    if ('gameEventPreferences' in patch) next.gameEventPreferences = normalizeGameEventPreferences(patch.gameEventPreferences)
-    if (!Number.isInteger(next.onboardingStep) || next.onboardingStep < 0 || next.onboardingStep > 7) throw new TypeError('Invalid Studio onboarding step.')
-    if (next.foundation !== null && !['simple', 'custom', 'advanced'].includes(next.foundation)) throw new TypeError('Invalid Studio foundation.')
-    if (next.performancePreference !== null && !['gameplay-first', 'balanced', 'quality-first'].includes(next.performancePreference)) throw new TypeError('Invalid Studio performance preference.')
-    if (next.capturePreference !== null && !['full-session', 'moments', 'both'].includes(next.capturePreference)) throw new TypeError('Invalid Studio capture preference.')
-    if (!STUDIO_REPLAY_DURATIONS.includes(next.replayDurationSeconds as typeof STUDIO_REPLAY_DURATIONS[number])) throw new TypeError('Invalid Studio replay duration.')
-    localStorage.setItem(settingsKey, JSON.stringify(next))
-    notifyStudioChanged()
-    return next
-  },
-
-  async startRecording(input: { gameId: GameId; playerId: string }): Promise<void> {
+  async startRecording(input: { gameId: GameId; playerId: string }, settings: StudioSettings, system: StudioSnapshot['system'],
+    saveCopy?: ActiveCapture['saveCopy']): Promise<void> {
     if (activeCapture) throw new Error('A Studio capture is already active.')
-    if (!supportsBrowserCapture()) throw new Error('This browser cannot capture a display for Studio.')
-    if (!selectedStream || !selectedStream.active) await this.selectSource()
+    if (!supportsDesktopCapture()) throw new Error('Studio display capture requires APX Desktop.')
     const stream = selectedStream
-    if (!stream) throw new Error('Choose a display or window before recording.')
-    const recordingStream = selectedRecordingStream ?? stream
-    const audioContext = selectedAudioContext
-    const gain = selectedGain
-    const analyser = selectedAnalyser
-    const mimeType = videoTypes.find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
+    if (!stream?.active) throw new Error('Choose a display or window before recording.')
+    const output = settings.output ?? recommendStudioOutput(system, settings.performancePreference)
+    const videoTrack = stream.getVideoTracks()[0]
+    const { width = 1920, height = 1080 } = videoTrack.getSettings()
+    const scale = Math.min(1, output.height / Math.min(width, height))
+    await videoTrack.applyConstraints({
+      width: { max: Math.max(2, Math.floor(width * scale / 2) * 2) },
+      height: { max: Math.max(2, Math.floor(height * scale / 2) * 2) },
+      frameRate: { ideal: output.frameRate, max: output.frameRate },
+    })
+    selectedComposition?.configure(videoTrack.getSettings(), output.frameRate)
+    selectedComposition?.setActive(true)
+    const recordingStream = new MediaStream([...(selectedComposition?.stream.getVideoTracks() ?? stream.getVideoTracks()), ...mixer.recordingTracks])
+    const automaticCodecs = system.hardwareVideoEncoding ? ['h264', 'vp8', 'vp9'] as const : ['vp8', 'vp9', 'h264'] as const
+    const codecs = output.codec === 'auto' ? automaticCodecs : [output.codec]
+    const codec = codecs.find(supportsRecordingCodec)
+    const mimeType = codec ? videoTypes[codec] : undefined
+    if (!mimeType && output.codec !== 'auto') throw new Error('The selected codec is unavailable. Choose Automatic or another codec in Output.')
     let recorder: MediaRecorder
     try {
-      recorder = mimeType ? new MediaRecorder(recordingStream, { mimeType }) : new MediaRecorder(recordingStream)
+      recorder = new MediaRecorder(recordingStream, { mimeType, videoBitsPerSecond: output.bitrateMbps * 1_000_000, audioBitsPerSecond: 192_000 })
     } catch (cause) {
-      if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => undefined)
-      throw new Error(cause instanceof Error ? `This browser couldn’t start recording: ${cause.message}` : 'This browser couldn’t start recording.')
+      throw new Error(cause instanceof Error ? `Studio could not start recording: ${cause.message}` : 'Studio could not start recording.')
     }
 
     const actualMimeType = recorder.mimeType || mimeType || 'video/webm'
     const id = crypto.randomUUID()
-    const settings = readSettings()
     const startedAt = Date.now()
     const mode = settings.capturePreference ?? 'full-session'
     const recording: StoredRecording = {
@@ -449,6 +408,7 @@ export const browserStudio = {
       highlights: [],
       eventMarkers: [],
       mimeType: actualMimeType,
+      hasAudio: recordingStream.getAudioTracks().length > 0,
       chunkCount: 0,
       startedAt,
       mode,
@@ -473,9 +433,6 @@ export const browserStudio = {
       recorder,
       sourceStream: stream,
       recordingStream,
-      audioContext,
-      gain,
-      analyser,
       mimeType: actualMimeType,
       sequence: 0,
       bytesWritten: 0,
@@ -484,58 +441,74 @@ export const browserStudio = {
       stopPromise,
       resolveStopped,
       failure: null,
+      saveCopy,
     }
     activeCapture = capture
 
     recorder.addEventListener('dataavailable', (event) => {
       if (!event.data.size) return
       capture.writeQueue = capture.writeQueue.then(() => saveChunk(capture, event.data)).catch((cause) => {
-        capture.failure = cause instanceof Error ? cause.message : 'The browser could not save recording data.'
+        capture.failure = cause instanceof Error ? cause.message : 'Studio could not save recording data.'
         if (capture.recorder.state !== 'inactive') capture.recorder.stop()
       })
     })
     recorder.addEventListener('error', (event) => {
       const errorEvent = event as Event & { error?: DOMException }
-      capture.failure = errorEvent.error?.message ?? 'The browser stopped recording unexpectedly.'
+      capture.failure = errorEvent.error?.message ?? 'Studio stopped recording unexpectedly.'
       if (capture.recorder.state !== 'inactive') capture.recorder.stop()
     })
     recorder.addEventListener('stop', () => {
-      void finishCapture(capture, false).catch((cause) => {
+      void finishCapture(capture, Date.now(), capture.interrupted).catch((cause) => {
         capture.failure = cause instanceof Error ? cause.message : 'Studio could not finish saving the recording.'
         if (activeCapture?.id === capture.id) activeCapture = null
         notifyStudioChanged()
       }).finally(() => capture.resolveStopped())
     }, { once: true })
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-      if (recorder.state !== 'inactive') recorder.stop()
+      if (recorder.state !== 'inactive') {
+        capture.interrupted = true
+        recorder.stop()
+      }
     }, { once: true })
 
     try {
+      capture.startedAt = Date.now()
       recorder.start(1000)
-      selectedAudioContext = audioContext
-      selectedGain = gain
-      selectedAnalyser = analyser
       notifyStudioChanged()
     } catch (cause) {
       stream.getTracks().forEach((track) => track.stop())
-      if (audioContext && audioContext.state !== 'closed') await audioContext.close().catch(() => undefined)
+      selectedStream = null
+      selectedComposition?.close()
+      selectedComposition = null
+      await mixer.close()
       await deleteRecordingData(id)
       activeCapture = null
       throw cause
     }
   },
 
-  async selectSource(): Promise<void> {
-    if (!supportsBrowserCapture()) throw new Error('This browser cannot capture a display for Studio.')
+  async selectSource(input: 'display' | 'camera' = 'display'): Promise<void> {
+    if (!supportsDesktopCapture()) throw new Error('Studio display capture requires APX Desktop.')
     if (activeCapture) throw new Error('Stop the active recording before changing its source.')
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
-    await stopSelectedSource()
+    const stream = input === 'camera'
+      ? await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+      : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+    const videoTrack = stream.getVideoTracks()[0]
+    if (videoTrack) {
+      videoTrack.contentHint = 'motion'
+      await videoTrack.applyConstraints({ frameRate: { ideal: 60, max: 60 } }).catch(() => undefined)
+    }
+    try {
+      await mixer.setSystem(stream, audioGainValue)
+    } catch (error) {
+      stream.getTracks().forEach((track) => track.stop())
+      throw error
+    }
+    selectedStream?.getTracks().forEach((track) => track.stop())
+    selectedComposition?.close()
+    selectedComposition = null
     selectedStream = stream
-    const prepared = await prepareAudio(stream)
-    selectedRecordingStream = prepared.recordingStream
-    selectedAudioContext = prepared.audioContext
-    selectedGain = prepared.gain
-    selectedAnalyser = prepared.analyser
+    desktopRecorder.setSceneLayers(sceneLayers)
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
       if (selectedStream?.id === stream.id && !activeCapture) void stopSelectedSource()
     }, { once: true })
@@ -543,7 +516,28 @@ export const browserStudio = {
   },
 
   getPreviewStream(): MediaStream | null {
-    return currentSource()
+    return selectedComposition?.stream ?? currentSource()
+  },
+
+  setSceneLayers(layers: readonly CaptureLayer[]) {
+    if (activeCapture) return
+    sceneLayers = layers
+    if (!selectedStream || !needsComposition(layers)) {
+      if (!selectedComposition) return
+      selectedComposition.close()
+      selectedComposition = null
+      notifyStudioChanged()
+    } else if (selectedComposition) selectedComposition.layers = layers
+    else {
+      selectedComposition = new StudioCaptureComposition(selectedStream, layers)
+      selectedComposition.setActive(previewVisible)
+      notifyStudioChanged()
+    }
+  },
+
+  setCapturePreviewVisible(visible: boolean) {
+    previewVisible = visible
+    selectedComposition?.setActive(visible || Boolean(activeCapture))
   },
 
   async releaseSource(): Promise<void> {
@@ -555,18 +549,43 @@ export const browserStudio = {
     if (!Number.isFinite(value)) throw new TypeError('Audio level must be a number.')
     audioGainValue = Math.max(0, Math.min(2, value))
     localStorage.setItem(audioGainKey, String(audioGainValue))
-    const gain = activeCapture?.gain ?? selectedGain
-    if (gain) gain.gain.setTargetAtTime(audioGainValue, gain.context.currentTime, 0.015)
+    mixer.setLevel('system', audioGainValue)
     notifyStudioChanged()
   },
 
-  getAudioLevel(): number | null {
-    const analyser = activeCapture?.analyser ?? selectedAnalyser
-    if (!analyser) return null
-    const values = new Float32Array(analyser.fftSize)
-    analyser.getFloatTimeDomainData(values)
-    const rms = Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length)
-    return Math.min(1, Math.max(0, rms * 4))
+  getAudioLevel(channel: 'system' | 'microphone' = 'system'): number | null {
+    return mixer.getLevel(channel)
+  },
+
+  async getMicrophones() {
+    return (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'audioinput')
+      .map((device) => ({ id: device.deviceId, label: device.label }))
+  },
+
+  async enableMicrophone(deviceId: string) {
+    if (activeCapture) throw new Error('Stop capture before changing the microphone device.')
+    microphoneDevice = await mixer.enableMicrophone(deviceId, microphoneGain, notifyStudioChanged)
+    localStorage.setItem(microphoneDeviceKey, microphoneDevice)
+    notifyStudioChanged()
+  },
+
+  async disableMicrophone() {
+    if (activeCapture) throw new Error('Use mute to silence the microphone during a recording.')
+    mixer.disableMicrophone()
+    notifyStudioChanged()
+  },
+
+  setMicrophoneGain(value: number) {
+    if (!Number.isFinite(value)) throw new TypeError('Microphone level must be a number.')
+    microphoneGain = Math.max(0, Math.min(2, value))
+    localStorage.setItem(microphoneGainKey, String(microphoneGain))
+    mixer.setLevel('microphone', microphoneGain)
+    notifyStudioChanged()
+  },
+
+  async monitorMicrophone(enabled: boolean) {
+    mixer.setMonitoring(enabled)
+    notifyStudioChanged()
   },
 
   async stopRecording(): Promise<void> {
@@ -575,6 +594,7 @@ export const browserStudio = {
     if (capture.recorder.state !== 'inactive') capture.recorder.stop()
     await capture.stopPromise
     if (capture.failure) throw new Error(capture.failure)
+    if (capture.copyFailure) throw new Error(capture.copyFailure)
   },
 
   async pauseRecording(): Promise<void> {
@@ -624,11 +644,16 @@ export const browserStudio = {
     await capture.writeQueue
     const cutoff = Date.now() - capture.replayDurationSeconds * 1000
     const sourceChunks = (await readChunks(capture.id)).filter((chunk) => chunk.createdAt >= cutoff)
-    if (!sourceChunks.length) throw new Error('The replay buffer is still warming up. Try again after a few seconds.')
+    if (!sourceChunks.length) throw new Error('The replay buffer is still warming up.')
+    if (sourceChunks[0].sequence !== 0) throw new Error('This replay no longer has its initialization data. Studio could not save a playable clip.')
 
     const id = crypto.randomUUID()
     const startedAt = sourceChunks[0].createdAt
     const endedAt = sourceChunks[sourceChunks.length - 1].createdAt
+    const durationSeconds = Math.max(1, (endedAt - capture.startedAt - capture.pausedDurationMs) / 1000)
+    if (capture.mimeType.startsWith('video/webm')) {
+      sourceChunks[0] = { ...sourceChunks[0], blob: await withRecordedWebmDuration(sourceChunks[0].blob, durationSeconds) }
+    }
     const replay: StoredRecording = {
       id,
       name: recordingName('Replay'),
@@ -636,10 +661,11 @@ export const browserStudio = {
       sizeBytes: sourceChunks.reduce((total, chunk) => total + chunk.blob.size, 0),
       modifiedAt: new Date().toISOString(),
       status: 'ready',
-      durationSeconds: Math.max(1, Math.ceil((endedAt - startedAt) / 1000) + 1),
+      durationSeconds,
       highlights: [],
       eventMarkers: [],
       mimeType: capture.mimeType,
+      hasAudio: capture.recordingStream.getAudioTracks().length > 0,
       chunkCount: sourceChunks.length,
       startedAt,
       mode: 'moments',
@@ -660,11 +686,10 @@ export const browserStudio = {
     return replay
   },
 
-  async importVideo(file: File): Promise<StudioRecordingFile> {
-    if (!(file instanceof File) || !file.type.startsWith('video/') || file.size <= 0) throw new Error('Choose a non-empty video file to import.')
-    const id = crypto.randomUUID()
+  async importVideoReference(file: File, id: string, localFile: NonNullable<StudioRecordingFile['localFile']>, durationSeconds: number | null): Promise<StudioRecordingFile> {
+    if (!localFile.mimeType.startsWith('video/')) throw new Error('Choose a video file to import.')
     const modifiedAt = new Date().toISOString()
-    const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() || extensionFor(file.type)
+    const extension = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() || extensionFor(localFile.mimeType)
     const recording: StoredRecording = {
       id,
       name: file.name.replace(/\.[^.]+$/, '') || 'Imported video',
@@ -672,25 +697,24 @@ export const browserStudio = {
       sizeBytes: file.size,
       modifiedAt,
       status: 'ready',
-      durationSeconds: null,
+      durationSeconds,
       highlights: [],
       eventMarkers: [],
-      mimeType: file.type || 'video/webm',
-      chunkCount: 1,
+      localFile,
+      mimeType: localFile.mimeType,
+      chunkCount: 0,
       startedAt: Date.now(),
       mode: 'full-session',
     }
     const database = await openDatabase()
-    const transaction = database.transaction([recordingsStore, chunksStore], 'readwrite')
+    const transaction = database.transaction(recordingsStore, 'readwrite')
     const complete = transactionComplete(transaction)
-    transaction.objectStore(recordingsStore).add(recording)
-    transaction.objectStore(chunksStore).add({
-      key: `${id}:000000000`,
-      recordingId: id,
-      sequence: 0,
-      createdAt: Date.now(),
-      blob: file,
-    } satisfies StoredChunk)
+    const store = transaction.objectStore(recordingsStore)
+    if (await requestValue(store.getKey(id))) {
+      await complete
+      throw new Error(`${file.name} is already in the Studio Library.`)
+    }
+    store.add(recording)
     await complete
     notifyStudioChanged()
     return recording
@@ -702,7 +726,7 @@ export const browserStudio = {
     const complete = transactionComplete(transaction)
     const recording = await requestValue(transaction.objectStore(recordingsStore).get(id)) as StoredRecording | undefined
     await complete
-    if (!recording) throw new Error('This recording is no longer available in the browser library.')
+    if (!recording) throw new Error('This recording is no longer available in the Studio library.')
     const chunks = await readChunks(id)
     if (!chunks.length) throw new Error('This recording has no saved video data.')
     return new Blob(chunks.map((chunk) => chunk.blob), { type: recording.mimeType })
@@ -714,11 +738,4 @@ export const browserStudio = {
     notifyStudioChanged()
   },
 
-  async chooseRecordingsDirectory(): Promise<StudioSettings | null> {
-    throw new Error('Browser recordings stay in the APX browser library. Download a recording to choose where to save it.')
-  },
-
-  async openRecordingsDirectory(): Promise<void> {
-    throw new Error('A browser cannot open a local folder. Use Download on a recording to save a copy.')
-  },
 }

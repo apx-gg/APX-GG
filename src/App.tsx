@@ -30,7 +30,6 @@ import { CommunitiesPage } from './pages/CommunitiesPage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
 const ClipsPage = lazy(() => import('./pages/ClipsPage.tsx').then((module) => ({ default: module.ClipsPage })))
-const StudioPage = lazy(() => import('./pages/StudioPage.tsx').then((module) => ({ default: module.StudioPage })))
 
 function OnboardingTourRedirect() {
   const location = useLocation()
@@ -84,7 +83,7 @@ function App() {
                             : item.to === '/messages'
                               ? <MessagesPage />
                           : item.to === '/studio'
-                            ? <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading Studio…</p>}><StudioPage /></Suspense>
+                            ? null
                             : item.to === '/clips'
                               ? <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading Clips…</p>}><ClipsPage /></Suspense>
                               : item.to === '/teams'

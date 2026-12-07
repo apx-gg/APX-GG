@@ -1,6 +1,24 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import type { ApxDesktopBridge } from '../electron/preload'
 import './index.css'
+
+const setCaptionTheme = (window as Window & { apxDesktop?: ApxDesktopBridge }).apxDesktop?.setCaptionTheme
+if (setCaptionTheme) {
+  const root = document.documentElement
+  const systemLight = window.matchMedia('(prefers-color-scheme: light)')
+  let previous: 'light' | 'dark' | undefined
+  const syncCaption = () => {
+    const preference = root.dataset.apxTheme
+    const theme = preference === 'light' || (preference === 'system' && systemLight.matches) ? 'light' : 'dark'
+    if (theme === previous) return
+    previous = theme
+    setCaptionTheme(theme)
+  }
+  new MutationObserver(syncCaption).observe(root, { attributes: true, attributeFilter: ['data-apx-theme'] })
+  systemLight.addEventListener('change', syncCaption)
+  syncCaption()
+}
 
 const path = window.location.pathname.replace(/\/+$/, '') || '/'
 const publicPath = path === '/' || path === '/download'

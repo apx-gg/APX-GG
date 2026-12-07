@@ -1,10 +1,11 @@
 import { app, protocol } from 'electron'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { serveStudioLocalMedia } from './studio/StudioLocalMedia.js'
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'apx',
-  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
 }])
 
 const rendererRoot = () => path.join(app.getAppPath(), 'dist')
@@ -46,11 +47,13 @@ function responseHeaders(contentType: string) {
   return headers
 }
 
-export function registerAppProtocol() {
+export function registerAppProtocol(developmentUrl?: string) {
   app.whenReady().then(() => {
     protocol.handle('apx', async (request) => {
       const url = new URL(request.url)
       if (url.hostname !== 'app') return new Response('Not found', { status: 404 })
+      if (url.pathname.startsWith('/_studio_media/')) return serveStudioLocalMedia(request, url.pathname.slice('/_studio_media/'.length), developmentUrl)
+      if (developmentUrl) return new Response('Not found', { status: 404 })
 
       let relativePath: string
       try {

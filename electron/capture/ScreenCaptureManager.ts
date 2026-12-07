@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { desktopCapturer, screen, session, type DesktopCapturerSource, type DisplayMediaRequestHandlerHandlerRequest } from 'electron'
 import type { ScreenCaptureSource } from '../../src/live/types/screenShare.js'
 
-type CaptureResponse = (streams: { video: DesktopCapturerSource } | null) => void
+type CaptureResponse = (streams: { video: DesktopCapturerSource; audio?: 'loopback' } | null) => void
 
 type PendingCapture = {
   callback: CaptureResponse
   sources: Map<string, DesktopCapturerSource>
   timeout: NodeJS.Timeout
+  systemAudioAvailable: boolean
 }
 
 export class ScreenCaptureManager {
@@ -26,7 +27,7 @@ export class ScreenCaptureManager {
     })
   }
 
-  async resolveRequest(requestId: string, sourceId: string | null) {
+  async resolveRequest(requestId: string, sourceId: string | null, includeSystemAudio: boolean) {
     const pending = this.pending.get(requestId)
     if (!pending) throw new Error('This screen source selection has expired.')
     if (sourceId === null) {
@@ -35,7 +36,9 @@ export class ScreenCaptureManager {
     }
     const source = pending.sources.get(sourceId)
     if (!source) throw new Error('Choose one of the available APX screen sources.')
-    this.complete(requestId, { video: source })
+    this.complete(requestId, includeSystemAudio && pending.systemAudioAvailable
+      ? { video: source, audio: 'loopback' }
+      : { video: source })
   }
 
   cancelPending() {
@@ -49,7 +52,7 @@ export class ScreenCaptureManager {
 
   private async handleRequest(request: DisplayMediaRequestHandlerHandlerRequest, callback: CaptureResponse) {
     const window = this.getMainWindow()
-    if (!window || window.isDestroyed() || !request.videoRequested || request.audioRequested || !request.userGesture
+    if (!window || window.isDestroyed() || !request.videoRequested || !request.userGesture
       || request.frame !== window.webContents.mainFrame || !this.isTrustedOrigin(request.securityOrigin)) {
       callback(null)
       return
@@ -93,14 +96,15 @@ export class ScreenCaptureManager {
       })
 
       const timeout = setTimeout(() => this.complete(requestId, null), 90_000)
-      this.pending.set(requestId, { callback, sources: sourceMap, timeout })
-      window.webContents.send('capture:source-picker-request', { requestId, sources: publicSources })
+      const systemAudioAvailable = request.audioRequested && process.platform === 'win32'
+      this.pending.set(requestId, { callback, sources: sourceMap, timeout, systemAudioAvailable })
+      window.webContents.send('capture:source-picker-request', { requestId, purpose: request.audioRequested ? 'studio' : 'share', systemAudioAvailable, sources: publicSources })
     } catch {
       callback(null)
     }
   }
 
-  private complete(requestId: string, result: { video: DesktopCapturerSource } | null) {
+  private complete(requestId: string, result: Parameters<CaptureResponse>[0]) {
     const pending = this.pending.get(requestId)
     if (!pending) return
     this.pending.delete(requestId)

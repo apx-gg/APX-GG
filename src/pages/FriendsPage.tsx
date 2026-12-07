@@ -130,7 +130,7 @@ export function FriendsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="min-w-0">
       <PageHeader eyebrow="APX SOCIAL" title="Friends" description="Your squad, their presence, and the games you play together." />
       <div className="mb-4 flex justify-end"><Link to="/social" className={`${secondaryButton} text-xs`}><UserPlus size={14} /> Discover players</Link></div>
       <section className="mb-5 grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Friend summary">

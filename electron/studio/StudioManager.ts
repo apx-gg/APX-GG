@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { cpus, freemem, platform, release, totalmem } from 'node:os'
-import { access, lstat, mkdir, readdir, rename, stat, statfs, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, readFile, readdir, rename, stat, statfs, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app, dialog, screen, shell, type BrowserWindow } from 'electron'
-import { DEFAULT_STUDIO_SETTINGS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from '../../src/studio/types.js'
+import { DEFAULT_STUDIO_SETTINGS, STUDIO_OUTPUT_CODECS, STUDIO_OUTPUT_HEIGHTS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioOutput, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from '../../src/studio/types.js'
 import { normalizeGameEventPreferences } from '../../src/studio/gameEvents.js'
 
 const videoExtensions = new Set(['.mkv', '.mp4', '.mov', '.webm', '.m4v'])
@@ -14,6 +14,15 @@ const maxLibraryFiles = 500
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isStudioOutput(value: unknown): value is StudioOutput {
+  return isRecord(value) && STUDIO_OUTPUT_HEIGHTS.some((height) => height === value.height)
+    && (value.frameRate === 30 || value.frameRate === 60)
+    && typeof value.bitrateMbps === 'number' && Number.isInteger(value.bitrateMbps)
+    && value.bitrateMbps >= 4 && value.bitrateMbps <= 80
+    && STUDIO_OUTPUT_CODECS.some((codec) => codec === value.codec)
+    && Object.keys(value).length === 4
 }
 
 function normalizeSettings(input: unknown): StudioSettings {
@@ -32,13 +41,15 @@ function normalizeSettings(input: unknown): StudioSettings {
     gameEventPreferences: normalizeGameEventPreferences(input.gameEventPreferences),
     recordingsDirectory: typeof input.recordingsDirectory === 'string' && input.recordingsDirectory.length <= 1024
       ? path.resolve(input.recordingsDirectory) : null,
+    output: isStudioOutput(input.output) ? input.output : null,
   }
 }
 
 export class StudioManager {
   private readonly getMainWindow: () => BrowserWindow | null
   private settings: StudioSettings = structuredClone(DEFAULT_STUDIO_SETTINGS)
-  private loaded = false
+  private loading: Promise<void> | undefined
+  private settingsWrites: Promise<unknown> = Promise.resolve()
 
   constructor(getMainWindow: () => BrowserWindow | null) {
     this.getMainWindow = getMainWindow
@@ -48,6 +59,7 @@ export class StudioManager {
     await this.loadSettings()
     const [storage, recordings] = await Promise.all([this.getStorageInfo(), this.listRecordings()])
     const displays = screen.getAllDisplays()
+    const cpu = app.getAppMetrics().map((process) => process.cpu.percentCPUUsage).filter(Number.isFinite)
     return {
       settings: structuredClone(this.settings),
       system: {
@@ -57,6 +69,8 @@ export class StudioManager {
         logicalCores: cpus().length,
         memoryTotalBytes: totalmem(),
         memoryAvailableBytes: freemem(),
+        hardwareVideoEncoding: app.getGPUFeatureStatus().video_encode === 'enabled',
+        appCpuPercent: cpu.length ? cpu.reduce((total, percent) => total + percent, 0) : undefined,
         displays: displays.map((display, index) => ({
           id: String(display.id),
           label: `Display ${index + 1}${display.id === screen.getPrimaryDisplay().id ? ' · Primary' : ''}`,
@@ -80,6 +94,13 @@ export class StudioManager {
         sourceWidth: null,
         sourceHeight: null,
         audioGain: 1,
+        microphoneGain: 1,
+        microphoneDevice: '',
+        microphoneActive: false,
+        microphoneMonitoring: false,
+        bytesWritten: 0,
+        activeCaptureMode: null,
+        captureError: null,
         canSaveReplay: false,
         mimeType: null,
         reason: process.platform === 'win32'
@@ -90,9 +111,15 @@ export class StudioManager {
     }
   }
 
-  async updateSettings(input: unknown): Promise<StudioSettings> {
+  updateSettings(input: unknown): Promise<StudioSettings> {
+    const write = this.settingsWrites.then(() => this.applySettings(input))
+    this.settingsWrites = write.catch(() => undefined)
+    return write
+  }
+
+  private async applySettings(input: unknown): Promise<StudioSettings> {
     await this.loadSettings()
-    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences'])
+    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'gameEventPreferences', 'output'])
     if (!isRecord(input) || Object.keys(input).length > allowedKeys.size || Object.keys(input).some((key) => !allowedKeys.has(key))) {
       throw new TypeError('Invalid Studio settings update.')
     }
@@ -122,6 +149,10 @@ export class StudioManager {
       next.replayDurationSeconds = Number(input.replayDurationSeconds)
     }
     if ('gameEventPreferences' in input) next.gameEventPreferences = normalizeGameEventPreferences(input.gameEventPreferences)
+    if ('output' in input) {
+      if (input.output !== null && !isStudioOutput(input.output)) throw new TypeError('Invalid Studio recording output.')
+      next.output = input.output
+    }
     await this.persistSettings(next)
     this.settings = next
     return structuredClone(next)
@@ -157,15 +188,15 @@ export class StudioManager {
     if (error) throw new Error(error)
   }
 
-  private async loadSettings() {
-    if (this.loaded) return
-    this.loaded = true
-    try {
-      const { readFile } = await import('node:fs/promises')
-      this.settings = normalizeSettings(JSON.parse(await readFile(this.settingsPath(), 'utf8')) as unknown)
-    } catch {
-      this.settings = structuredClone(DEFAULT_STUDIO_SETTINGS)
-    }
+  private loadSettings(): Promise<void> {
+    this.loading ??= readFile(this.settingsPath(), 'utf8').then((contents) => {
+      this.settings = normalizeSettings(JSON.parse(contents) as unknown)
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return
+      this.loading = undefined
+      throw error
+    })
+    return this.loading
   }
 
   private async getStorageInfo() {

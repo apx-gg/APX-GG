@@ -89,7 +89,7 @@ export function WhatsNewPage() {
   }, [section, isAdmin])
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="min-w-0 space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
         <div>
           <p className="text-[10px] font-semibold tracking-[0.18em] text-accent-soft">APX RELEASE NOTES</p>

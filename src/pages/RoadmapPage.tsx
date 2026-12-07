@@ -111,7 +111,7 @@ export function RoadmapPage() {
     viewTabRefs.current[nextIndex]?.focus()
   }
 
-  return <div className="apx-roadmap-page mx-auto max-w-6xl space-y-5">
+  return <div className="apx-roadmap-page min-w-0 space-y-5">
     <header className="apx-roadmap-hero relative overflow-hidden rounded-xl border border-line bg-card p-5 sm:p-7">
       <div className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-accent/10 blur-3xl" aria-hidden="true" />
       <div className="apx-roadmap-hero-copy relative z-10 flex flex-wrap items-end justify-between gap-4">

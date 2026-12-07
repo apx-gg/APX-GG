@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, X } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.tsx'
 import { Logo } from './Logo.tsx'
+import { WorkspaceNavigationSettings } from './WorkspaceNavigationSettings.tsx'
 import { supabase } from '../lib/supabase.ts'
 import { primaryButton, secondaryButton } from '../styles/ui.ts'
 
@@ -179,12 +180,13 @@ export function AppTour() {
   if (!open) return null
   const item = tour[index]
   return <div className="fixed inset-0 z-[30] bg-black/75 p-4 motion-reduce:transition-none" aria-live="polite">
-    <section className="apx-tour-card fixed bottom-5 left-1/2 z-[80] w-[min(480px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border p-5 shadow-2xl sm:bottom-8" role="dialog" aria-modal="true" aria-labelledby="apx-tour-title">
+    <section className={`apx-tour-card fixed bottom-5 left-1/2 z-[80] -translate-x-1/2 rounded-2xl border p-5 shadow-2xl sm:bottom-8 ${index === tour.length - 1 ? 'max-h-[calc(100dvh-4rem)] w-[min(660px,calc(100%-2rem))] overflow-y-auto' : 'w-[min(480px,calc(100%-2rem))]'}`} role="dialog" aria-modal="true" aria-labelledby="apx-tour-title">
       <div className="flex items-center justify-between"><p className="text-[11px] font-semibold uppercase tracking-[.18em] text-accent-soft">APX tour · {index + 1} of {tour.length}</p>{!mandatory?<button aria-label="Exit tour" className="rounded-md p-1 text-muted hover:text-ink" onClick={()=>void finish()}><X size={16}/></button>:null}</div>
       <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full bg-accent transition-[width] duration-1000 ease-out motion-reduce:transition-none" style={{width:`${((index+1)/tour.length)*100}%`}}/></div>
       <div key={index} className={`apx-tour-copy${copyExiting ? ' apx-tour-copy-exit' : ''}`}>
       {item.label?<p className="mt-3 text-xs text-muted">{item.label}</p>:null}
       <h2 id="apx-tour-title" className="mt-4 text-xl font-semibold">{item.title}</h2>{item.body?<p className="mt-2 text-sm leading-6 text-muted">{item.body}</p>:null}
+      {index === tour.length - 1 ? <WorkspaceNavigationSettings name="apx-setup-workspace-navigation" setup /> : null}
       {saveError?<p role="alert" className="mt-3 text-xs text-rose-300">{saveError}</p>:null}
       <div className={`mt-5 ${index === tour.length - 1 ? 'space-y-3' : 'flex items-center justify-between'}`}>{index > 0?<button className={secondaryButton} disabled={isMoving} onClick={()=>void move(index-1)}><ArrowLeft size={15}/>Back</button>:!mandatory?<button className={secondaryButton} onClick={()=>void finish()}>Skip tour</button>:<span className="text-[10px] text-muted">Complete the tour to enter APX.</span>}<div className={`flex gap-2 ${index === tour.length - 1 ? '' : 'justify-end'}`}>{!mandatory && index > 0 && index < tour.length - 1?<button className={secondaryButton} onClick={()=>void finish()}>Skip tour</button>:null}<button className={`${primaryButton}${index === tour.length - 1 ? ' w-full justify-center' : ''}`} disabled={isMoving} onClick={()=>index===tour.length-1?void finish():void move(index+1)}>{index===tour.length-1?'Continue':'Next'}<ArrowRight size={15}/></button></div></div>
       </div>

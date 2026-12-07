@@ -14,6 +14,8 @@ import { StreamViewer } from '../live/components/StreamViewer.tsx'
 import { SCREEN_SHARE_QUALITY_PRESETS, type RemoteScreenShare, type ScreenShareQualityId, type ScreenShareStatus, type ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
 
 type VoiceAccess = { token: string; url: string }
+import { publishWorkspaceActivity } from '../layout/workspaceActivity.ts'
+
 type VoiceStatus = 'idle' | 'connecting' | 'connected'
 export type VoiceMember = { id: string; username: string; display_name: string; avatar_url?: string | null }
 export type VoiceRosterMember = VoiceMember & { speaking: boolean; microphoneEnabled: boolean; deafened: boolean }
@@ -80,6 +82,20 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
   const [screenShareDialogOpen, setScreenShareDialogOpen] = useState(false)
   const [screenShareQuality, setScreenShareQuality] = useState<ScreenShareQualityId>('standard')
   const [screenShareLabel, setScreenShareLabel] = useState('your screen')
+  const activityActions = useRef({ leaveVoice, stopScreenShare })
+  useEffect(() => { activityActions.current = { leaveVoice, stopScreenShare } })
+  const activityKey = communityChannelId ? `community:${communityChannelId}` : `conversation:${conversationId}`
+  useEffect(() => {
+    if (status !== 'connected') return
+    publishWorkspaceActivity(activityKey, { label: 'Voice connected', stop: () => void activityActions.current.leaveVoice() })
+    return () => publishWorkspaceActivity(activityKey, null)
+  }, [activityKey, status])
+  useEffect(() => {
+    if (screenShareStatus !== 'sharing' && screenShareStatus !== 'reconnecting') return
+    const shareKey = `${activityKey}:share`
+    publishWorkspaceActivity(shareKey, { label: 'Sharing screen', stop: () => void activityActions.current.stopScreenShare() })
+    return () => publishWorkspaceActivity(shareKey, null)
+  }, [activityKey, screenShareStatus])
   const [sourcePickerRequest, setSourcePickerRequest] = useState<ScreenSourcePickerRequest | null>(null)
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null)
   const [remoteScreenShares, setRemoteScreenShares] = useState<RemoteScreenShare[]>([])
@@ -193,6 +209,7 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
   }, [applyOutputVolume, outputVolume])
 
   useEffect(() => desktopBridge.capture.onSourcePickerRequest((request) => {
+    if (request.purpose !== 'share') return
     sourcePickerRef.current = request
     setSourcePickerRequest(request)
     setSelectedSourceId(null)

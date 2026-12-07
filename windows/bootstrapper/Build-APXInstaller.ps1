@@ -26,10 +26,16 @@ if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) { throw 
 
 $frameworkRoot = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $frameworkRoot 'csc.exe'
+$referenceArguments = @()
 foreach ($reference in @('PresentationCore.dll', 'PresentationFramework.dll', 'WindowsBase.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll')) {
-  if (-not (Test-Path -LiteralPath (Join-Path $frameworkRoot $reference) -PathType Leaf)) {
+  $referencePath = Join-Path $frameworkRoot $reference
+  if (-not (Test-Path -LiteralPath $referencePath -PathType Leaf)) {
+    $referencePath = Join-Path (Join-Path $frameworkRoot 'WPF') $reference
+  }
+  if (-not (Test-Path -LiteralPath $referencePath -PathType Leaf)) {
     throw ".NET Framework WPF reference is missing: $reference"
   }
+  $referenceArguments += "/reference:$referencePath"
 }
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The built-in .NET Framework C# compiler is unavailable.' }
 
@@ -39,7 +45,14 @@ $fileVersion = "$($versionParts[0]).$($versionParts[1]).$($versionParts[2]).0"
 $assemblyInfoPath = Join-Path $env:TEMP ('APXInstaller-AssemblyInfo-' + [guid]::NewGuid().ToString('N') + '.cs')
 $versionPath = Join-Path $env:TEMP ('APXInstaller-Version-' + [guid]::NewGuid().ToString('N') + '.txt')
 $hashPath = Join-Path $env:TEMP ('APXInstaller-EngineHash-' + [guid]::NewGuid().ToString('N') + '.txt')
-$engineHash = (Get-FileHash -LiteralPath $enginePath -Algorithm SHA256).Hash.ToLowerInvariant()
+$engineStream = [System.IO.File]::OpenRead($enginePath)
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+  $engineHash = [System.BitConverter]::ToString($sha256.ComputeHash($engineStream)).Replace('-', '').ToLowerInvariant()
+} finally {
+  $sha256.Dispose()
+  $engineStream.Dispose()
+}
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($assemblyInfoPath, @"
 using System.Reflection;
@@ -58,11 +71,9 @@ $outputName = [System.IO.Path]::GetFileName($installerPath)
 $arguments = @(
   '/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001',
   "/out:$installerPath", "/win32icon:$iconPath",
-  "/reference:$(Join-Path $frameworkRoot 'PresentationCore.dll')",
-  "/reference:$(Join-Path $frameworkRoot 'PresentationFramework.dll')",
-  "/reference:$(Join-Path $frameworkRoot 'WindowsBase.dll')",
-  "/reference:$(Join-Path $frameworkRoot 'System.Xaml.dll')",
-  "/reference:$(Join-Path $frameworkRoot 'System.Windows.Forms.dll')",
+  $referenceArguments
+)
+$arguments += @(
   "/resource:$enginePath,APXInstaller.Engine",
   "/resource:$markPath,APXInstaller.Mark",
   "/resource:$versionPath,APXInstaller.Version",

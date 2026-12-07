@@ -4,6 +4,16 @@ export type StudioFoundation = 'simple' | 'custom' | 'advanced'
 export type StudioPerformancePreference = 'gameplay-first' | 'balanced' | 'quality-first'
 export type StudioCapturePreference = 'full-session' | 'moments' | 'both'
 
+export const STUDIO_OUTPUT_HEIGHTS = [720, 1080, 1440, 2160] as const
+export const STUDIO_OUTPUT_CODECS = ['auto', 'h264', 'vp8', 'vp9'] as const
+
+export type StudioOutput = {
+  height: typeof STUDIO_OUTPUT_HEIGHTS[number]
+  frameRate: 30 | 60
+  bitrateMbps: number
+  codec: typeof STUDIO_OUTPUT_CODECS[number]
+}
+
 export type StudioSettings = {
   schemaVersion: 1
   onboardingComplete: boolean
@@ -14,6 +24,7 @@ export type StudioSettings = {
   replayDurationSeconds: number
   gameEventPreferences: GameEventPreferences
   recordingsDirectory: string | null
+  output: StudioOutput | null
 }
 
 export type StudioDisplay = {
@@ -36,6 +47,8 @@ export type StudioRecordingFile = {
   durationSeconds: number | null
   highlights: number[]
   eventMarkers?: APXGameEvent[]
+  hasAudio?: boolean
+  localFile?: { mimeType: string; width: number | null; height: number | null; hasAudio?: boolean }
 }
 
 export type StudioSystemInfo = {
@@ -45,6 +58,8 @@ export type StudioSystemInfo = {
   logicalCores: number | null
   memoryTotalBytes: number | null
   memoryAvailableBytes: number | null
+  hardwareVideoEncoding: boolean
+  appCpuPercent?: number
   displays: StudioDisplay[]
 }
 
@@ -59,7 +74,7 @@ export type StudioStorageInfo = {
 
 export type StudioRuntime = {
   engineAvailable: boolean
-  captureMethod: 'native' | 'browser' | 'unavailable'
+  captureMethod: 'desktop' | 'unavailable'
   recordingState: 'idle' | 'recording' | 'buffering' | 'paused' | 'stopping'
   activeRecordingId: string | null
   activeElapsedSeconds: number
@@ -69,6 +84,13 @@ export type StudioRuntime = {
   sourceWidth: number | null
   sourceHeight: number | null
   audioGain: number
+  microphoneGain: number
+  microphoneDevice: string
+  microphoneActive: boolean
+  microphoneMonitoring: boolean
+  bytesWritten: number
+  activeCaptureMode: StudioCapturePreference | null
+  captureError: string | null
   canSaveReplay: boolean
   mimeType: string | null
   reason: string
@@ -92,6 +114,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   replayDurationSeconds: 60,
   gameEventPreferences: {},
   recordingsDirectory: null,
+  output: null,
 }
 
 export const STUDIO_REPLAY_DURATIONS = [15, 30, 45, 60, 90, 120, 180, 300, 600] as const

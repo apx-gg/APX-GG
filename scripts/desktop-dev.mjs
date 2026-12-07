@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { mkdir, copyFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import electronPath from 'electron'
+import { buildWindowStyle } from './build-window-style.mjs'
 
 const host = '127.0.0.1'
 const preferredPort = 5173
@@ -24,6 +25,7 @@ async function availablePort(startPort) {
 
 try {
   await mkdir('electron-dist', { recursive: true })
+  buildWindowStyle()
   for (const [entryPoint, outfile] of [
     ['electron/main.ts', 'electron-dist/main.cjs'],
     ['electron/preload.ts', 'electron-dist/preload.cjs'],

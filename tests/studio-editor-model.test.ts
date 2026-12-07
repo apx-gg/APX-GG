@@ -1,12 +1,58 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addAssetClip, addTextClip, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, fitMediaInFrame, moveClips, normalizeOutputDimension, projectDuration, removeClip, splitClip } from '../src/studio/editorModel.ts'
+import { addAssetClip, addTextClip, assetFromRecording, audioPeakEnvelope, clipsInTimelineWindow, clipDuration, createEditorProject, duplicateClip, duplicateProject, exportResolutionWarning, fitMediaInFrame, moveClips, normalizeOutputDimension, projectDuration, rearrangeClips, removeClip, removeClips, splitClip, toggleClipLink, trimClips } from '../src/studio/editorModel.ts'
 import type { EditorAsset } from '../src/studio/editorTypes.ts'
+import { activeClipAt, canReuseVideoAudio, crossfadeProgress, timelineCrossfade } from '../src/studio/editorRender.ts'
 
 const asset: EditorAsset = {
   id: 'recording-1', source: 'studio-recording', recordingId: 'recording-1', name: 'round.webm', kind: 'video', mimeType: 'video/webm',
   sizeBytes: 1024, durationSeconds: 60, width: 1920, height: 1080, modifiedAt: '2026-12-05T00:00:00.000Z', highlights: [34],
 }
+
+test('inserted video can carry linked source audio through edits without copying media', () => {
+  const project = createEditorProject('Linked source audio', asset, true)
+  const visual = project.tracks.find((track) => track.kind === 'video')!.clips[0]
+  const track = project.tracks.find((item) => item.kind === 'clip-audio')!
+  const audible = track.clips[0]
+  assert.equal(visual.assetId, audible.assetId)
+  assert.equal(visual.linkId, audible.linkId)
+  assert.equal(canReuseVideoAudio(visual, audible), true)
+  const split = splitClip(project, visual.id, 18)
+  const editedAudio = split.tracks.find((item) => item.id === track.id)!.clips
+  assert.equal(editedAudio[0].sourceEndSeconds, 18)
+  assert.equal(editedAudio[1].positionSeconds, 18)
+  const duplicated = duplicateClip(project, visual.id)
+  assert.equal(duplicated.tracks.find((item) => item.id === track.id)!.clips.length, 2)
+  assert.equal(duplicated.assets.length, 1)
+  const silent = createEditorProject('Silent source', { ...asset, hasAudio: false }, true)
+  assert.equal(silent.tracks.some((item) => item.kind === 'clip-audio'), false)
+})
+
+test('partial overlaps crossfade, while adjacent clips stay cuts', () => {
+  const project = createEditorProject('Overlap', asset)
+  const overlapping = addAssetClip(project, asset.id, 59)
+  const track = overlapping.tracks.find((item) => item.kind === 'video')!
+  const fade = timelineCrossfade(overlapping, track, activeClipAt(overlapping, track, 59.5), 59.5)!
+  assert.equal(fade.outgoing.id, track.clips[0].id)
+  assert.equal(crossfadeProgress(fade, 59.5), .5)
+  assert.equal(timelineCrossfade(overlapping, track, activeClipAt(overlapping, track, 60), 60), null)
+  const adjacent = addAssetClip(project, asset.id, 60)
+  const adjacentTrack = adjacent.tracks.find((item) => item.kind === 'video')!
+  assert.equal(timelineCrossfade(adjacent, adjacentTrack, activeClipAt(adjacent, adjacentTrack, 60), 60), null)
+})
+
+test('large library imports open in projects as local file references', () => {
+  const media = assetFromRecording({
+    id: 'local-clip', name: 'Gameplay', extension: 'MP4', sizeBytes: 30 * 1024 ** 3,
+    modifiedAt: asset.modifiedAt, status: 'ready', durationSeconds: 7260, highlights: [],
+    localFile: { mimeType: 'video/mp4', width: 2560, height: 1440 },
+  })
+  assert.equal(media.source, 'local-file')
+  assert.equal(media.recordingId, null)
+  assert.equal(media.sizeBytes, 30 * 1024 ** 3)
+  assert.equal(media.width, 2560)
+  assert.equal(projectDuration(createEditorProject('Large clip', media)), 7260)
+})
 
 test('project timeline edits preserve source references and split clips non-destructively', () => {
   const original = createEditorProject('Round review', asset)
@@ -21,6 +67,47 @@ test('project timeline edits preserve source references and split clips non-dest
   assert.equal(clipDuration(split, parts[1]), 42)
   assert.equal(original.tracks.find((track) => track.kind === 'video')!.clips.length, 1)
   assert.equal(split.assets[0].recordingId, 'recording-1')
+})
+
+test('linked audio and video split on the same project frame, including a one-frame clip', () => {
+  const source = createEditorProject('Linked tracks', asset)
+  const audio = { ...asset, id: 'audio', kind: 'audio' as const, width: null, height: null }
+  const project = addAssetClip({ ...source, assets: [...source.assets, audio] }, audio.id, 0)
+  const videoId = project.tracks[1].clips[0].id
+  const audioId = project.tracks[2].clips[0].id
+  const linked = toggleClipLink(project, [videoId, audioId])
+  const split = splitClip(linked, videoId, .02)
+  const [, video, sound] = split.tracks
+  assert.equal(video.clips[0].sourceEndSeconds, 1 / 60)
+  assert.equal(sound.clips[0].sourceEndSeconds, 1 / 60)
+  assert.equal(video.clips[1].linkId, sound.clips[1].linkId)
+  assert.notEqual(video.clips[0].linkId, video.clips[1].linkId)
+  const removed = removeClips(split, [videoId, audioId], true)
+  assert.equal(removed.tracks[1].clips[0].positionSeconds, 0)
+  assert.equal(removed.tracks[2].clips[0].positionSeconds, 0)
+  assert.equal(removed.assets, project.assets)
+})
+
+test('trimming clamps at source bounds and the timeline origin without changing the original', () => {
+  const source = createEditorProject('Trim', asset)
+  const clipId = source.tracks[1].clips[0].id
+  const shortened = trimClips(source, clipId, 'start', 1.012)
+  assert.equal(shortened.tracks[1].clips[0].sourceStartSeconds, 61 / 60)
+  assert.equal(shortened.tracks[1].clips[0].positionSeconds, 61 / 60)
+  const trimmed = trimClips(shortened, clipId, 'end', -10)
+  assert.equal(trimmed.tracks[1].clips[0].sourceEndSeconds, 50)
+  const restored = trimClips(trimmed, clipId, 'end', 20)
+  assert.equal(restored.tracks[1].clips[0].sourceEndSeconds, 60)
+  assert.equal(trimClips(restored, clipId, 'start', -10).tracks[1].clips[0].positionSeconds, 0)
+  assert.equal(source.tracks[1].clips[0].sourceStartSeconds, 0)
+})
+
+test('dropping onto another video rearranges their order without burying either clip', () => {
+  const first = createEditorProject('Order', asset)
+  const project = addAssetClip(first, asset.id, 60)
+  const [a, b] = project.tracks[1].clips
+  const rearranged = rearrangeClips(project, [a.id], 62, [], 0)
+  assert.deepEqual(rearranged.tracks[1].clips.map((clip) => [clip.id, clip.positionSeconds]), [[b.id, 0], [a.id, 60]])
 })
 
 test('moving and ripple deleting clips adjust timeline positions across tracks', () => {
