@@ -623,7 +623,7 @@ function DownloadPage() {
         <span className="public-download-security-icon"><ShieldAlert size={19} aria-hidden="true" /></span>
         <div>
           <p className="public-eyebrow">UNSIGNED · BETA TESTING ONLY · WINDOWS X64</p>
-          <h2 id="public-windows-beta-heading">APX Studio Editor {APX_DESKTOP_DOWNLOADS.windowsBeta.version}</h2>
+          <h2 id="public-windows-beta-heading">APX Desktop {APX_DESKTOP_DOWNLOADS.windowsBeta.version}</h2>
           <p>This installer uses Compatibility capture. Native Experimental capture is available in development builds only.</p>
           <p>Sign in to GitHub with an account that has access to the APX repository. Keep Windows security protections enabled.</p>
           <a className="public-button public-button-secondary" href={APX_DESKTOP_DOWNLOADS.windowsBeta.installerUrl} rel="noreferrer">Download unsigned Windows beta <ArrowDownToLine size={16} aria-hidden="true" /></a>
