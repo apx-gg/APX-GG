@@ -386,3 +386,19 @@ Optimization Lab supports local competitive reports for closed APX versus eleven
 ## RIG-PROD-001 · 2026-12-14 · Public beta on hold
 
 [My Rig V1 readiness report](rig-v1-production-readiness.md) covers the VRAM fix, telemetry handoff and cleanup, Lab refresh, dashboard and accessibility fixes, artwork validation, walkthrough and local evidence checklist. 312 tests passed, zero skipped or failed. Desktop check, frontend production build, Electron bundle and isolated navigation passed across 13 Simple and 23 Advanced routes. Restart preserved preferences and Rig owners returned to zero. The control census is partial interaction coverage. Physical gameplay, resource, restoration, device lifecycle, protected workload and packaged-build evidence remain open. Tuning and stress testing locked. No release.
+
+## APX-INT-001 · 2026-12-14 · Intelligence Foundation
+
+[Intel tracker and deployment guide](apx-intel-implementation-tracker.md). Existing /intel placeholder replaced with a lazy personalized feed and authorized source management. Added a shared 15-game registry, protected Supabase migration, Steam worker and scheduler template. Local live validation wrote 160 records from eight feeds to a temporary database. Seven other games have reference links only. 319/319 regression tests, desktop type-check, frontend build and Electron bundle passed. Hosted integration and authenticated UI validation remain pending. No deployment, AI processing, publication or release.
+
+## APX-INT-002 · 2026-12-15 · Patch Intelligence
+
+[Implementation report and deployment checklist](apx-intel-patch-intelligence.md). Revision-scoped private evidence, deterministic extraction, constrained provider and independent verification contracts, cost controls, manual publication, reader details and staff review added. 329/329 tests passed including all 319 previous tests. Desktop type-check and both builds passed. Local database and simulated providers only. Processing and live permissions default off. Hosted migrations, schedulers, signed-in validation, seven additional source adapters and live AI validation remain pending. No deployment or release.
+
+## APX-INT-002A · 2026-12-15 · Source integrity audit
+
+[Requirements, adversarial results and rollout prerequisites](apx-intel-source-integrity.md). Reused the Intel pipeline and added reviewed source bindings, revision-specific citations, evidence inspection, release scope, dispute and correction controls, and publication and notification eligibility checks. All 329 prior tests and ten new tests passed across eleven scenarios. Isolated Electron evidence fixture, desktop check, frontend and Electron builds passed. Scope, contradiction and malicious-input detection remain bounded. Hosted validation and live model accuracy are pending. No deployment, paid AI, publication or release.
+
+## APX-INT-003 · 2026-12-15 · Personalized Intelligence Engine
+
+[Implementation, limits and validation](apx-intel-personalization.md). Added private per-game profiles, deterministic ranking with explanations, customizable For You sections, local-day briefings, cited personal perspectives, three reading depths, explicit feedback, resource-aware in-app reminders and revision invalidation. 348/348 regression tests passed, preserving all 339 baseline cases. Desktop check, frontend production build, Electron bundle and isolated UI fixture passed. Delivery is in Intel only. Hosted account, Realtime, source coverage and protected workload checks remain pending. No paid AI, deployment, publication or release.

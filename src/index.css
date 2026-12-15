@@ -1331,3 +1331,9 @@ html[data-apx-background]:not([data-apx-background='apx']) .apx-studio-active .a
 }
 
 html[data-apx-reduced-motion="true"] :is(.animate-pulse,.animate-bounce,.apx-surfing-mark,.apx-surfing-mark *,[class*="animate-spin"]) { animation-play-state: paused !important; }
+
+html:is([data-apx-reduced-motion="true"], [data-apx-motion="reduced"], [data-apx-motion="off"], [data-apx-material="performance"]) .apx-intel button {
+  transition: none;
+  transform: none;
+}
+.apx-intel[data-quiet="true"] button { transition: none; transform: none; animation: none; }

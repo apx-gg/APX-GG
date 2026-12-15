@@ -1,0 +1,2 @@
+# Trusted server with scoped environment and Node 22.18+. Replace path before installation.
+*/10 * * * * cd /srv/apx && node scripts/intel/ingest.mjs

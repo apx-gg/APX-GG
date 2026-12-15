@@ -38,7 +38,8 @@ export function AppShell() {
   const preference = useNavigationMode(userId)
   const mode = home && preference === 'focus-mode' ? 'normal' : preference
   const immersive = !home && mode !== 'normal'
-  const retain = navigation.some((item) => item.to === workspace)
+  // Release account-specific Intel caches and abort reads when leaving the feed.
+  const retain = workspace !== '/intel' && navigation.some((item) => item.to === workspace)
   const entry = { location, navigationType, outlet }
   const [visited, setVisited] = useState(() => new Map<string, typeof entry>())
   if (!studioActive && retain && visited.get(workspace)?.location !== location) {
