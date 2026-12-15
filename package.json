@@ -1,8 +1,8 @@
 {
   "name": "apx-gg",
   "private": true,
-  "version": "0.3.1",
-  "desktopVersion": "0.3.1",
+  "version": "0.3.2-beta.1",
+  "desktopVersion": "0.3.2-beta.1",
   "type": "module",
   "main": "electron-dist/main.cjs",
   "scripts": {
@@ -11,6 +11,7 @@
     "lint": "oxlint",
     "test:clips": "node --experimental-strip-types --test tests/clip-upload.test.ts",
     "test:overlay": "node --experimental-strip-types --test tests/overlay-settings.test.ts",
+    "test:studio-output": "node tests/run-studio-output-verification.mjs",
     "test:roadmap": "node --experimental-strip-types --test tests/roadmap.test.ts",
     "preview": "vite preview",
     "desktop:dev": "node scripts/desktop-dev.mjs",
@@ -21,11 +22,14 @@
     "desktop:package:win": "node scripts/package-windows.mjs development",
     "desktop:package:win:production": "node scripts/package-windows.mjs production",
     "test:windows-release": "node --experimental-strip-types --test tests/windows-release.test.ts",
-    "test:windows-installer": "node --experimental-strip-types --test tests/windows-installer.test.ts"
+    "test:windows-installer": "node --experimental-strip-types --test tests/windows-installer.test.ts",
+    "test:windows-update-assets": "node --test tests/windows-update-assets.test.mjs",
+    "test:updates": "node --experimental-strip-types --test tests/updates.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/vite": "^4.3.5",
+    "electron-updater": "^6.8.11",
     "livekit-client": "^2.25.0",
     "lucide-react": "^1.83.0",
     "react": "^19.3.1",

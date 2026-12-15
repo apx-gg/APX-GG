@@ -1,4 +1,8 @@
+import {guardDefaults} from '../rig/frameGuard.ts'
 import type { APXGameEvent, GameEventPreferences } from './gameEvents.ts'
+import type { RigHardwareDetails } from '../rig/hardwareInventory.ts'
+import type { RigProcessInfo } from '../rig/processes.ts'
+import type { RigWindowsMetrics } from '../rig/windowsTelemetry.ts'
 
 export type StudioFoundation = 'simple' | 'custom' | 'advanced'
 export type StudioPerformancePreference = 'gameplay-first' | 'balanced' | 'quality-first'
@@ -8,6 +12,8 @@ export type StudioNativeAudio = 'none' | 'system' | 'mic' | 'system+mic'
 export type StudioAudioEndpoint = { id: string; name: string; direction: 'input' | 'output'; multimediaDefault: boolean; communicationsDefault: boolean }
 export type StudioNativeTelemetry = {
   submitted: number
+  captureFps: number | null
+  encodedFps: number | null
   repeatedFrames: number
   poolDrops: number
   rateLimited: number
@@ -63,7 +69,40 @@ export type StudioSettings = {
   nativeOutputDevice: string | null
   nativeRemux: boolean
   gameplayMode: boolean
+  rigInterfaceMode: RigInterfaceMode
+  rigAdvancedLayout: RigAdvancedLayout
+  rigGraphHistorySeconds: RigGraphHistorySeconds
+  rigVisibleGraphs: RigGraphMetric[]
+  rigGraphUpdateSeconds: RigGraphUpdateSeconds
+  rigGraphOrder: RigGraphMetric[]
+  rigGraphColors: Partial<Record<RigGraphMetric, string>>
+  rigDashboardDensity: RigDashboardDensity
+  rigDashboardOrder: string[]
+  rigCardSizes: Record<string, RigCardSize>
+  rigTemperatureUnit: RigTemperatureUnit
+  rigShowGrid: boolean
+  rigShowTooltips: boolean
+  rigBackgroundMonitoring: boolean
+  rigGuard: import('../rig/frameGuard.js').GuardSettings
+  rigPerformanceTarget: import('../rig/targets.js').Target
+  rigPerformanceDisplayId: string | null
+  rigAutoEvidenceCollection: boolean
+  rigPerformanceGoal: RigPerformanceGoal
+  rigDismissedRecommendations: string[]
+  rigIntentionalRecommendations: string[]
+  rigGameProfiles: import('../rig/gameProfiles.js').RigGameProfile[]
+  rigGameDiscovery: import('../rig/gameDiscoverySettings.js').RigGameDiscoverySettings
 }
+
+export type RigInterfaceMode = 'simple' | 'advanced'
+export type RigAdvancedLayout = 'dashboard' | 'live-graphs' | 'hybrid'
+export type RigGraphHistorySeconds = 30 | 60 | 300 | 900
+export type RigGraphMetric = 'cpu' | 'memory' | 'gpu' | 'vram' | 'encoder' | 'temperature' | 'disk' | 'network'
+export type RigGraphUpdateSeconds = 1 | 2 | 5
+export type RigDashboardDensity = 'compact' | 'comfortable'
+export type RigCardSize = 'small' | 'wide'
+export type RigTemperatureUnit = 'celsius' | 'fahrenheit'
+export type RigPerformanceGoal = 'competitive' | 'casual' | 'balanced' | 'visual-quality' | 'gaming-recording' | 'content-creation' | 'battery-efficiency' | 'custom'
 
 export type StudioDisplay = {
   id: string
@@ -111,11 +150,15 @@ export type StudioSystemInfo = {
   physicalCores?: number | null
   maxClockMHz?: number | null
   systemCpuPercent?: number | null
+  perCoreCpuPercent?: number[]
   appMemoryBytes?: number | null
   gpuAdapters?: { name: string; driver: string | null }[]
   volumes?: { mount: string; label: string | null; type: string; totalBytes: number; availableBytes: number }[]
   audioEndpoints?: Omit<StudioAudioEndpoint, 'id'>[]
   hardwareInventoryReadAt?: number | null
+  hardwareDetails?: RigHardwareDetails
+  rigTelemetry?: RigWindowsMetrics & { stale: boolean; windowsCountersAvailable: boolean; nvidiaSmiAvailable: boolean;
+    windowsSampleIntervalMs: number | null; nvidiaSampleIntervalMs: number | null; windowsCollectorCpuPercent: number | null }
 }
 
 export type StudioEncoderVerification = {
@@ -126,15 +169,26 @@ export type StudioEncoderVerification = {
 }
 
 export type StudioRigSnapshot = Pick<StudioSnapshot, 'system' | 'storage' | 'settings'> & {
+  gameBoost?: import('../rig/gameBoost.ts').RigGameBoostSnapshot
+  systemConfiguration?: import('../rig/systemAudit.ts').SystemConfigurationSnapshot | null
   nativeEncoder: StudioEncoderVerification | null
   canCalibrate: boolean
   workloads: string[]
   captureBusy: boolean
   nativeTelemetry: StudioNativeTelemetry | null
   configurationHistory: StudioConfigurationChange[]
+  resourceHistory?: { at: number; cpuPercent: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null;
+    gpuPercent?: number | null; vramUsedBytes?: number | null; vramTotalBytes?: number | null; encoderPercent?: number | null;
+    gpuTemperatureC?: number | null; gpuTemperatureLimitC?: number | null; thermalThrottle?: boolean | null; powerThrottle?: boolean | null;
+    gpuClockMHz?: number | null; gpuPowerWatts?: number | null; cpuCorePercent?: number[];
+    diskReadBytesPerSecond?: number | null; diskWriteBytesPerSecond?: number | null;
+    diskActivePercent?: number | null; networkReceiveBytesPerSecond?: number | null; networkSendBytesPerSecond?: number | null }[]
+  processMonitor?: { available: boolean; stale: boolean; sampledAt: number | null; processes: RigProcessInfo[]; truncated: boolean; unavailableReason: string | null }
+  benchmarkResult?: RigStorageBenchmarkResult | null
 }
 
 export type StudioRigConfiguration = Pick<StudioSettings, 'performancePreference' | 'output' | 'gameplayMode'>
+export type RigStorageBenchmarkResult = { sizeBytes: number; writeMegabytesPerSecond: number | null; readMegabytesPerSecond: number | null; durationMilliseconds: number }
 export type StudioConfigurationChange = {
   at: number
   reason: 'manual' | 'recommendation' | 'restore'
@@ -158,6 +212,12 @@ export type StudioRuntime = {
   nativeAvailable?: boolean
   nativeStarting?: boolean
   nativeTelemetry?: StudioNativeTelemetry | null
+  compatibilityTelemetry?: {
+    captureFps: number | null
+    compositionFps: number | null
+    captureFrameDrops: number
+    compositionRenderCostMs: number | null
+  } | null
   nativeReplayShortcut?: boolean | null
   engineAvailable: boolean
   captureMethod: 'desktop' | 'unavailable'
@@ -173,6 +233,8 @@ export type StudioRuntime = {
   audioGain: number
   microphoneGain: number
   microphoneDevice: string
+  microphoneInputs: { id: string; label: string; volume: number; muted: boolean }[]
+  microphoneWarning?: string | null
   microphoneActive: boolean
   microphoneMonitoring: boolean
   bytesWritten: number
@@ -210,6 +272,29 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   nativeInputDevice: null,
   nativeOutputDevice: null,
   nativeRemux: false,
+  rigInterfaceMode: 'simple',
+  rigAdvancedLayout: 'dashboard',
+  rigGraphHistorySeconds: 60,
+  rigVisibleGraphs: ['cpu', 'memory'],
+  rigGraphUpdateSeconds: 1,
+  rigGraphOrder: ['cpu', 'memory', 'gpu', 'vram', 'encoder', 'temperature', 'disk', 'network'],
+  rigGraphColors: { cpu: '#dc143c', memory: '#7ea7ff', gpu: '#ef4444', vram: '#a78bfa', encoder: '#f59e0b', temperature: '#fb7185', disk: '#38bdf8', network: '#34d399' },
+  rigDashboardDensity: 'comfortable',
+  rigDashboardOrder: ['processor', 'graphics', 'memory', 'storage', 'studio', 'configuration', 'thermals'],
+  rigCardSizes: {},
+  rigTemperatureUnit: 'celsius',
+  rigShowGrid: true,
+  rigShowTooltips: true,
+  rigBackgroundMonitoring: false,
+  rigGuard: guardDefaults,
+  rigPerformanceTarget: 'uncapped',
+  rigPerformanceDisplayId: null,
+  rigAutoEvidenceCollection: true,
+  rigPerformanceGoal: 'balanced',
+  rigDismissedRecommendations: [],
+  rigIntentionalRecommendations: [],
+  rigGameProfiles: [],
+  rigGameDiscovery: {automaticQuickScan:false,startupRefresh:false,liveNotifications:false,enabledLaunchers:['steam','epic'],libraryLocations:[],excludedDirectories:[],ignoredGameIds:[],maximumDirectories:3000,maximumDepth:5},
 }
 
 export const STUDIO_REPLAY_DURATIONS = [15, 30, 45, 60, 90, 120, 180, 300, 600] as const

@@ -210,7 +210,7 @@ export function OverlaySettingsPanel({ section = 'overlay' }: { section?: 'overl
                 <div className="flex gap-2"><button type="button" disabled={saving} onClick={() => updateShortcut(id, { accelerator: '', enabled: false })}>Clear</button>
                   <button type="button" disabled={saving} onClick={() => updateShortcut(id, DEFAULT_OVERLAY_SETTINGS.shortcuts[id])}>Reset</button></div>
                 <label className="flex items-center gap-1.5 text-[10px] text-muted"><input type="checkbox" checked={settings.shortcuts[id].enabled} disabled={saving} onChange={(event) => updateShortcut(id, { enabled: event.currentTarget.checked })} />Enabled</label>
-                <p className={`text-[10px] sm:col-span-3 ${status?.registered ? 'text-emerald-200' : settings.shortcuts[id].enabled ? 'text-amber-200' : 'text-muted'}`}>{status?.registered ? `${status.accelerator} is active` : settings.shortcuts[id].enabled ? `${settings.shortcuts[id].accelerator || 'No shortcut'} is not registered` : 'Disabled'}</p>
+                <p className={`text-[10px] sm:col-span-3 ${status?.registered ? 'text-emerald-200' : settings.shortcuts[id].enabled ? 'text-amber-200' : 'text-muted'}`}>{status?.registered ? `${status.accelerator} is active` : settings.shortcuts[id].enabled ? `${settings.shortcuts[id].accelerator || 'No shortcut'} is unavailable. Close any duplicate APX instance or choose a different shortcut here.` : 'Disabled'}</p>
               </div>
             })}</div>
           </div>

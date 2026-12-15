@@ -5,6 +5,7 @@ import type { GameId } from '../types/index.ts'
 import { StudioCaptureMixer } from './studioCaptureMixer.ts'
 import { StudioCaptureComposition } from './studioCaptureComposition.ts'
 import { baseVideoLayer, needsComposition, type CaptureLayer } from './studioScenes.ts'
+import { releaseUnusedResources, sceneResourceIds, sharePendingInitialization } from './studioSceneResources.ts'
 import { withRecordedWebmDuration } from './webmDuration.ts'
 import type { ApxDesktopBridge } from '../../electron/preload.js'
 import type { OverlayEvent } from '../overlay/events.ts'
@@ -94,13 +95,30 @@ let selectedStream: MediaStream | null = null
 const mixer = new StudioCaptureMixer()
 let sceneLayers: readonly CaptureLayer[] = [baseVideoLayer]
 let selectedComposition: StudioCaptureComposition | null = null
+const sceneCameras = new Map<string, HTMLVideoElement>()
+const getSceneCamera = (id: string) => sceneCameras.get(id)
+const pendingSceneCameras = new Map<string, Promise<MediaTrackSettings>>()
+const sceneCaptures = new Map<string, HTMLVideoElement>()
+const getSceneCapture = (id: string) => sceneCaptures.get(id)
 let previewVisible = false
 let audioGainValue = 1
 let microphoneGain = 1
 let microphoneDevice = ''
+let microphoneWarning: string | null = null
 const audioGainKey = 'apx-studio-audio-gain-v1'
 const microphoneGainKey = 'apx-studio-microphone-gain-v1'
 const microphoneDeviceKey = 'apx-studio-microphone-device-v1'
+const microphoneMixKey = 'apx-studio-microphone-mix-v1:'
+
+function readMicrophoneMix(deviceId: string) {
+  try {
+    const settings = JSON.parse(localStorage.getItem(microphoneMixKey + deviceId) ?? 'null')
+    if (settings && typeof settings.volume === 'number' && Number.isFinite(settings.volume)) {
+      return { volume: Math.max(0, Math.min(2, settings.volume)), muted: settings.muted === true }
+    }
+  } catch { /* Use normal gain when preferences cannot be read. */ }
+  return { volume: 1, muted: false }
+}
 
 function currentSource() {
   return activeCapture?.sourceStream ?? selectedStream
@@ -122,6 +140,17 @@ async function stopSelectedSource() {
   stream?.getTracks().forEach((track) => track.stop())
   selectedComposition?.close()
   selectedComposition = null
+  for (const [id, camera] of sceneCameras) {
+    const media = camera.srcObject as MediaStream | null
+    media?.getTracks().forEach((track) => track.stop())
+    camera.srcObject = null
+    sceneCameras.delete(id)
+  }
+  for (const [id, capture] of sceneCaptures) {
+    ;(capture.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop())
+    capture.srcObject = null
+    sceneCaptures.delete(id)
+  }
   mixer.clearSystem()
   notifyStudioChanged()
 }
@@ -390,9 +419,12 @@ export const desktopRecorder = {
         audioGain: audioGainValue,
         microphoneGain,
         microphoneDevice,
+        microphoneInputs: mixer.microphoneInputs,
+        microphoneWarning,
         microphoneActive: mixer.microphoneActive,
         microphoneMonitoring: mixer.monitoring,
         bytesWritten: activeCapture?.bytesWritten ?? 0,
+        compatibilityTelemetry: selectedComposition?.telemetry() ?? null,
         activeCaptureMode: activeCapture?.mode ?? null,
         captureError: activeCapture?.failure ?? null,
         canSaveReplay: Boolean(activeCapture && activeCapture.mode !== 'full-session' && activeCapture.chunkCount
@@ -413,26 +445,30 @@ export const desktopRecorder = {
     if (!supportsDesktopCapture()) throw new Error('Studio display capture requires APX Desktop.')
     const stream = selectedStream
     if (!stream?.active) throw new Error('Choose a display or window before recording.')
+    if (!sceneLayers.some((layer) => layer.visible && (layer.opacity ?? 100) > 0)) throw new Error('Show a source in the scene before recording.')
+    // A failed secondary source is omitted by the compositor; it must not block or end recording.
+    await selectedComposition?.prepareImages()
+    if (stream !== selectedStream || activeCapture) throw new Error('The capture source changed before recording could start.')
     const videoTrack = stream.getVideoTracks()[0]
     const previewConstraints = videoTrack.getConstraints()
     const { width = 1920, height = 1080 } = videoTrack.getSettings()
     const output = settings.output ?? recommendStudioOutput(system, settings.performancePreference, { width, height })
+    const automaticCodecs = system.hardwareVideoEncoding ? ['h264', 'vp8', 'vp9'] as const : ['vp8', 'vp9', 'h264'] as const
+    const codecs = output.codec === 'auto' ? automaticCodecs : [output.codec]
+    const codec = codecs.find(supportsRecordingCodec)
+    const mimeType = codec ? videoTypes[codec] : undefined
+    if (!mimeType && output.codec !== 'auto') throw new Error('The selected codec is unavailable. Choose Automatic or another codec in Output.')
     const scale = Math.min(1, output.height / Math.min(width, height))
     await videoTrack.applyConstraints({
       width: { max: Math.max(2, Math.floor(width * scale / 2) * 2) },
       height: { max: Math.max(2, Math.floor(height * scale / 2) * 2) },
       frameRate: { ideal: output.frameRate, max: output.frameRate },
     })
-    if (voiceLabels && !selectedComposition) selectedComposition = new StudioCaptureComposition(stream, sceneLayers)
+    if (voiceLabels && !selectedComposition) selectedComposition = new StudioCaptureComposition(stream, sceneLayers, getSceneCamera, getSceneCapture)
     if (selectedComposition) selectedComposition.voiceLabels = voiceLabels
     selectedComposition?.configure(videoTrack.getSettings(), output.frameRate)
     selectedComposition?.setActive(true)
     const recordingStream = new MediaStream([...(selectedComposition?.stream.getVideoTracks() ?? stream.getVideoTracks()), ...mixer.recordingTracks])
-    const automaticCodecs = system.hardwareVideoEncoding ? ['h264', 'vp8', 'vp9'] as const : ['vp8', 'vp9', 'h264'] as const
-    const codecs = output.codec === 'auto' ? automaticCodecs : [output.codec]
-    const codec = codecs.find(supportsRecordingCodec)
-    const mimeType = codec ? videoTypes[codec] : undefined
-    if (!mimeType && output.codec !== 'auto') throw new Error('The selected codec is unavailable. Choose Automatic or another codec in Output.')
     let recorder: MediaRecorder
     try {
       recorder = new MediaRecorder(recordingStream, { mimeType, videoBitsPerSecond: output.bitrateMbps * 1_000_000, audioBitsPerSecond: 192_000 })
@@ -577,7 +613,14 @@ export const desktopRecorder = {
   },
 
   setSceneLayers(layers: readonly CaptureLayer[]) {
-    if (activeCapture) return
+    if (activeCapture) {
+      if (selectedComposition && layers.length === sceneLayers.length
+        && layers.every((layer, index) => layer.id === sceneLayers[index].id && layer.kind === sceneLayers[index].kind)) {
+        sceneLayers = layers
+        selectedComposition.layers = layers
+      }
+      return
+    }
     sceneLayers = layers
     if (!selectedStream || !needsComposition(layers)) {
       if (!selectedComposition) return
@@ -586,10 +629,125 @@ export const desktopRecorder = {
       notifyStudioChanged()
     } else if (selectedComposition) selectedComposition.layers = layers
     else {
-      selectedComposition = new StudioCaptureComposition(selectedStream, layers)
+      selectedComposition = new StudioCaptureComposition(selectedStream, layers, getSceneCamera, getSceneCapture)
       selectedComposition.setActive(previewVisible)
       notifyStudioChanged()
     }
+  },
+
+  isSceneComposed() {
+    return selectedComposition !== null
+  },
+
+  async connectSceneCamera(deviceId: string) {
+    if (activeCapture) throw new Error('Stop recording before connecting a camera.')
+    const selectedDeviceId = deviceId || (await navigator.mediaDevices.enumerateDevices().catch(() => []))
+      .find((device) => device.kind === 'videoinput')?.deviceId || ''
+    return sharePendingInitialization(selectedDeviceId, pendingSceneCameras, async () => {
+      const previous = sceneCameras.get(selectedDeviceId)
+      const currentTrack = (previous?.srcObject as MediaStream | null)?.getVideoTracks()[0]
+      if (currentTrack?.readyState === 'live') return currentTrack.getSettings()
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : true,
+        audio: false,
+      })
+      const track = stream.getVideoTracks()[0]
+      if (!track || selectedStream === null || activeCapture) {
+        stream.getTracks().forEach((item) => item.stop())
+        throw new Error('Select a primary capture source before connecting a camera.')
+      }
+      const video = document.createElement('video')
+      video.muted = true
+      video.playsInline = true
+      video.srcObject = stream
+      try { await video.play() }
+      catch (error) {
+        stream.getTracks().forEach((item) => item.stop())
+        video.srcObject = null
+        throw error instanceof Error ? error : new Error('The selected camera could not start.')
+      }
+      if (track.readyState !== 'live') {
+        stream.getTracks().forEach((item) => item.stop())
+        video.srcObject = null
+        throw new Error('The selected camera disconnected during setup.')
+      }
+      const id = track.getSettings().deviceId || deviceId
+      const existing = sceneCameras.get(id)
+      if (existing) {
+        stream.getTracks().forEach((item) => item.stop())
+        return (existing.srcObject as MediaStream).getVideoTracks()[0].getSettings()
+      }
+      sceneCameras.set(id, video)
+      track.addEventListener('ended', () => {
+        if (sceneCameras.get(id) !== video) return
+        sceneCameras.delete(id)
+        video.srcObject = null
+        notifyStudioChanged()
+      }, { once: true })
+      notifyStudioChanged()
+      return { ...track.getSettings(), deviceId: id }
+    })
+  },
+
+  async addSceneCapture(captureId: string) {
+    if (activeCapture) throw new Error('Stop recording before adding a display or window capture.')
+    if (!selectedStream) throw new Error('Choose a primary capture source first.')
+    if (sceneCaptures.has(captureId)) throw new Error('This capture source is already connected.')
+    let stream: MediaStream | null = null
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      const track = stream.getVideoTracks()[0]
+      if (!track || track.readyState !== 'live') throw new Error('The selected display or window is unavailable.')
+      track.contentHint = 'motion'
+      await track.applyConstraints({ frameRate: { ideal: 60, max: 60 } }).catch(() => undefined)
+      const video = document.createElement('video')
+      video.muted = true
+      video.playsInline = true
+      video.srcObject = stream
+      await video.play()
+      if (track.readyState !== 'live') throw new Error('The selected display or window closed during setup.')
+      sceneCaptures.set(captureId, video)
+      track.addEventListener('ended', () => {
+        if (sceneCaptures.get(captureId) !== video) return
+        sceneCaptures.delete(captureId)
+        video.pause()
+        video.srcObject = null
+        notifyStudioChanged()
+      }, { once: true })
+      notifyStudioChanged()
+      const settings = track.getSettings() as MediaTrackSettings & { displaySurface?: string }
+      return { width: settings.width, height: settings.height, label: track.label,
+        captureType: settings.displaySurface === 'window' ? 'window' as const : 'display' as const }
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop())
+      throw error
+    }
+  },
+
+  getSceneCaptureTrack(captureId: string) {
+    return sceneCaptures.get(captureId)?.srcObject instanceof MediaStream
+      ? (sceneCaptures.get(captureId)?.srcObject as MediaStream).getVideoTracks()[0]
+      : undefined
+  },
+
+  getSceneCameraTrack(deviceId: string) {
+    return (sceneCameras.get(deviceId)?.srcObject as MediaStream | null)?.getVideoTracks()[0]
+  },
+
+  getPrimaryCaptureTrack() {
+    return selectedStream?.getVideoTracks()[0]
+  },
+
+  removeUnusedSceneCameras(layers: readonly CaptureLayer[]) {
+    releaseUnusedResources(sceneCameras, sceneResourceIds(layers, 'camera'), (camera) => {
+      ;(camera.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop())
+      camera.srcObject = null
+    })
+    releaseUnusedResources(sceneCaptures, sceneResourceIds(layers, 'capture'), (video) => {
+      video.pause()
+      ;(video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop())
+      video.srcObject = null
+    })
   },
 
   setCapturePreviewVisible(visible: boolean) {
@@ -621,14 +779,30 @@ export const desktopRecorder = {
 
   async enableMicrophone(deviceId: string) {
     if (activeCapture) throw new Error('Stop capture before changing the microphone device.')
-    microphoneDevice = await mixer.enableMicrophone(deviceId, microphoneGain, notifyStudioChanged)
+    microphoneDevice = await mixer.enableMicrophone(deviceId, microphoneGain, (label) => {
+      microphoneWarning = `${label || 'A recording audio input'} disconnected.`
+      notifyStudioChanged()
+    }, readMicrophoneMix(deviceId))
+    microphoneWarning = null
     localStorage.setItem(microphoneDeviceKey, microphoneDevice)
     notifyStudioChanged()
   },
 
-  async disableMicrophone() {
-    if (activeCapture) throw new Error('Use mute to silence the microphone during a recording.')
-    mixer.disableMicrophone()
+  async disableMicrophone(deviceId: string) {
+    if (activeCapture) throw new Error('Stop capture before removing an audio input.')
+    mixer.disableMicrophone(deviceId)
+    notifyStudioChanged()
+  },
+
+  getMicrophoneLevels(deviceId: string) {
+    return mixer.getMicrophoneLevels(deviceId)
+  },
+
+  setMicrophoneMix(deviceId: string, volume: number, muted: boolean) {
+    if (!Number.isFinite(volume)) throw new TypeError('Audio level must be a number.')
+    const settings = { volume: Math.max(0, Math.min(2, volume)), muted }
+    mixer.setMicrophoneMix(deviceId, settings)
+    localStorage.setItem(microphoneMixKey + deviceId, JSON.stringify(settings))
     notifyStudioChanged()
   },
 

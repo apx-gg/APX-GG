@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, Mic, MicOff, Monitor, MonitorOff, Phone, PhoneOff, Settings2, X } from 'lucide-react'
-import { Room, RoomEvent, Track, type RemoteTrackPublication, type RemoteVideoTrack } from 'livekit-client'
+import type { Room, RemoteTrackPublication, RemoteVideoTrack, Track as TrackType } from 'livekit-client'
+let Track:typeof import('livekit-client').Track
 import { supabase } from '../lib/supabase.ts'
 import { getInitials } from '../lib/username.ts'
 import { useAppState } from '../context/AppState.tsx'
@@ -19,7 +20,7 @@ import { publishWorkspaceActivity } from '../layout/workspaceActivity.ts'
 type VoiceStatus = 'idle' | 'connecting' | 'connected'
 export type VoiceMember = { id: string; username: string; display_name: string; avatar_url?: string | null }
 export type VoiceRosterMember = VoiceMember & { speaking: boolean; microphoneEnabled: boolean; deafened: boolean }
-type AudioProcessorSetup = { kind: Track.Kind.Audio; track: MediaStreamTrack; audioContext: AudioContext; element?: HTMLMediaElement; localTrack?: unknown }
+type AudioProcessorSetup = { kind: TrackType.Kind.Audio; track: MediaStreamTrack; audioContext: AudioContext; element?: HTMLMediaElement; localTrack?: unknown }
 type MicrophoneGainProcessor = {
   name: string
   processedTrack?: MediaStreamTrack
@@ -45,6 +46,7 @@ type DirectVoiceControlProps = DirectVoiceControlCommonProps & (
 
 export function DirectVoiceControl({ conversationId, communityChannelId, currentUser, members, channelName, onConnectedChange, onRosterChange, screenShareAllowed = true }: DirectVoiceControlProps & { screenShareAllowed?: boolean }) {
   const { notificationSoundEnabled } = useAppState()
+  const joinVersion=useRef(0)
   const roomRef = useRef<Room | null>(null)
   const voiceSoundEnabledRef = useRef(notificationSoundEnabled)
   voiceSoundEnabledRef.current = notificationSoundEnabled
@@ -217,6 +219,7 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
   }), [])
 
   useEffect(() => () => {
+    joinVersion.current++
     const room = roomRef.current
     roomRef.current = null
     gainNodeRef.current?.disconnect()
@@ -410,7 +413,13 @@ export function DirectVoiceControl({ conversationId, communityChannelId, current
     setError(null)
     primeNotificationSound()
     setStatus('connecting')
-    const room = new Room({ adaptiveStream: true, dynacast: true })
+    const version=++joinVersion.current
+    const sdk=await import('livekit-client').catch(()=>null)
+    if(version!==joinVersion.current||roomRef.current)return
+    if(!sdk){setError('Voice library unavailable. Please retry.');setStatus('idle');return}
+    Track=sdk.Track
+    const {RoomEvent}=sdk
+    const room = new sdk.Room({ adaptiveStream: true, dynacast: true })
     roomRef.current = room
 
     const addRemotePublication = (publication: RemoteTrackPublication, participantId: string) => {

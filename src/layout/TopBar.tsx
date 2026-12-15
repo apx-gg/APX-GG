@@ -7,6 +7,7 @@ import { ProfileMenu } from '../components/ProfileMenu.tsx'
 import { SearchField } from '../components/SearchField.tsx'
 import { useAppState } from '../context/AppState.tsx'
 import { focusRing } from '../styles/ui.ts'
+import { UpdateCenter } from '../components/UpdateCenter.tsx'
 
 type MenuName = 'search' | 'notifications' | 'profile' | null
 
@@ -14,6 +15,7 @@ export function TopBar({ immersive = false, navigationDocked = false }: { immers
   const { sidebarOpen, setSidebarOpen } = useAppState()
   const [menu, setMenu] = useState<MenuName>(null)
   const [query, setQuery] = useState('')
+  const [updateVisible, setUpdateVisible] = useState(false)
   const headerRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const location = useLocation()
@@ -54,7 +56,7 @@ export function TopBar({ immersive = false, navigationDocked = false }: { immers
   return (
     <header
       ref={headerRef}
-      hidden={immersive && menu !== 'search'}
+      hidden={immersive && menu !== 'search' && !updateVisible}
       className={immersive ? 'apx-global-search apx-app-glass' : `apx-tour-topbar apx-app-glass apx-shell-header flex shrink-0 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-5 ${menu ? 'z-50' : ''}`}
     >
       {!immersive && !navigationDocked ? <button
@@ -74,6 +76,7 @@ export function TopBar({ immersive = false, navigationDocked = false }: { immers
         onOpen={() => setMenu('search')}
         inputRef={inputRef}
       />
+      <UpdateCenter onVisibilityChange={setUpdateVisible} />
       {!immersive ? <>
         <GameSwitcher />
         <NotificationMenu open={menu === 'notifications'} onToggle={() => toggle('notifications')} />

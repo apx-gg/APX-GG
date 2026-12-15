@@ -1,0 +1,142 @@
+/* Local to My Rig. Motion follows the desktop policy and document visibility. */
+.apx-settings-content.rig-container {
+  background:#0b0b0d;
+  padding:0 clamp(12px,2vw,32px);
+}
+.rig-studio {
+  --apx-background:#0b0b0d;
+  --apx-surface:#19191d;
+  --apx-card:#19191d;
+  --apx-ink:#f6f6f8;
+  --apx-muted:#b0b0bc;
+  --apx-border:#ffffff17;
+  --settings-border:var(--apx-border);
+  --apx-accent:#e11d48;
+  --rig-radius:14px;
+  --rig-speed:180ms;
+  --rig-glass:#19191df5;
+  color:var(--apx-ink);
+  color-scheme:dark;
+  container:rig / inline-size;
+  min-width:0;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.rig-head,.rig-foot {
+  display:flex; align-items:center; gap:14px;
+  color:var(--apx-muted); font-size:12px;
+}
+.rig-head { padding:20px 2px 16px; }
+.rig-head svg { color:#fb476b; flex:none }
+.rig-head h1 { font-size:24px; font-weight:670; letter-spacing:-.035em; color:var(--apx-ink) }
+.rig-head span { margin-left:auto; white-space:nowrap }
+.rig-head span::before {
+  content:"";display:inline-block;width:7px;height:7px;
+  margin-right:7px;border-radius:50%;background:#83838e;
+}
+.rig-head [data-live=true]::before { background:#62d6ab }
+.rig-studio .apx-rig-toolbar,.rig-foot {
+  position:sticky; z-index:5; padding:9px 12px;
+  background:var(--rig-glass); border:1px solid var(--apx-border);
+  border-radius:var(--rig-radius); gap:8px;
+}
+.rig-studio .apx-rig-toolbar { top:0 }
+.rig-foot { bottom:0; margin-top:14px; justify-content:space-between; font-size:11px }
+.rig-foot span:last-child { text-align:right;max-height:3.2em;overflow:auto }
+.rig-studio .apx-rig-workspace:is(.is-simple,.is-advanced) {
+  display:grid; grid-template-columns:194px minmax(0,1fr);align-items:start;gap:16px;
+}
+.rig-studio .apx-rig-workspace .apx-rig-nav {
+  display:grid;grid-template-columns:1fr;gap:13px;position:sticky;top:76px;
+  max-height:calc(100dvh - 185px);overflow:auto;scrollbar-width:thin;
+  padding:9px;margin:0;background:#131316;border:1px solid var(--apx-border);border-radius:var(--rig-radius);
+}
+.rig-studio .apx-rig-nav-group {display:grid;gap:2px}
+.rig-studio .apx-rig-nav-group h2 {color:#9999a6;letter-spacing:.12em;font-size:10px}
+.rig-studio .apx-rig-workspace .apx-rig-nav button {
+  position:relative;justify-content:flex-start;border:0;background:transparent;
+  color:#c7c7d0;min-height:33px;padding:6px 9px;font-size:12px;line-height:1.35;
+}
+.rig-studio .apx-rig-nav svg {flex:none}
+.rig-studio .apx-rig-workspace .apx-rig-nav button:hover {background:#ffffff09;color:white}
+.rig-studio .apx-rig-workspace .apx-rig-nav button.is-active {background:#e11d481a;color:white}
+.rig-studio .apx-rig-nav button::before {
+  content:""; position:absolute; left:0; width:3px; height:18px; background:var(--apx-accent);
+  border-radius:4px;transform:scaleY(0);transition:transform var(--rig-speed);
+}
+.rig-studio .apx-rig-nav button.is-active::before { transform:scaleY(1) }
+.rig-studio .is-active svg { color:#ff5476 }
+.rig-studio .apx-rig-panel-shell {container:panels / inline-size}
+.rig-studio .apx-rig-panel-shell > .apx-settings-panel {
+  grid-template-columns:minmax(0,1fr); padding:0; border:none; background:none;gap:14px;
+}
+.rig-studio .apx-rig-panel-shell :where(section,div,article,fieldset) { min-width:0 }
+.rig-studio :where(input,select,textarea,button) {max-width:100%}
+.rig-studio :is(.apx-rig-simple-health,.apx-rig-prepare,.apx-rig-usage,.apx-rig-status-card,.apx-rig-graph-card,.apx-rig-callout,.apx-rig-metrics>div,.rounded-xl.border) {
+  border:1px solid var(--apx-border); background:var(--apx-card); border-radius:var(--rig-radius);
+}
+.rig-studio :is(.apx-rig-simple-health,.apx-rig-prepare,.apx-rig-dashboard-cards) { margin:0 }
+.rig-studio .apx-rig-usage {background:#101013;padding:14px}
+.rig-studio .apx-rig-usage>div {align-items:baseline;flex-wrap:wrap}
+.rig-studio .apx-rig-usage>div span,.rig-studio .apx-rig-graph-heading span {
+  font-size:20px;font-weight:620;letter-spacing:-.03em;color:var(--apx-ink);
+}
+.rig-studio .apx-rig-status-card {height:100%;padding:16px}
+.rig-studio .apx-rig-status-card strong {font-size:17px;line-height:1.3}
+.rig-studio .apx-rig-dashboard-cards {gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+.rig-studio .apx-settings-panel>.apx-rig-graphs {order:-1}
+.rig-studio .apx-settings-panel:has(>.apx-rig-simple-health,>.apx-rig-dashboard-cards)>:first-child {order:-3}
+.rig-studio .apx-settings-panel>:is(.apx-rig-simple-health,.apx-rig-dashboard-cards) {order:-2}
+.rig-studio .apx-settings-panel>.apx-rig-prepare {order:-1}
+.rig-studio .apx-rig-dashboard-cards.is-compact {gap:6px}
+.rig-studio .apx-rig-prepare {padding:16px}
+.rig-studio .apx-rig-prepare-cards>div {background:#101013}
+.rig-studio .apx-rig-usage progress {appearance:none;overflow:hidden;border-radius:8px}
+.rig-studio .apx-rig-usage progress::-webkit-progress-value {background:var(--apx-accent);transition:width var(--rig-speed)}
+.rig-studio .apx-rig-usage progress::-webkit-progress-bar {background:#323239}
+.rig-studio .apx-rig-graph-svg path[vector-effect] {transition:d var(--rig-speed) linear}
+.rig-studio button {transition:transform 120ms,background-color 150ms,border-color 150ms,color 150ms}
+.rig-studio button:enabled:active {transform:scale(.98)}
+.rig-studio :focus-visible {outline:2px solid #fb5475;outline-offset:2px}
+.rig-studio :is(.apx-rig-status-card,.apx-rig-usage,.apx-rig-graph-card) {transition:transform var(--rig-speed),border-color var(--rig-speed)}
+.rig-studio :is(.apx-rig-status-card,.apx-rig-usage,.apx-rig-graph-card):hover {border-color:#ffffff38;transform:translateY(-1px)}
+.rig-studio details::details-content {
+  interpolate-size:allow-keywords;height:0;overflow:clip;
+  transition:height var(--rig-speed),content-visibility var(--rig-speed) allow-discrete;
+}
+.rig-studio details[open]::details-content {height:auto}
+.rig-skeleton::after {
+  content:"";display:block;height:100px;margin-top:14px;border-radius:14px;
+  background:linear-gradient(90deg,#19191d 32%,transparent 32% 34%,#19191d 34% 66%,transparent 66% 68%,#19191d 68%);
+}
+@property --rig-value {syntax:"<integer>";initial-value:0;inherits:true}
+@keyframes rig-enter {from {opacity:0;translate:0 5px}to {opacity:1;translate:0 0}}
+@media (prefers-reduced-motion:no-preference) {
+  .rig-studio[data-motion=true] .apx-rig-panel-shell {animation:rig-enter 180ms ease-out}
+  .rig-studio[data-motion=true] :is(.apx-rig-dashboard-card,.apx-rig-usage) {animation:rig-enter 180ms ease-out backwards}
+  .rig-studio :is(.apx-rig-dashboard-card,.apx-rig-usage):nth-child(2) {animation-delay:30ms}
+  .rig-studio :is(.apx-rig-dashboard-card,.apx-rig-usage):nth-child(3) {animation-delay:60ms}
+  .rig-studio :is(.apx-rig-dashboard-card,.apx-rig-usage):nth-child(n+4) {animation-delay:90ms}
+  .rig-studio[data-motion=true] .apx-rig-usage>div .rig-percent {font-size:0;transition:--rig-value 180ms;counter-reset:reading var(--rig-value)}
+  .rig-percent::after {content:counter(reading) "%";font-size:20px}
+  .rig-studio[data-motion=false] .rig-percent::after {content:none}
+}
+.rig-studio[data-motion=false] *,
+.rig-studio[data-motion=false] *::before,
+.rig-studio[data-motion=false] details::details-content {transition:none!important;animation:none!important}
+@media(prefers-reduced-motion:reduce){
+  .rig-studio *,.rig-studio *::before,.rig-studio details::details-content {transition:none!important;animation:none!important}
+}
+@container panels (width < 500px) {
+  .rig-studio .apx-rig-dashboard-card.is-wide {grid-column:auto}
+  .rig-studio .apx-rig-dashboard-cards {grid-template-columns:1fr}
+}
+@container rig (width < 740px) {
+  .rig-studio .apx-rig-workspace:is(.is-simple,.is-advanced) {grid-template-columns:minmax(0,1fr)}
+  .rig-studio .apx-rig-workspace .apx-rig-nav {position:static;display:flex;flex-wrap:nowrap;max-height:none}
+  .rig-studio .apx-rig-nav-group {display:flex;align-items:center;flex:none}
+  .rig-studio .apx-rig-nav-group button {white-space:nowrap;width:auto}
+  .rig-studio .apx-rig-layout-select {flex-wrap:wrap;order:3}
+  .rig-head {flex-wrap:wrap}
+  .rig-foot {flex-wrap:wrap;gap:3px}
+}

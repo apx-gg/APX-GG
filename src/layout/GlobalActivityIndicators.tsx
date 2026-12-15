@@ -9,9 +9,14 @@ export function GlobalActivityIndicators() {
   const [error, setError] = useState('')
   useEffect(() => {
     if (!desktopBridge.isAvailable) return
-    const timer = window.setInterval(() => setRecording(desktopRecorder.getRecordingState()), 500)
-    return () => window.clearInterval(timer)
+    const sync=()=>setRecording(desktopRecorder.getRecordingState())
+    sync()
+    window.addEventListener('apx-studio-changed',sync)
+    return ()=>window.removeEventListener('apx-studio-changed',sync)
   }, [])
+  useEffect(()=>{
+    if(desktopBridge.isAvailable)desktopBridge.studio.resources().resourceActivity('compatibility',recording)
+  },[recording])
   if (!activities.length && recording === 'idle' && !error) return null
   return <aside className="apx-workspace-activities" aria-label="Ongoing activities">
     {recording !== 'idle' ? <div className="apx-app-glass">

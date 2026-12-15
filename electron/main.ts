@@ -1,4 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron'
+import {readRigArtwork} from './studio/RigArtwork.ts'
+import {RigDrivers} from './studio/RigDrivers.ts'
+import {eligibleMemory} from '../src/rig/drivers.ts'
+import {RigReceipts,type ReceiptCommand} from './studio/RigReceipts.js'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron'
+import { UpdateService } from './UpdateService.js'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { access, lstat, mkdtemp, readFile, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
@@ -6,6 +11,13 @@ import { OverlayManager } from './OverlayManager.js'
 import { ScreenCaptureManager } from './capture/ScreenCaptureManager.js'
 import { StudioManager } from './studio/StudioManager.js'
 import { StudioNativeRecording } from './studio/StudioNativeRecording.js'
+import { RigProcessMonitor } from './studio/RigProcessMonitor.js'
+import { RigGameDiscovery } from './studio/RigGameDiscovery.js'
+import { RigLab,labContext } from './studio/RigLab.js'
+import { RigGameBoostService } from './studio/RigGameBoostService.js'
+import { RigOptimizationService } from './studio/RigOptimizationService.js'
+import {RigAdaptiveService} from './studio/RigAdaptiveService.ts'
+import { runRigStorageBenchmark, type RigStorageBenchmarkResult } from './studio/RigStorageBenchmark.js'
 import { findLegacyVideoSource, isRegisteredStudioMedia, pendingStudioExportMedia, registerStudioLocalMedia, rememberLegacyVideoSource, verifiedOfflineSource } from './studio/StudioLocalMedia.js'
 import { createStudioExportFile, planStudioExport } from './studio/StudioExportFile.js'
 import { chooseOfflineEncoder, editedOfflineArguments, finalizeLegacyMp4, inspectOfflineAudio, inspectOfflineSource, offlineArguments, offlineToolPaths, probeEditedAcceleration, renderOffline, verifyOfflineMp4 } from './studio/StudioOfflineRender.js'
@@ -19,17 +31,251 @@ import { highlightConfirmationKey, mediaTimestamp, type OverlayEvent } from '../
 import { inspectStudioAudioStreams, readStudioWaveform } from './studio/StudioWaveform.js'
 import { studioBackgroundPolicy } from '../src/studio/recordingProfile.js'
 
+import {powerMonitor} from 'electron'
+import {freemem,totalmem} from 'node:os'
+import {join as resourcePath} from 'node:path'
+import {Coordinator,modules,preferences,type Module,type Locks} from '../src/rig/resources.ts'
+import {readRecoverableJson as readResources,writeRecoverableJson as writeResources} from './studio/studioConfigFile.ts'
+if(!app.requestSingleInstanceLock())process.exit(0)
+import {readFileSync as readResourceStartup} from 'node:fs'
+const preferencePath=resourcePath(app.getPath('userData'),'resource-preferences.json')
+try{
+ if(!preferences(JSON.parse(readResourceStartup(preferencePath,'utf8'))).acceleration)app.disableHardwareAcceleration()
+}catch{/* First launch or unreadable file. Use the default. */}
 const here = __dirname
 const developmentUrl = process.env.APX_ELECTRON_DEV_SERVER_URL
 
 registerAppProtocol(developmentUrl)
 
 let mainWindow: BrowserWindow | null = null
+app.on('second-instance',()=>{
+ if(mainWindow&&!mainWindow.isDestroyed()){
+  if(mainWindow.isMinimized())mainWindow.restore()
+  mainWindow.showInactive()
+  mainWindow.focus()
+ }
+})
 let splashWindow: BrowserWindow | null = null
 const overlayManager = new OverlayManager(here, developmentUrl)
 const screenCaptureManager = new ScreenCaptureManager(() => mainWindow, (url) => isTrustedAppUrl(url, developmentUrl))
 const studioManager = new StudioManager(() => mainWindow)
 const studioNativeRecording = new StudioNativeRecording()
+const rigProcessMonitor = new RigProcessMonitor()
+const rigGameDiscovery = new RigGameDiscovery()
+const rigOptimizationService = new RigOptimizationService(app.getPath('userData'), () => studioManager.scanSystemConfiguration(), process.platform)
+import {RigCenter} from './studio/RigCenter.ts'
+import {RigTuning} from './studio/RigTuning.ts'
+const tuning=new RigTuning(app.getPath('userData'))
+import {RigStability} from './studio/RigStability.ts'
+import {fingerprint as tuningFingerprint} from './studio/RigTuning.ts'
+import {compatible as tuningCompatible} from '../src/rig/tuning.ts'
+import {duration as stabilityDuration,mib} from '../src/rig/stability.ts'
+import {createHash} from 'node:crypto'
+import {planPolicies} from './studio/RigPolicy.ts'
+const rigReceipts=new RigReceipts(app.getPath('userData'))
+function centerBlocked():boolean{
+ return !!(tuning.pending||rigOptimizationService.changingPower||rigLab.busy||rigGameBoost.busy||rigStorageBenchmark||protectedWorkloads().length||overlayManager.foregroundGame||
+   rigGameBoost.snapshot().sessions.some(s=>!s.endedAt))
+}
+const center:RigCenter=new RigCenter(app.getPath('userData'),{
+ audit:()=>studioManager.scanSystemConfiguration(),profiles:()=>studioManager.getRigGameProfiles(),
+ processes:()=>{const s=rigProcessMonitor.snapshot();return s.available&&!s.stale?s.processes:[]},
+ blocked:()=>stability.busy||centerBlocked(),receipts:entries=>rigReceipts.center(entries),
+ approve:async(detail,timed)=>{
+  if(!mainWindow||mainWindow.isDestroyed())return false
+  const result=await dialog.showMessageBox(mainWindow,{type:'warning',message:'Optimization Center',detail,
+    buttons:['Cancel',timed?'Keep':'Approve'],defaultId:0,cancelId:0,signal:timed?AbortSignal.timeout(13000):undefined})
+  return result.response===1
+ }
+})
+rigOptimizationService.guardPlan=async(from,to,t)=>{
+ await center.guard(from,to,t)
+ if(t&&protectedWorkloads().length)throw Error('Protected workloads active.')
+}
+const adaptive:RigAdaptiveService=new RigAdaptiveService({
+  workloads:protectedWorkloads,occupied:()=>stability.busy||tuning.pending||rigLab.busy||center.busy,
+  pending:async()=> (await rigOptimizationService.listHistory()).some(t=>t.status==='pending'||t.status==='recovery-required'),
+  context:(p,pid)=>currentContext(studioManager,p,0,0,pid),
+  runs:()=>rigLab.evidenceRuns().filter(r=>r.at>drivers.cutoff),memory:driverMemory
+})
+const rigGameBoost = new RigGameBoostService(app.getPath('userData'), rigProcessMonitor, {
+  engine:adaptive,
+  receipts:sessions=>rigReceipts.sessions(sessions),
+  workloads:protectedWorkloads,
+  notifyGuard:body=>{if(Notification.isSupported())new Notification({title:'APX Frame Guard',body,silent:true}).show()},
+  labBusy: ():boolean => stability.busy||tuning.pending||rigLab.busy||center.busy,
+  sample: active => {activeGameplay=active;if(active)rigStorageBenchmark?.abort();return studioManager.sampleBoost(active)},
+  history: () => rigOptimizationService.listHistory(),
+  apply:(proposal,id,allowed,verifying)=>rigOptimizationService.switchPowerPlan(proposal.plan,Date.now(),proposal.original,id,{allowed,verifying}),
+  restorePowerPlan: (transactionId, approvedAt) => rigOptimizationService.restorePowerPlan(transactionId, approvedAt),
+})
+async function currentContext(...args:Parameters<typeof labContext>){
+  const context=await labContext(...args)
+  const trials=await center.certify(context.plans,context.config.source,context.config.original)
+  if(trials.length)context.config.processorTrials=trials
+  context.config.workloads=protectedWorkloads()
+  if(drivers.cutoff)context.config.driverEpoch=drivers.cutoff
+  return context
+}
+const rigLab = new RigLab(app.getPath('userData'),studioManager,rigGameBoost,rigOptimizationService,currentContext)
+rigLab.receipts=runs=>rigReceipts.benchmarks(runs)
+function protectedWorkloads() {
+  const active: import('../src/updates/types.js').UpdateWorkload[] = []
+  if (studioNativeRecording.isFinalizing) active.push('Recording finalization')
+  else if (studioNativeRecording.activeCapture || overlayManager.isRecording) active.push('Studio recording')
+  if (studioNativeRecording.activeReplay) active.push('Replay capture')
+  if (studioExport || startingExport || offlineController) active.push('Studio export')
+  if (overlayManager.isVoiceActive) active.push('Voice call')
+  return active
+}
+let compatibility=''
+let editorVisible=false
+let activeGameplay=false
+const resources=new Coordinator()
+const resourceFile=preferencePath
+let route:Module='Core'
+let recovery=true
+let observing=false
+let rigView=false
+let previousPolicy=''
+let ticker:ReturnType<typeof setInterval>|undefined
+let writing=false
+function evaluateResources(force=false){
+ const win=mainWindow&&!mainWindow.isDestroyed()?mainWindow:null
+ const game=!!overlayManager.foregroundGame||activeGameplay
+ const locks:Locks={Authentication:['session management'],Notifications:['essential delivery']}
+ if(recovery||tuning.pending||tuning.unavailable)locks.Recovery=[recovery?'startup or shutdown reconciliation':'hardware tuning review']
+ if(overlayManager.isVoiceActive)locks.Voice=['call, audio and any shared screen']
+ if(studioNativeRecording.activeReplay)locks.Replay=['rolling capture']
+ const media=protectedWorkloads().filter(v=>v!=='Voice call'&&v!=='Replay capture')
+ if(media.length||compatibility)locks.Studio=[...media,...(compatibility?[compatibility]:[])]
+ if(rigLab.busy||rigGameBoost.busy||rigOptimizationService.changingPower||center.busy)locks.Optimization=['transaction and restoration']
+ if(stability.busy)locks.Telemetry=['Stability Lab safety monitoring']
+ else if(game||rigLab.busy)locks.Telemetry=['gameplay and Lab monitoring']
+ const s=studioManager.latestResource()
+ const fresh=s&&Date.now()-s.at<=5000?s:undefined
+ const report=resources.evaluate({locks,game,observing:observing||rigView,discovering:rigGameDiscovery.scanning,route:route==='Studio'&&editorVisible?'Editor':route,visible:!!win?.isVisible(),focused:!!win?.isFocused(),
+  minimized:!!win?.isMinimized(),battery:powerMonitor.isOnBatteryPower(),cpu:fresh?.cpuPercent,gpu:fresh?.gpuPercent,
+  ram:100*(1-freemem()/totalmem())},Date.now(),force)
+ const key=JSON.stringify(report.policy)
+ if(win&&!win.webContents.isDestroyed()&&key!==previousPolicy){
+  previousPolicy=key;win.webContents.send('resource:policy',report.policy)
+ }
+ return report
+}
+studioManager.policy=()=>evaluateResources()
+function releaseViews(){
+ void stability.interrupt()
+ rigGameDiscovery.cancelDeepScan()
+ observing=false;rigView=false
+ studioManager.monitor('Resources',false)
+ studioManager.setRigMonitoringActive(false)
+ rigProcessMonitor.setActive(false,'rig-ui')
+ compatibility='';editorVisible=false;route='Core';previousPolicy=''
+}
+function registerResources(){
+ const requireMain=(e:Electron.IpcMainInvokeEvent)=>{if(!isMainRenderer(e))throw Error('Untrusted resource sender')}
+ ipcMain.on('resource:activity',(event,owner:string,state:string)=>{
+  if(!isMainRenderer(event))return
+  if(owner==='editor')editorVisible=state==='active'
+  if(owner==='compatibility')compatibility=['recording','paused','buffering','stopping'].includes(state)?'Compatibility capture and audio · '+state:''
+  evaluateResources()
+ })
+ ipcMain.handle('resource:route',(event,name:Module)=>{
+  requireMain(event)
+  if(modules.includes(name))route=name
+  return evaluateResources().policy
+ })
+ ipcMain.handle('resource:monitor',async(event,active:boolean,patch?:unknown)=>{
+  requireMain(event)
+  if(typeof active!=='boolean')throw Error('Invalid monitor request')
+  if(patch!==undefined){
+   if(writing)throw Error('Save in progress')
+   writing=true
+   try{
+    const next=preferences(patch)
+    await writeResources(resourceFile,next)
+    resources.prefs=next
+   }finally{writing=false}
+  }
+  if(patch===undefined){
+   if(active&&!observing&&resources.states.Telemetry!=='Protected')resources.stage('Telemetry','Loading')
+   try{studioManager.monitor('Resources',active);observing=active}
+   catch(error){resources.stage('Telemetry','Error');throw error}
+  }
+  if(!active)return
+  const report=evaluateResources(patch!==undefined)
+  return {prefs:resources.prefs,report,states:resources.states,samples:observing?studioManager.resourceView():[],
+   processes:studioManager.resourceProcesses()}
+ })
+ ticker=setInterval(()=>evaluateResources(),3000)
+}
+const stability:RigStability=new RigStability(app.getPath('userData'),{
+ active:on=>studioManager.monitor('Stability Lab',on),
+ profiles:()=>tuning.profiles().map(({id,name})=>({id,name})),
+ receipts:runs=>rigReceipts.stability(runs),
+ conflicts:()=>[
+  ...(process.platform!=='win32'?['Windows event monitoring required']:[]),
+  ...(activeGameplay||overlayManager.foregroundGame?['Gameplay detected']:[]),
+  ...(compatibility||protectedWorkloads().length?['Voice, media capture or export active']:[]),
+  ...(recovery||tuning.unavailable||center.busy||centerBlocked()||rigGameDiscovery.scanning?['Competing workload, transaction or recovery']:[]),
+  ...(powerMonitor.isOnBatteryPower()?['Battery power']:[])
+ ],
+ sample:()=>{
+  const sys=studioManager.tuningInventory()
+  const s=studioManager.latestResource()
+  const t=sys.rigTelemetry,g=t?.nvidiaAdapters.find(a=>a.gpuIndex===0)
+  return s&&{...s,management:undefined,diskByVolume:undefined,logicalMHz:t?.logicalMHz,
+   sampleInterval:studioManager.resourceInterval(),gpuName:g?.name,nvidiaAt:g?.observedAt,windowsInterval:t?.windowsSampleIntervalMs,gpuInterval:t?.nvidiaSampleIntervalMs,
+   gpuTemperatureC:g?.temperatureC,gpuPowerWatts:g?.powerWatts,gpuLimitWatts:g?.limitWatts,
+   gpuTemperatureLimitC:g?.temperatureLimitC,gpuThermalMarginC:g?.marginC,
+   thermalThrottle:g?.thermalThrottle,powerThrottle:g?.powerThrottle,gpuClockMHz:g?.graphicsClockMHz}
+ },
+ device:async profile=>{
+  const audit=await studioManager.scanSystemConfiguration()
+  const sys=await studioManager.refreshHardwareInventory(),hw=tuningFingerprint(sys)
+  const selected=tuning.profiles().find(p=>p.id===profile&&tuningCompatible(p,hw))
+  const plan=audit.activePowerPlan.value,source=audit.powerSource.value??'unknown'
+  const digest=plan?(await planPolicies([plan],source))[0]?.digest:null
+  const pending=(await rigOptimizationService.listHistory()).some(x=>x.status==='pending'||x.status==='recovery-required')
+  return {key:hw.complete&&digest&&!pending?createHash('sha256').update(JSON.stringify([hw.key,plan?.guid,digest,source,selected])).digest('hex'):'',
+   cpu:sys.cpuModel??'',memory:sys.memoryTotalBytes??0,drivers:(sys.gpuAdapters??[]).map(g=>g.name+' · '+g.driver),source,
+   context:{lab:rigLab.evidenceRuns().length,memory:rigLab.optimizationMemorySnapshot().records.length,
+    guard:rigGameBoost.snapshot().sessions.filter(s=>s.endedAt&&s.report?.frames?.guard).length},
+   plan:plan?.name??'',reference:selected?.name}
+ },
+ confirm:async c=>{
+  if(!mainWindow||mainWindow.isDestroyed())return false
+  return (await dialog.showMessageBox(mainWindow,{type:'warning',message:'Start '+c.mode+'?',detail:stabilityDuration(c)+' seconds including warmup and cooldown. '+(mib(c)?'Checks '+mib(c)+' MiB of application memory.':'Passive observation only.')+' No settings will be changed. Keep this system idle.',buttons:['Cancel','Start test'],defaultId:0,cancelId:0})).response===1
+ }
+})
+function driverMemory(){
+ return eligibleMemory(rigLab.optimizationMemorySnapshot(),rigLab.evidenceRuns(),drivers.cutoff)
+}
+const drivers:RigDrivers=new RigDrivers(app.getPath('userData'),{
+ idle:()=>!recovery&&!activeGameplay&&!compatibility&&!centerBlocked()&&!center.busy&&!stability.busy&&!rigGameDiscovery.scanning,
+ open:url=>shell.openExternal(url),changed:()=>rigGameBoost.evidenceChanged(),runs:()=>rigLab.evidenceRuns(),
+ context:async cutoff=>{
+  const sessions=rigGameBoost.snapshot().sessions.filter(s=>s.endedAt&&s.report?.frames?.guard)
+  const receipts=(await rigReceipts.history()).items
+  const records=stability.view().history
+  const inventory=tuningFingerprint(studioManager.tuningInventory())
+  return {
+   observations:[
+    ...sessions.map(s=>({at:s.startedAt,end:s.endedAt!,source:'Frame Guard' as const,detail:s.gameName+' · '+s.report!.frames!.guard!.total+' recorded events'})),
+    ...receipts.filter(r=>r.end).map(r=>({at:r.start,end:r.end!,source:'Receipt' as const,detail:r.game+' · '+r.state})),
+    ...records.filter(r=>r.end).map(r=>({at:r.start,end:r.end!,source:'Stability Lab' as const,detail:r.config.mode+' · '+r.result}))
+   ],
+   guard:sessions.filter(s=>s.startedAt>=cutoff).length,
+   receipts:receipts.filter(r=>r.start>=cutoff).length,
+   stability:records.filter(r=>r.start>=cutoff).length,
+   profiles:tuning.profiles().filter(p=>p.at<=cutoff||!tuningCompatible(p,inventory)).map(p=>p.name),
+   memory:driverMemory().records.filter(r=>r.classification==='requires revalidation').length
+  }
+ }
+})
+const updateService = new UpdateService(() => mainWindow, protectedWorkloads, () => Boolean(overlayManager.foregroundGame), () => studioManager.flushPendingWrites())
+let rigStorageBenchmark: AbortController | null = null
 let compatibilityHighlightAvailable = false
 const updateOverlayHighlightAvailability = () =>
   overlayManager.setHighlightAvailable(studioNativeRecording.canMarkHighlight || compatibilityHighlightAvailable)
@@ -340,6 +586,17 @@ function registerStudioExportIpc() {
   })
 }
 
+function registerUpdateIpc() {
+  const requireMain = (event: Electron.IpcMainInvokeEvent) => {
+    if (!isMainRenderer(event)) throw new Error('Untrusted desktop IPC sender')
+  }
+  ipcMain.handle('updates:get-status', (event) => { requireMain(event); return updateService.getStatus() })
+  ipcMain.handle('updates:check', (event) => { requireMain(event); return updateService.checkForUpdates() })
+  ipcMain.handle('updates:download', (event) => { requireMain(event); return updateService.downloadAvailable() })
+  ipcMain.handle('updates:set-preferences', (event, input: unknown) => { requireMain(event); return updateService.setPreferences(input) })
+  ipcMain.handle('updates:install', (event) => { requireMain(event); return updateService.install() })
+}
+
 function cancelStudioExport() {
   const output = studioExport
   if (!output) return
@@ -459,6 +716,12 @@ function registerOverlayIpc() {
 }
 
 function registerScreenCaptureIpc() {
+  ipcMain.on('capture:next-studio-layer', (event) => {
+    if (isMainRenderer(event)) screenCaptureManager.setNextStudioLayerCapture()
+  })
+  ipcMain.on('capture:clear-next-studio-layer', (event) => {
+    if (isMainRenderer(event)) screenCaptureManager.clearNextStudioLayerCapture()
+  })
   ipcMain.handle('capture:resolve-source-picker', async (event, value: unknown) => {
     if (!isMainRenderer(event)) throw new Error('Untrusted screen capture sender')
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid screen source response')
@@ -539,6 +802,14 @@ function registerStudioIpc() {
     requireMain(event)
     return studioManager.getSnapshot()
   })
+  ipcMain.handle('studio:get-scenes', (event) => {
+    requireMain(event)
+    return studioManager.getSceneArrangement()
+  })
+  ipcMain.handle('studio:update-scenes', (event, value: unknown) => {
+    requireMain(event)
+    return studioManager.updateSceneArrangement(value)
+  })
   ipcMain.handle('studio:get-rig', async (event, force: unknown) => {
     requireMain(event)
     if (force !== undefined && typeof force !== 'boolean') throw new TypeError('Invalid hardware refresh request.')
@@ -562,7 +833,281 @@ function registerStudioIpc() {
       canCalibrate: studioNativeRecording.calibrationAvailable,
       captureBusy: studioNativeRecording.settingsLocked || overlayManager.isRecording,
       nativeTelemetry: studioNativeRecording.activeTelemetry,
+      processMonitor: rigProcessMonitor.snapshot(),
+      gameBoost: rigGameBoost.snapshot(),
     }
+  })
+  ipcMain.handle('studio:drivers',(event,cmd:import('../src/rig/drivers.ts').Command)=>{
+    requireMain(event)
+    return drivers.command(cmd)
+  })
+  ipcMain.handle('studio:stability',(event,cmd:import('../src/rig/stability.ts').Command)=>{
+    requireMain(event)
+    return stability.command(cmd)
+  })
+  ipcMain.handle('studio:tuning',async(event,cmd:import('../src/rig/tuning.ts').Command)=>{
+    requireMain(event)
+    return tuning.command(cmd,studioManager.tuningInventory(),stability.busy||centerBlocked()||!!compatibility)
+  })
+  ipcMain.handle('studio:optimization-center',async(event,cmd:import('../src/rig/center.ts').CenterCommand)=>{
+    requireMain(event)
+    if(cmd.kind!=='inspect'&&(await rigOptimizationService.listHistory()).some(t=>t.status==='pending'||t.status==='recovery-required'))throw Error('Resolve pending changes first.')
+    return center.command(cmd)
+  })
+  ipcMain.handle('studio:scan-system-configuration', async (event) => {
+    requireMain(event)
+    const audit=await studioManager.scanSystemConfiguration()
+    await center.certify(audit.availablePowerPlans.value??[],audit.powerSource.value??'',audit.activePowerPlan.value?.guid??'')
+    return audit
+  })
+  ipcMain.handle('studio:lab',async (event,cmd:import('../src/rig/lab.js').LabCommand)=>{
+    requireMain(event)
+    if((stability.busy||tuning.pending)&&!rigLab.busy&&typeof cmd==='object'&&'duration' in cmd)throw Error('Resolve Stability Lab or tuning recovery first.')
+    if(center.busy&&!rigLab.busy)throw Error('Optimization Center busy.')
+    await rigLab.command(cmd,async detail=>{
+      if(!mainWindow || mainWindow.isDestroyed()) return false
+      const result=await dialog.showMessageBox(mainWindow,{title:'Optimization Lab',type:'warning',message:'Start this benchmark?',detail,buttons:['Start test','Cancel'],cancelId:1,defaultId:1})
+      return result.response===0
+    })
+  })
+  ipcMain.handle('studio:lab-state',event=>{requireMain(event);return rigLab.snapshot()})
+  ipcMain.handle('studio:rig-receipts',(event,command?:ReceiptCommand)=>{requireMain(event);return rigReceipts.history(command)})
+  ipcMain.handle('studio:rig-optimization-memory',event=>{requireMain(event);return driverMemory()})
+  ipcMain.handle('studio:rig-optimization-memory-remove',async(event,id:unknown)=>{
+    requireMain(event)
+    if(typeof id!=='string'||id.length>80)throw new TypeError('Invalid Optimization Memory record ID.')
+    await rigLab.removeOptimizationMemoryRecord(id)
+    rigGameBoost.evidenceChanged()
+    return driverMemory()
+  })
+  ipcMain.handle('studio:rig-optimization-memory-clear',async event=>{requireMain(event);const result=await rigLab.clearOptimizationMemory();rigGameBoost.evidenceChanged();return result})
+  ipcMain.handle('studio:rig-game-boost-snapshot', (event) => {
+    requireMain(event)
+    return rigGameBoost.snapshot()
+  })
+  ipcMain.handle('studio:rig-engine-control',async(event,command:import('../src/rig/decision.ts').EngineCommand)=>{
+    requireMain(event)
+    await rigGameBoost.control(command)
+  })
+  ipcMain.handle('studio:rig-game-boost-activate', async (event, profileId: unknown) => {
+    requireMain(event)
+    if (typeof profileId !== 'string' || profileId.length > 120) throw new TypeError('Invalid game profile.')
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The APX window is unavailable.')
+    const settings = await studioManager.getRigGameProfiles()
+    const profile = settings.find(item => item.id === profileId)
+    if (!profile) throw new Error('This game profile is unavailable.')
+    const session = rigGameBoost.snapshot().sessions.find(s => s.profileId === profileId && ['game-detected','monitoring'].includes(s.state))
+    if (!session) return null
+    rigGameBoost.reviewingProfile(session.id,true)
+    try{
+    const selection = rigGameBoost.busy ? null : await rigGameBoost.preview(session.id,profile)
+    if(selection)rigGameBoost.review(session.id,selection)
+    const candidate = selection?.plan ?? null
+    const detail = candidate
+      ? `${selection?.reason ?? 'The selected goal and current system state match this available plan.'} APX can temporarily switch to “${candidate.name}”. It records ownership and attempts verified restoration at session end. This may change power use, heat, fan noise or battery life; no FPS improvement is promised. Or start monitoring without changes.`
+      : (rigGameBoost.snapshot().sessions.find(s=>s.id===session.id)?.report?.decisions?.at(-1)?.reason??'Maintain the current configuration.')+' Start monitoring without configuration changes.'
+    const response = await dialog.showMessageBox(mainWindow, { type: candidate ? 'warning' : 'info', title: candidate ? 'Review Game Boost action' : 'Start Game Boost monitoring',
+      message: 'Start a monitored session for ' + profile.name + '?', detail,
+      ...(candidate && profile.autoBoostApproved ? { checkboxLabel: 'Authorize this exact game, objective, evidence and plan transition for 30 days in Adaptive mode', checkboxChecked: false } : {}),
+      buttons: candidate ? [`Apply “${candidate.name}” and start`, 'Start monitoring only', 'Cancel'] : ['Start monitoring', 'Cancel'],
+      defaultId: candidate ? 2 : 1, cancelId: candidate ? 2 : 1, noLink: true })
+    if (selection && response.response === 0) return rigGameBoost.execute(session.id, profile, selection, response.checkboxChecked)
+    if(selection)rigGameBoost.decline(session.id)
+    if (response.response !== (candidate ? 1 : 0)) return null
+    return rigGameBoost.approve(profileId)
+    }finally{rigGameBoost.reviewingProfile(session.id,false)}
+  })
+  ipcMain.handle('studio:rig-game-boost-stop', async (event, profileId: unknown) => {
+    requireMain(event)
+    if (typeof profileId !== 'string' || profileId.length > 120) throw new TypeError('Invalid game profile.')
+    return rigGameBoost.stop(profileId)
+  })
+  ipcMain.handle('studio:rig-installed-games', async event => {
+    requireMain(event)
+    const settings=await studioManager.deviceSettings()
+    return rigGameDiscovery.quickScan(process.platform,process.env,settings.rigGameDiscovery.enabledLaunchers)
+  })
+  ipcMain.handle('studio:rig-game-deep-scan', async event => {
+    requireMain(event)
+    const owner=mainWindow
+    if(!owner||owner.isDestroyed())return []
+    const result=await dialog.showOpenDialog(owner,{title:'Choose game library folders to scan',properties:['openDirectory','multiSelections']})
+    if(result.canceled||!result.filePaths.length)return []
+    const settings=await studioManager.deviceSettings()
+    const limits=settings.rigGameDiscovery
+    return rigGameDiscovery.deepScan(result.filePaths,progress=>{if(!owner.isDestroyed())owner.webContents.send('studio:rig-game-scan-progress',progress)},{...limits,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||studioNativeRecording.activeCapture||studioNativeRecording.activeReplay||overlayManager.isRecording)})
+  })
+  ipcMain.handle('studio:rig-game-deep-scan-cancel',event=>{requireMain(event);rigGameDiscovery.cancelDeepScan()})
+  ipcMain.handle('studio:rig-game-deep-scan-pause',event=>{requireMain(event);rigGameDiscovery.pauseDeepScan()})
+  ipcMain.handle('studio:rig-game-deep-scan-resume',event=>{requireMain(event);rigGameDiscovery.resumeDeepScan()})
+  ipcMain.handle('studio:rig-game-scan-configured',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return []
+    const settings=await studioManager.deviceSettings(),locations=settings.rigGameDiscovery.libraryLocations
+    if(!locations.length)return []
+    return rigGameDiscovery.deepScan(locations,progress=>{if(!owner.isDestroyed())owner.webContents.send('studio:rig-game-scan-progress',progress)},
+      {...settings.rigGameDiscovery,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||studioNativeRecording.activeCapture||studioNativeRecording.activeReplay||overlayManager.isRecording)})
+  })
+  ipcMain.handle('studio:rig-game-pick-executables',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return []
+    const result=await dialog.showOpenDialog(owner,{title:'Select gameplay executable(s)',properties:['openFile','multiSelections'],filters:[{name:'Windows executable',extensions:['exe']}]})
+    const selected=[]
+    for(const filePath of result.filePaths.slice(0,20)){try{const info=await lstat(filePath);if(info.isFile()&&!info.isSymbolicLink()&&path.extname(filePath).toLowerCase()==='.exe')selected.push({path:filePath,name:path.basename(filePath,'.exe')})}catch{/* inaccessible selections are ignored */}}
+    return selected
+  })
+  ipcMain.handle('studio:rig-game-validate-drop',async(event,paths:unknown)=>{
+    requireMain(event);if(!Array.isArray(paths))return []
+    const selected=[]
+    for(const filePath of paths.slice(0,20)){if(typeof filePath!=='string'||!path.isAbsolute(filePath)||path.extname(filePath).toLowerCase()!=='.exe')continue;try{const info=await lstat(filePath);if(info.isFile()&&!info.isSymbolicLink())selected.push({path:filePath,name:path.basename(filePath,'.exe')})}catch{/* Reject missing and inaccessible binaries. */}}
+    return selected
+  })
+  ipcMain.handle('studio:rig-game-pick-folder',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return null
+    const result=await dialog.showOpenDialog(owner,{title:'Select game installation folder',properties:['openDirectory']})
+    return result.canceled?null:result.filePaths[0]??null
+  })
+  ipcMain.handle('studio:rig-game-pick-folders',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return []
+    const result=await dialog.showOpenDialog(owner,{title:'Select game library folders',properties:['openDirectory','multiSelections']})
+    return result.canceled?[]:result.filePaths.slice(0,40)
+  })
+  ipcMain.handle('studio:rig-game-pick-shortcut',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return null
+    const result=await dialog.showOpenDialog(owner,{title:'Select a Windows game shortcut',properties:['openFile'],filters:[{name:'Windows shortcut',extensions:['lnk']}]})
+    if(result.canceled||!result.filePaths[0])return null
+    try{const target=shell.readShortcutLink(result.filePaths[0]).target;if(!target||path.extname(target).toLowerCase()!=='.exe')return null;const info=await lstat(target);return info.isFile()&&!info.isSymbolicLink()?{path:target,name:path.basename(target,'.exe')}:null}catch{return null}
+  })
+  ipcMain.handle('studio:rig-game-pick-artwork',async event=>{
+    requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return null
+    const result=await dialog.showOpenDialog(owner,{title:'Choose game artwork',properties:['openFile'],filters:[{name:'Image',extensions:['png','jpg','jpeg','webp']}]})
+    if(result.canceled||!result.filePaths[0])return null
+    return readRigArtwork(result.filePaths[0])
+  })
+  ipcMain.handle('studio:rig-optimization-actions', (event) => {
+    requireMain(event)
+    return rigOptimizationService.listActions()
+  })
+  ipcMain.handle('studio:rig-optimization-history', (event) => {
+    requireMain(event)
+    return rigOptimizationService.listHistory()
+  })
+  ipcMain.handle('studio:rig-startup-entries', (event) => {
+    requireMain(event)
+    return rigOptimizationService.listStartupEntries()
+  })
+  ipcMain.handle('studio:rig-startup-change', async (event, name: unknown, enabled: unknown) => {
+    requireMain(event)
+    if (typeof name !== 'string' || name.length < 1 || name.length > 200 || typeof enabled !== 'boolean') throw new TypeError('Invalid startup application selection.')
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The APX window is unavailable.')
+    const entry = (await rigOptimizationService.listStartupEntries()).find(item => item.name === name)
+    if (!entry || !entry.canChange || entry.protected || entry.enabled === enabled) throw new Error('This startup entry is unavailable, protected, or already in the requested state.')
+    const response = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: enabled ? 'Restore this startup application?' : 'Disable this startup application?',
+      message: `${enabled ? 'Enable' : 'Disable'} ${entry.name} at sign-in?`,
+      detail: `APX will change only this recognized ${entry.category.replaceAll('-', ' ')} entry in the current user's Run key. The original command is saved in local optimization history and can be restored. APX will verify the change.`,
+      buttons: [enabled ? 'Enable and verify' : 'Disable and verify', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+    })
+    if (response.response !== 0) return null
+    if(center.busy)throw Error('Center busy.')
+    return rigOptimizationService.setStartupEnabled(name, enabled, Date.now())
+  })
+  ipcMain.handle('studio:rig-startup-restore', async (event, transactionId: unknown) => {
+    requireMain(event)
+    if (typeof transactionId !== 'string' || transactionId.length > 150) throw new TypeError('Invalid startup optimization transaction.')
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The APX window is unavailable.')
+    const entry = (await rigOptimizationService.listHistory()).find(item => item.id === transactionId && item.actionId === 'windows:user-startup' && item.status === 'verified')
+    if (!entry) throw new Error('This startup change has no verified recovery record.')
+    const response = await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Restore the previous startup state?',
+      message: 'Restore this application’s previous sign-in behavior?',
+      detail: 'APX checks that the startup entry still matches its saved change. If Windows or another application changed it, APX leaves the newer setting untouched.',
+      buttons: ['Restore and verify', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true })
+    if (response.response !== 0) return null
+    if(center.busy)throw Error('Center busy.')
+    return rigOptimizationService.restoreStartupChange(transactionId, Date.now())
+  })
+  ipcMain.handle('studio:rig-apply-power-plan', async (event, planGuid: unknown) => {
+    requireMain(event)
+    if (typeof planGuid !== 'string' || !/^[{]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[}]?$/i.test(planGuid)) {
+      throw new TypeError('Invalid Windows power-plan selection.')
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The APX window is unavailable.')
+    const audit = await studioManager.scanSystemConfiguration()
+    const choices = audit.availablePowerPlans
+    if (choices.status !== 'available' || !choices.value) throw new Error('APX could not verify the available Windows power plans.')
+    const plan = choices.value.find(item => item.guid.toLowerCase() === planGuid.toLowerCase())
+    if(stability.busy||tuning.pending)throw Error('Resolve Stability Lab or tuning recovery first.')
+    if (plan&&center.owns(plan.guid))throw Error('Use Optimization Lab for processor trials.')
+    if (!plan) throw new Error('That power plan is no longer available. Rescan the system configuration.')
+    const active = audit.activePowerPlan.status === 'available' ? audit.activePowerPlan.value : null
+    if (active?.guid.toLowerCase() === plan.guid.toLowerCase()) throw new Error('That power plan is already active; no change was made.')
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: 'Change Windows power plan?',
+      message: `Switch from “${active?.name ?? 'unknown plan'}” to “${plan.name}”?`,
+      detail: 'This changes the active Windows power plan. Power use, heat, fan noise, or battery life can change. APX has no benchmark evidence that this plan will improve your game. APX will verify the new plan and attempt to restore the original plan if verification fails.',
+      buttons: ['Switch and verify', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+    })
+    if (result.response !== 0) return null
+    if (rigLab.busy || rigGameBoost.busy) throw new Error('Stop Game Boost before changing plans.')
+    return rigOptimizationService.switchPowerPlan(plan, Date.now(), active?.guid)
+  })
+  ipcMain.handle('studio:rig-restore-power-plan', async (event, transactionId: unknown) => {
+    requireMain(event)
+    if (typeof transactionId !== 'string' || transactionId.length > 150) throw new TypeError('Invalid optimization transaction.')
+    if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The APX window is unavailable.')
+    const entry = (await rigOptimizationService.listHistory()).find(item => item.id === transactionId && item.actionId === 'windows:power-plan' && item.status === 'verified')
+    const originalGuid = entry?.original
+    const proposedGuid = entry?.proposed
+    if (!entry || typeof originalGuid !== 'string' || typeof proposedGuid !== 'string') throw new Error('This optimization has no verified change to restore.')
+    const audit = await studioManager.scanSystemConfiguration()
+    if (audit.activePowerPlan.status !== 'available' || audit.activePowerPlan.value?.guid.toLowerCase() !== proposedGuid.toLowerCase()) {
+      throw new Error('Windows power settings changed after this optimization. APX did not overwrite the newer setting.')
+    }
+    const plans = audit.availablePowerPlans.status === 'available' ? audit.availablePowerPlans.value : null
+    const original = plans?.find(plan => plan.guid.toLowerCase() === originalGuid.toLowerCase())
+    if (!original) throw new Error('The original power plan is no longer available.')
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: 'Restore the previous Windows power plan?',
+      message: `Restore “${original.name}”?`,
+      detail: 'APX will recheck the current setting before restoring and will not overwrite a newer Windows change.',
+      buttons: ['Restore and verify', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+    })
+    if (result.response !== 0) return null
+    if (rigLab.busy || rigGameBoost.busy) throw new Error('Stop Game Boost before restoring plans.')
+    return rigOptimizationService.restorePowerPlan(transactionId, Date.now())
+  })
+  ipcMain.handle('studio:rig-monitoring', (event, active: unknown) => {
+    requireMain(event)
+    if (typeof active !== 'boolean') throw new TypeError('Invalid Rig monitoring state.')
+    rigView=active && !mainWindow?.isDestroyed()
+    studioManager.setRigMonitoringActive(rigView)
+  })
+  ipcMain.handle('studio:rig-process-monitoring', (event, active: unknown) => {
+    requireMain(event)
+    if (typeof active !== 'boolean') throw new TypeError('Invalid process monitoring state.')
+    rigProcessMonitor.setActive(active, 'rig-ui')
+  })
+  ipcMain.handle('studio:storage-benchmark', async (event, sizeMb: unknown) => {
+    requireMain(event)
+    if (!Number.isInteger(sizeMb) || ![16, 32, 64, 128].includes(Number(sizeMb))) throw new TypeError('Invalid storage benchmark size.')
+    if (!mainWindow || rigStorageBenchmark) throw new Error('A storage benchmark is already running or APX is closing.')
+    const response = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: 'Run a temporary storage benchmark?',
+      message: `APX will write and read a ${sizeMb} MiB temporary file in your recording folder, then delete that file. This may temporarily affect disk activity.`,
+      detail: 'The benchmark is optional. Do not run it during gameplay. Active recording and replay capture must be stopped.',
+      buttons: ['Run benchmark', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+    })
+    if (response.response !== 0) return null
+    const settings = await studioManager.deviceSettings()
+    if (!settings.recordingsDirectory) throw new Error('Choose a recording folder before testing storage.')
+    const busy = studioNativeRecording.activeCapture || studioNativeRecording.activeReplay || overlayManager.isRecording || Boolean(studioExport || startingExport)
+    if (busy) throw new Error('Stop recording, replay capture, and exports before testing storage.')
+    const controller = new AbortController()
+    if(stability.busy||center.busy||centerBlocked())throw Error('Storage tests require an idle system.')
+    rigStorageBenchmark = controller
+    try { return await runRigStorageBenchmark(settings.recordingsDirectory, Number(sizeMb) * 1024 ** 2, busy, controller.signal) as RigStorageBenchmarkResult }
+    finally { if (rigStorageBenchmark === controller) rigStorageBenchmark = null }
+  })
+  ipcMain.on('studio:storage-benchmark-cancel', (event) => {
+    if (isMainRenderer(event)) rigStorageBenchmark?.abort()
   })
   ipcMain.handle('studio:calibrate-encoder', async (event) => {
     requireMain(event)
@@ -611,7 +1156,9 @@ function registerStudioIpc() {
       && studioNativeRecording.settingsLocked) {
       throw new Error('Stop the native recording before changing native recording settings.')
     }
-    return studioManager.updateSettings(value)
+    const settings = await studioManager.updateSettings(value)
+    if (value && typeof value === 'object' && ['rigGameProfiles','rigGuard','rigPerformanceTarget','rigPerformanceDisplayId'].some(key => key in value)) rigGameBoost.setProfiles(settings.rigGameProfiles,settings.rigPerformanceTarget,settings.rigPerformanceDisplayId,settings.rigGuard)
+    return settings
   })
   ipcMain.handle('studio:choose-recordings-directory', (event) => {
     requireMain(event)
@@ -694,6 +1241,9 @@ function createWindow() {
     mainWindow.on('page-title-updated', (event) => event.preventDefault())
   }
 
+  mainWindow.webContents.on('render-process-gone',releaseViews)
+  mainWindow.webContents.on('did-start-navigation',(_e,_url,inPlace,top)=>{if(top&&!inPlace)releaseViews()})
+  mainWindow.once('closed',releaseViews)
   installExternalLinkHandling(mainWindow, developmentUrl)
 
   mainWindow.once('ready-to-show', () => {
@@ -752,6 +1302,7 @@ function createWindow() {
 
   void overlayManager.initialize(mainWindow)
   mainWindow.on('closed', () => {
+    rigProcessMonitor.stop()
     studioNativeRecording.cancelCalibration()
     compatibilityHighlightAvailable = false
     updateOverlayHighlightAvailability()
@@ -763,6 +1314,9 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  let displayRefreshTimer:ReturnType<typeof setTimeout>|undefined
+  const refreshDisplays=()=>{if(displayRefreshTimer)clearTimeout(displayRefreshTimer);displayRefreshTimer=setTimeout(()=>{void studioManager.refreshHardwareInventory().catch(()=>undefined)},800)}
+  screen.on('display-added',refreshDisplays);screen.on('display-removed',refreshDisplays);screen.on('display-metrics-changed',refreshDisplays)
   Menu.setApplicationMenu(null)
   await configurePermissions(developmentUrl, () => mainWindow)
   screenCaptureManager.initialize()
@@ -790,13 +1344,35 @@ app.whenReady().then(async () => {
       || typeof size !== 'number' || typeof modified !== 'number' || !Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(modified)) return
     return rememberLegacyVideoSource(assetId, name, size, modified, localId)
   })
+  resources.prefs=preferences(await readResources(resourceFile).catch(()=>null))
+  registerResources()
   registerOverlayIpc()
   registerScreenCaptureIpc()
   registerStudioIpc()
   registerStudioExportIpc()
+  registerUpdateIpc()
 
+  resources.stage('Recovery','Protected')
+  await rigReceipts.initialize()
+  await tuning.initialize()
+  powerMonitor.on('suspend',()=>{
+    void stability.interrupt()
+    void rigLab.cancel().catch(console.error)
+    rigStorageBenchmark?.abort()
+  })
+  powerMonitor.on('resume',refreshDisplays)
+  await stability.initialize()
+  await center.initialize()
+  await drivers.initialize()
+  await rigLab.initialize()
+  await rigGameBoost.initialize()
+  const rigSnapshot={settings:await studioManager.deviceSettings()}
+  recovery=false
+  resources.stage('Recovery','Dormant')
+  rigGameBoost.setProfiles(rigSnapshot.settings.rigGameProfiles,rigSnapshot.settings.rigPerformanceTarget,rigSnapshot.settings.rigPerformanceDisplayId,rigSnapshot.settings.rigGuard)
   await createSplash()
   createWindow()
+  void updateService.initialize()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void createSplash().then(createWindow)
@@ -804,7 +1380,18 @@ app.whenReady().then(async () => {
   })
 })
 
-app.on('before-quit', () => {
+let completingQuit = false
+app.on('before-quit', event => {
+  if (!completingQuit) {
+    event.preventDefault()
+    completingQuit = true
+    recovery=true
+    clearInterval(ticker)
+    void Promise.all([stability.stop(),rigLab.cancel()]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
+    return
+  }
+  updateService.stop()
+  studioManager.shutdownMonitoring()
   void studioNativeRecording.stopIdlePreview()
   try { studioNativeRecording.requestStop() } catch (error) { console.error('Could not signal native recording to stop', error) }
   if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy()

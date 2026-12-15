@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { OverlayAction, OverlayDisplay, OverlayLayoutDraft, OverlayPreviewSample, OverlayRuntimeSnapshot, OverlaySettings, OverlaySettingsPatch, OverlayShortcutStatus, OverlayVoiceSnapshot } from '../src/overlay/types.js'
 import type { ScreenSourcePickerRequest } from '../src/live/types/screenShare.js'
-import type { StudioAudioEndpoint, StudioEncoderVerification, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../src/studio/types.js'
+import type { RigStorageBenchmarkResult, StudioAudioEndpoint, StudioEncoderVerification, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../src/studio/types.js'
+import type { SceneArrangement } from '../src/studio/studioScenes.js'
 import type { OfflineExportPlan } from '../src/studio/offlineExportPlan.js'
 import type { OverlayEvent, QueuedOverlayEvent } from '../src/overlay/events.js'
+import type { UpdatePreferences, UpdateStatus } from '../src/updates/types.js'
 
 const removeListener = (channel: string, listener: (...args: unknown[]) => void) => {
   ipcRenderer.removeListener(channel, listener)
@@ -11,6 +13,18 @@ const removeListener = (channel: string, listener: (...args: unknown[]) => void)
 
 contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   getInfo: () => ipcRenderer.invoke('desktop:get-info') as Promise<{ version: string; platform: string }>,
+  updates: Object.freeze({
+    getStatus: () => ipcRenderer.invoke('updates:get-status') as Promise<UpdateStatus>,
+    check: () => ipcRenderer.invoke('updates:check') as Promise<UpdateStatus>,
+    download: () => ipcRenderer.invoke('updates:download') as Promise<UpdateStatus>,
+    setPreferences: (preferences: UpdatePreferences) => ipcRenderer.invoke('updates:set-preferences', preferences) as Promise<UpdateStatus>,
+    install: () => ipcRenderer.invoke('updates:install') as Promise<{ installed: boolean; workloads: UpdateStatus['workloads'] }>,
+    onStatus: (callback: (status: UpdateStatus) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: UpdateStatus) => callback(status)
+      ipcRenderer.on('updates:status', listener)
+      return () => ipcRenderer.removeListener('updates:status', listener)
+    },
+  }),
   setCaptionTheme: (theme: 'light' | 'dark') => ipcRenderer.send('desktop:caption-theme', theme),
   overlay: Object.freeze({
     captureShortcut: (active: boolean) => ipcRenderer.send('overlay:shortcut-capture', active),
@@ -52,6 +66,8 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     },
   }),
   capture: Object.freeze({
+    setNextStudioLayerCapture: () => ipcRenderer.send('capture:next-studio-layer'),
+    clearNextStudioLayerCapture: () => ipcRenderer.send('capture:clear-next-studio-layer'),
     onSourcePickerRequest: (callback: (request: ScreenSourcePickerRequest) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, request: ScreenSourcePickerRequest) => callback(request)
       ipcRenderer.on('capture:source-picker-request', listener)
@@ -61,6 +77,52 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   }),
   studio: Object.freeze({
     getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    getRigInstalledGames: () => ipcRenderer.invoke('studio:rig-installed-games') as Promise<import('../src/rig/installedGames.js').RigGameDiscoveryResult>,
+    deepScanRigGameFolder: () => ipcRenderer.invoke('studio:rig-game-deep-scan') as Promise<import('../src/rig/installedGames.js').InstalledRigGame[]>,
+    cancelRigGameDeepScan: () => ipcRenderer.invoke('studio:rig-game-deep-scan-cancel') as Promise<void>,
+    onRigGameScanProgress: (callback: (progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void) => { const listener=(_event:Electron.IpcRendererEvent,progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>callback(progress);ipcRenderer.on('studio:rig-game-scan-progress',listener);return()=>ipcRenderer.removeListener('studio:rig-game-scan-progress',listener) },
+    pauseRigGameDeepScan: () => ipcRenderer.invoke('studio:rig-game-deep-scan-pause') as Promise<void>,
+    resumeRigGameDeepScan: () => ipcRenderer.invoke('studio:rig-game-deep-scan-resume') as Promise<void>,
+    scanConfiguredRigGameLocations: () => ipcRenderer.invoke('studio:rig-game-scan-configured') as Promise<import('../src/rig/installedGames.js').InstalledRigGame[]>,
+    pickRigGameExecutables: () => ipcRenderer.invoke('studio:rig-game-pick-executables') as Promise<{path:string;name:string}[]>,
+    validateDroppedRigGameExecutables: (files:File[]) => ipcRenderer.invoke('studio:rig-game-validate-drop',files.slice(0,20).map(file=>webUtils.getPathForFile(file))) as Promise<{path:string;name:string}[]>,
+    pickRigGameFolder: () => ipcRenderer.invoke('studio:rig-game-pick-folder') as Promise<string|null>,
+    pickRigGameFolders: () => ipcRenderer.invoke('studio:rig-game-pick-folders') as Promise<string[]>,
+    pickRigGameShortcut: () => ipcRenderer.invoke('studio:rig-game-pick-shortcut') as Promise<{path:string;name:string}|null>,
+    pickRigGameArtwork: () => ipcRenderer.invoke('studio:rig-game-pick-artwork') as Promise<string|null>,
+    lab: (cmd:import('../src/rig/lab.js').LabCommand)=>ipcRenderer.invoke('studio:lab',cmd) as Promise<void>,
+    labState: ()=>ipcRenderer.invoke('studio:lab-state') as Promise<import('../src/rig/lab.js').LabState>,
+    drivers:(cmd:import('../src/rig/drivers.ts').Command)=>ipcRenderer.invoke('studio:drivers',cmd),
+    stability:(cmd:import('../src/rig/stability.ts').Command)=>ipcRenderer.invoke('studio:stability',cmd),
+    tuning:(cmd:import('../src/rig/tuning.ts').Command)=>ipcRenderer.invoke('studio:tuning',cmd),
+    optimizationCenter:(cmd:import('../src/rig/center.ts').CenterCommand)=>ipcRenderer.invoke('studio:optimization-center',cmd),
+    engineControl:(command:import('../src/rig/decision.ts').EngineCommand)=>ipcRenderer.invoke('studio:rig-engine-control',command),
+    receipts:(command?:{remove:string}|{keep:number})=>ipcRenderer.invoke('studio:rig-receipts',command),
+    getRigOptimizationMemory: () => ipcRenderer.invoke('studio:rig-optimization-memory') as Promise<import('../src/rig/optimizationMemory.js').OptimizationMemorySnapshot>,
+    removeRigOptimizationMemory: (id: string) => ipcRenderer.invoke('studio:rig-optimization-memory-remove', id) as Promise<import('../src/rig/optimizationMemory.js').OptimizationMemorySnapshot>,
+    clearRigOptimizationMemory: () => ipcRenderer.invoke('studio:rig-optimization-memory-clear') as Promise<import('../src/rig/optimizationMemory.js').OptimizationMemorySnapshot>,
+    activateRigGameBoost: (profileId: string) => ipcRenderer.invoke('studio:rig-game-boost-activate', profileId) as Promise<import('../src/rig/gameBoost.js').RigGameSession | null>,
+    stopRigGameBoost: (profileId: string) => ipcRenderer.invoke('studio:rig-game-boost-stop', profileId) as Promise<import('../src/rig/gameBoost.js').RigGameSession | null>,
+    scanSystemConfiguration: () => ipcRenderer.invoke('studio:scan-system-configuration') as Promise<import('../src/rig/systemAudit.js').SystemConfigurationSnapshot>,
+    applyRigPowerPlan: (planGuid: string) => ipcRenderer.invoke('studio:rig-apply-power-plan', planGuid) as Promise<import('../src/rig/optimizationActions.js').OptimizationTransaction | null>,
+    restoreRigPowerPlan: (transactionId: string) => ipcRenderer.invoke('studio:rig-restore-power-plan', transactionId) as Promise<import('../src/rig/optimizationActions.js').OptimizationTransaction | null>,
+    getRigOptimizationActions: () => ipcRenderer.invoke('studio:rig-optimization-actions') as Promise<ReturnType<import('../src/rig/optimizationActions.js').OptimizationActionService<unknown>['list']>>,
+    getRigOptimizationHistory: () => ipcRenderer.invoke('studio:rig-optimization-history') as Promise<import('../src/rig/optimizationActions.js').OptimizationTransaction[]>,
+    getRigStartupEntries: () => ipcRenderer.invoke('studio:rig-startup-entries') as Promise<import('../src/rig/startup.js').RigStartupEntry[]>,
+    changeRigStartup: (name: string, enabled: boolean) => ipcRenderer.invoke('studio:rig-startup-change', name, enabled) as Promise<import('../src/rig/optimizationActions.js').OptimizationTransaction | null>,
+    restoreRigStartup: (transactionId: string) => ipcRenderer.invoke('studio:rig-startup-restore', transactionId) as Promise<import('../src/rig/optimizationActions.js').OptimizationTransaction | null>,
+    resourceActivity:(owner:string,state:string)=>ipcRenderer.send('resource:activity',owner,state),
+    resourceRoute:(name:string)=>ipcRenderer.invoke('resource:route',name),
+    resourceMonitor:(active:boolean,prefs?:unknown)=>ipcRenderer.invoke('resource:monitor',active,prefs),
+    onResourcePolicy:(fn:(p:import('../src/rig/resources.ts').Policy)=>void)=>{
+     const listener=(_:unknown,p:import('../src/rig/resources.ts').Policy)=>fn(p)
+     ipcRenderer.on('resource:policy',listener)
+     return ()=>{ipcRenderer.removeListener('resource:policy',listener)}
+    },
+    setRigMonitoring: (active: boolean) => ipcRenderer.invoke('studio:rig-monitoring', active) as Promise<void>,
+    setRigProcessMonitoring: (active: boolean) => ipcRenderer.invoke('studio:rig-process-monitoring', active) as Promise<void>,
+    runStorageBenchmark: (sizeMb: 16 | 32 | 64 | 128) => ipcRenderer.invoke('studio:storage-benchmark', sizeMb) as Promise<RigStorageBenchmarkResult | null>,
+    cancelStorageBenchmark: () => ipcRenderer.send('studio:storage-benchmark-cancel'),
     audioEndpoints: (refresh?: boolean) => ipcRenderer.invoke('studio:audio-endpoints', refresh) as Promise<StudioAudioEndpoint[] | undefined>,
     calibrateEncoder: () => ipcRenderer.invoke('studio:calibrate-encoder') as Promise<StudioEncoderVerification>,
     cancelCalibration: () => ipcRenderer.send('studio:cancel-calibration'),
@@ -98,6 +160,8 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
     notifyExportFailed: () => ipcRenderer.invoke('studio:export-failed') as Promise<void>,
     registerLocalMedia: (file: File) => ipcRenderer.invoke('studio:register-local-media', webUtils.getPathForFile(file)) as Promise<{ id: string; mimeType: string }>,
     getSnapshot: () => ipcRenderer.invoke('studio:get-snapshot') as Promise<StudioSnapshot>,
+    getSceneArrangement: () => ipcRenderer.invoke('studio:get-scenes') as Promise<SceneArrangement | null>,
+    updateSceneArrangement: (arrangement: SceneArrangement) => ipcRenderer.invoke('studio:update-scenes', arrangement) as Promise<SceneArrangement>,
     updateSettings: (patch: Partial<StudioSettings>) => ipcRenderer.invoke('studio:update-settings', patch) as Promise<StudioSettings>,
     chooseRecordingsDirectory: () => ipcRenderer.invoke('studio:choose-recordings-directory') as Promise<StudioSettings | null>,
     checkCompatibilityStorage: () => ipcRenderer.invoke('studio:check-compatibility-storage') as Promise<void>,
@@ -108,6 +172,14 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
 
 export type ApxDesktopBridge = {
   getInfo: () => Promise<{ version: string; platform: string }>
+  updates: {
+    getStatus: () => Promise<UpdateStatus>
+    check: () => Promise<UpdateStatus>
+    download: () => Promise<UpdateStatus>
+    setPreferences: (preferences: UpdatePreferences) => Promise<UpdateStatus>
+    install: () => Promise<{ installed: boolean; workloads: UpdateStatus['workloads'] }>
+    onStatus: (callback: (status: UpdateStatus) => void) => () => void
+  }
   setCaptionTheme: (theme: 'light' | 'dark') => void
   overlay: {
     getSettings: () => Promise<OverlaySettings>
@@ -129,6 +201,8 @@ export type ApxDesktopBridge = {
     onShortcutStatus: (callback: (status: OverlayShortcutStatus) => void) => () => void
   }
   capture: {
+    setNextStudioLayerCapture: () => void
+    clearNextStudioLayerCapture: () => void
     onSourcePickerRequest: (callback: (request: ScreenSourcePickerRequest) => void) => () => void
     resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => Promise<void>
   }
@@ -138,6 +212,8 @@ export type ApxDesktopBridge = {
     stopNativePreview: () => Promise<{ destination: string; counters: string; interrupted: boolean } | null>
     registerLocalMedia: (file: File) => Promise<{ id: string; mimeType: string }>
     getSnapshot: () => Promise<StudioSnapshot>
+    getSceneArrangement: () => Promise<SceneArrangement | null>
+    updateSceneArrangement: (arrangement: SceneArrangement) => Promise<SceneArrangement>
     updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
     chooseRecordingsDirectory: () => Promise<StudioSettings | null>
     openRecordingsDirectory: () => Promise<void>

@@ -6,6 +6,86 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 
 > Status is a development assessment. Native remains Experimental.
 
+ST1-005, ST1-006 and ST1-007 are tracked in the [Stage 1 validation report](studio-stage1-005-007-report.md). ST1-005 has synthetic decoded-output evidence; ST1-006 has configuration migration/recovery tests; ST1-007 now has real counters but remains blocked on matched physical gameplay and OBS runs.
+
+## APX Rig Stage 2 — current progress
+
+Implementation readiness is tracked independently from physical/production readiness. Independent Rig software work continues while hardware tests remain pending; no physical capability is marked verified based solely on UI or mocked tests.
+
+| Ticket | Status | Evidence and remaining work |
+|---|---|---|
+| RIG-ST2-001 System Configuration Audit | Partial | Added a versioned read-only snapshot, Windows scan, active/available power plan and GPU driver inventory, Game Mode/HAGS/Game DVR registry values, app graphics preferences, startup entries, virtual memory, memory pressure, display state, APX resource use, shared storage counters, recorder process checks, power source and reboot-pending checks. Added manual rescan with configuration-change detection and an Advanced > Tools > System audit page. Windows runtime smoke detected the Atlas power scheme, RTX 5060 driver, 17 startup entries and current HAGS/Game DVR values. Supported display-mode enumeration and publisher attribution are explicitly unavailable; Game Mode and several registry values reflect machine configuration but need cross-checking against Windows Settings. Add independent PowerShell permission/error fixtures and broader recorder-process coverage before acceptance. No system changes are made. |
+| RIG-ST2-002 Intelligent Recommendation Engine | Partial | Added `src/rig/recommendations.ts` with deterministic advisory rules for available power plans, sustained CPU/memory pressure, measured GPU load and VRAM use, battery state, and unavailable Game Mode state. Integrated goal selection plus evidence, current/proposed configuration, tradeoffs, confidence, permissions, restart, reversibility and verification details into My Rig. Goal and dismissed/intentional recommendation IDs now use validated existing local settings persistence. It never promises FPS gains or applies system changes automatically. Remaining: broader hardware/game-history context and Windows gameplay validation. |
+| RIG-ST2-003 Safe Optimization Execution | Partial | Fixed allowlisted executor supports existing power plans and approved current-user Run-key entries. Both require a native confirmation, preserve before-state, verify the result, and expose rollback; unexpected external changes are refused. Tests use mocked adapters; no system change was made during development. APX-only runtime actions remain. |
+| RIG-ST2-004 Optimization History and Recovery | Partial | Versioned atomic recoverable local history is bounded to 100 transactions. It records pending/verified/rolled-back/recovery-required states, reconciles interrupted power plan transactions at history read, and restores verified power/startup changes only after checking for external conflicts. Startup recovery treats an ambiguous interrupted disable as recovery-required. Full session restore and Windows crash/reboot fixtures remain. |
+| RIG-ST2-005 Startup Application Manager | Partial | Advanced Startup Apps lists current-user Run entries, publisher/executable availability, conservative protected classifications, search and measured-impact-unavailable state. Only recognized optional entries can be changed, through the shared action service and native confirmation; history supports restore. Other startup sources are explicitly out of scope. Needs Windows manual validation of enabled/disabled discovery and recovery. |
+| RIG-ST2-006 Intelligent Power Management | Partial | Read-only available/active plan audit, confirmed selection, verification and conflict-safe recovery exist. Goal-based plan recommendations are informational; Game Boost supports separately authorized AC/battery-aware plan transitions pending physical validation. |
+| RIG-ST2-007 Dedicated Rig Settings | Implemented; automated validation pending | Existing dedicated settings dialog is part of Rig, backed by the authoritative local Studio settings store, with Apply, Cancel, OK and restore defaults. It controls dashboard/interface/graph/density/temperature/grid/tooltip/background-monitoring preferences. Re-run tests and verify persistence after full desktop restart. |
+
+## Current assignment progress — hardware-first Rig
+
+| Workstream | Implementation | Automated validation | Physical validation |
+|---|---|---|---|
+| Game library/profile foundation | Partial: local per-game executable associations, Steam installed-game metadata discovery, profile targets, validation, persistence and unique executable process matching are wired into Games. Other launcher discovery and identity validation remain incomplete. | Fresh reconciliation: **189 passed, 0 failed, 0 skipped**. Desktop check and frontend production build pass. | Verify game launch/exit, multiple processes and detection accuracy on Windows. |
+| Game Boost execution | Software connected for one supported action, temporary Windows plan selection. See execution validation below. | Transaction and session tests passed. | Live Windows game and recovery validation pending. |
+| APX Core resource lifecycle | Partial: focus/minimize state suspends decorative motion, Rig/process polling pauses while inactive unless background monitoring is enabled, and Studio preview/playback pause while hidden. Recording/replay worker paths remain separate. Shared workload coordinator and module isolation are incomplete. | **171 passed, 0 failed, 0 skipped**; desktop type-check and production build passed. | Validate CPU/GPU behavior during game/recording and focus changes. |
+| Hardware telemetry and diagnostics | Partial: OS counters plus current NVIDIA driver telemetry, bounded shared history, diagnostics for sustained CPU/GPU/VRAM/RAM/disk and exposed NVIDIA temperature/power throttle evidence. No new hardware SDKs or unsigned drivers. | **171 passed, 0 failed, 0 skipped**; telemetry parser and diagnostic tests included; type-check/build passed. | Verify per-adapter readings against vendor tools; CPU thermal and broad vendor metrics remain unavailable/blocked. |
+| FPS and frame-time collection | Optional external PresentMon 2.3.1, Intel signature checked before launch, PID/swapchain-scoped application-present intervals, bounded history, averages, slowest 1%/0.1%, percentiles and >50 ms stutters. Not bundled; `APX_PRESENTMON_PATH` or the detected RTSS provider is required. | Fresh full suite **189 passed**, including PresentMon header/parser/PID tests, CSV comparison and timing-control checks. Desktop check and frontend build pass. | Provider smoke ran against a non-rendering control. Live game data, per-title coverage and anti-cheat compatibility remain unverified. |
+| Game Boost performance comparison | Paired capture protocol and offline CSV tool prepared. | Synthetic comparison passed. | Matched physical runs pending. |
+| Manufacturer integration | Research completed; see [hardware integration research](apx-rig-hardware-integration-research.md). Tuning controls remain disabled. | N/A | License, packaging, compatibility and recovery review required before adoption. |
+| Stage 4 integration / Stage 5 resource foundations | Partial foundations only: resource lifecycle hooks are in place, but no shared ResourceCoordinator/background scheduler or session history contract is complete. | Regressions to be checked fresh. | Overhead and sustained workload measurements pending. |
+
+### Game Boost execution validation — 2026-12-12
+
+Recovered SSD worktree at `050053d`, with pre-existing local work preserved. `git fsck --full --no-dangling` exited 0. Earlier recorded final was **187 passed**; this reconciliation rerun passed **189 passed, 0 failed, 0 skipped** via `node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs`. `npm run desktop:check` and `npm run build` passed after the UI reconciliation. No packaging, publishing or release.
+
+- Execution and recovery use the existing allowlist and verified Windows plan transaction. Native consent can authorize a specific plan transition and game configuration for later eligible sessions. Auto-start alone grants monitoring only. No clock, voltage, startup or driver adjustments. Tests include consent, revalidation, serial sessions, overlap, exit during verification and simulated restart with the transaction service and a mock Windows adapter.
+- Selection requires AC for CPU-driven performance changes or battery for the efficiency goal. Sustained CPU, GPU, VRAM, memory, disk and temperature pressure are suspected limitations. Driver-reported throttle states are confirmed observations. Missing or competing evidence can skip execution.
+- Simple Games shows activation, goals, detection, results and restoration state. Advanced adds plan control, CPU/GPU and frame graphs, observations, overhead and restoration history. Frame capture is opt-in. Intel-signed PresentMon 2.3.1 started against a non-rendering process and stopped without a remaining APX ETW session. Live game frame capture remains unverified.
+- Minimal Footprint Mode uses background identity polling and shared telemetry. The isolated Windows worker returned 28 samples in 30.4804924 seconds on 16 logical CPUs, consuming 0.265625 CPU-seconds with 85.58984375 MiB final working set. Node harness CPU time was 0.063 seconds. These measurements exclude the rest of APX.
+- [Physical validation and benchmark procedure](rig-game-boost-validation.md) includes matched APX-closed runs and a tested CSV comparison tool. Real game detection, plan changes and restoration, crash recovery, anti-cheat compatibility, workload continuity, dashboard interaction and full-app overhead remain pending. No system settings were changed and no performance improvement is claimed.
+
+### Game Boost V1 feature reconciliation
+
+| Capability | Status in the current implementation | Remaining limitation |
+|---|---|---|
+| Optimization Lab | Partial: Configuration recommendations provide measured evidence, tradeoffs, dismiss/intentional state, native confirmation and transaction history. The section is now labeled Optimization Lab. | No isolated benchmark sandbox; review is limited to existing supported actions. |
+| Performance Target | Implemented as global and per-game performance-goal selectors, now labeled as targets. | Goal presets only; no numeric FPS or frame-time target. |
+| Optimization Memory | Implemented: explicit consent persists the exact plan transition and profile/game identity. Profile changes, disabling auto-start, or disabling plan proposals invalidate that grant. | Limited to one reversible Windows power-plan action; no learned hardware settings. |
+| Frame Guard | Partial: recent telemetry, power source, competing pressure, throttle flags, overlap, process-feed freshness, and profile consent gate execution. Live results identify confirmed and suspected conditions. | A conservative action gate, not an FPS limiter or realtime frame-protection mechanism. Coverage depends on available providers. |
+| Performance Receipt | Partial: session results retain the action, restoration status, PresentMon data when available, pressure observations, hardware samples and APX process averages. | No causal before/after claim; values remain unavailable when providers are absent. |
+| Adaptive Performance Engine | Partial: explicitly granted exact-plan transitions can be re-evaluated and repeated for eligible sessions, then restored. | One reversible power-plan action only; no hardware tuning, numeric target tracking or measured gain. |
+
+Reconciliation note: the earlier 180-test/no-provider response did not inspect the latest uncommitted files. Current `main` at `050053d7` has the 2.3.1 PresentMon integration, tests and validation records; the fresh suite is 189/189. `git worktree list` and searches of the Codex worktree/recovery locations found one APX checkout, not separate divergent worktrees. The active source work remained uncommitted and was preserved.
+
+### Workspace recovery — 2026-12-12
+
+Development continues in the recovered SSD workspace; the failing `X:\APX-Dev` checkout was not modified during recovery. The original uncommitted tree was overlaid onto a new checkout from the remote mirror at commit `050053d7cdaeb6a16fc744eda86416e4b51d1b93`. SHA-256 comparison verified all 438 sampled source/config files in the source manifest against the recovery copy and recovered worktree. The original X: Git object database contained an unreadable/corrupt object, so Git metadata was restored from the remote mirror; two unchanged files could not be independently hashed from X: but are present from the matching commit. See the recovery directory manifest and patch for evidence. No changes were pushed or released.
+
+## Studio production workspace follow-up
+
+| Phase | Status | Evidence and remaining work |
+|---|---|---|
+| 1. Workspace | Partial | Simple, Guided, and Advanced use existing settings IDs. Recording and production dock visibility persists independently of collapse and size. Performance Statistics reports existing recorder counters. Verify responsive layouts and mode switches during active desktop sessions. Preview retains its separate playback toggle. |
+| 2. Scenes | Needs validation | Compatibility composes the primary capture with additional camera, image, and text layers. Preview selection, moving, eight resize handles, crop, rotation, and the numerical inspector use the same logical canvas geometry as the recording. Scene settings now persist in the authoritative versioned Studio configuration with backup and migration. Physical camera routing, desktop restart, and live replay still require validation. General video-file layers, snapping, guides and scene undo/redo remain. |
+| 3. Audio | Partial | Compatibility mixes simultaneous input devices and shared system audio into one track with persisted per-device gain and mute, measured peak and RMS, a clipping indicator, and a disconnect notice. Device activation is session-scoped. Application audio, isolated Compatibility tracks, per-source monitoring and DSP, sync offsets, and independent Editor mixing/export remain. Native already records supported WASAPI streams and needs physical validation. |
+| 4. Configuration | Partial | Compatibility checks MediaRecorder format support before applying recording constraints. Existing output, destination, replay and Native remux settings remain. Vendor encoder probes and selection, HEVC, AV1, MKV, rate control, presets, keyframes, filename templates, sample rate and track assignment remain. |
+| 5. Adaptive configuration | Partial | Existing automatic and manual profiles remain. Verified vendor encoder, live GPU utilization and storage-aware recommendations remain. |
+| 6. Studio Guard | Partial | Workspace exposes elapsed time, recorded bytes, storage availability, native frame/sample rates and encoder counters, plus Compatibility compositor FPS, source frame callbacks, missed input frames and draw cost. Native/system/app CPU and system/app memory are available where Windows supplies them. Compatibility encoder FPS, GPU utilization/memory, measured A/V drift and physical overload validation remain unavailable or unverified. |
+| 7. Reliability | Needs validation | Existing recovery, replay, Library and Editor paths retained. Physical reconnects, multi-hour sync, disk exhaustion, live scene switching, isolated track export and matched OBS testing remain open. |
+
+### Next Generation Recording Experience
+
+The implementation order in the follow-up brief puts interactive source composition and preview-to-output verification in P0. The current implementation extends the Compatibility recorder and leaves the Native Experimental worker unchanged.
+
+| Workstream | Current state |
+|---|---|
+| P0 composition and Studio interface | Playable local implementation. A 60.01-second Electron WebM test combined a primary feed, webcam fixture, and cropped, rotated handcam fixture at 640 × 360 and a 30 FPS target. All five sampled points matched exactly between live preview and decoded recording. A separate Electron test verified pointer capture and dragging at 125% zoom, eight handles, aspect-preserving resize, locked-source protection, and deselection. Fixture feeds were generated locally. These tests provide no physical camera, sustained gameplay, or performance benchmark results. |
+| P0 audio, reliability, and benchmarking | Compatibility uses a single mixed audio track. Native has an existing WASAPI multi-stream path. A separate Electron fixture ran the normal Compatibility recorder with three sources, decoded the saved replay while the session continued, decoded the final recording, and confirmed the preview remained active after stopping. Independent Compatibility tracks, full app restart with physical devices, replay beyond its current Compatibility window, and matched OBS benchmarks remain. |
+| P1 Adaptive Capture, profiles, Guard 2.0, Moments, and preflight | Existing recommendations, hardware probes, highlights, replay, and Guard remain. This composition increment adds disconnected-camera and unreadable-image checks. The requested benchmark, game-profile lifecycle, expanded diagnostics, and session-aware flows remain. |
+| P2 MultiTrack, Creator Format, audio intelligence, privacy, and background jobs | Dedicated independent source encoding, additional framing/export, privacy workflows, and persistent job management remain. |
+| P3 Squad Capture, presets, and local sharing | Multi-device capture, synchronized multi-perspective editing, preset exchange, and authorized peer-to-peer media transfer remain. |
+
 ## Studio Editor
 
 | § | Requirement | Status | Evidence and remaining work |
@@ -84,9 +164,9 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 | 62 | Gameplay awareness | Partial | Manual Gameplay Mode and documented foreground recognition exist. Recognition is limited to supported games while automatic DND is enabled. Per-game configuration remains. |
 | 63 | Calibration | Partial | Optional cancellable bounded H.264 test encoded 300 frames and decoded output on local Windows. Decoder, storage throughput, preview tests and cancellation/pressure drills remain. |
 | 64 | Apply recommendations | Partial | Configuration applies Balanced to actual Studio device settings; rollback restored manual output in a Windows fixture. Individual recommendations and broader preview/storage policies remain. |
-| 65 | My Rig workspace | Needs refinement | Six views exist with measured hardware, tools and preferences. Device naming, bounded performance charts and stronger dashboard acceptance remain. |
+| 65 | My Rig workspace | Partial | Simple/Advanced, dedicated local settings and dashboard customization remain in the existing workspace/store. Added bounded graphs for CPU, memory, GPU, VRAM, encoder, GPU temperature, disk and network; graph settings persist across restart. Telemetry uses Windows performance counters and NVIDIA driver telemetry where available; unsupported metrics remain unavailable. Fresh automated validation is recorded in the [Rig Stage 1 tracker](apx-rig-stage1-tracker.md). CPU sensor coverage, broader adapter support, physical validation and overhead measurements remain open. Feedback DB migration remains a separate infrastructure blocker. |
 | 66 | Device persistence/history | Needs validation | Capture profile, manual output and Gameplay Mode use local settings and bounded atomic history. Apply and rollback verified; full restart and hardware-change tests remain. |
-| 67 | Monitoring overhead | Partial | Resource sampling is cached, hardware inventory is deduplicated and hidden panels stop polling. Measure overhead and expand event-driven hardware invalidation. |
+| 67 | Monitoring overhead | Partial | Rig provider processes start only while the workspace is visible or background monitoring is enabled, and stop on navigation, opt-out or application quit. On this PC, limiting wildcard counters to relevant GPU engine classes reduced measured collector CPU from 2.953% to 0.277% and counter intervals from 1.847 s to 1.056 s; NVIDIA updated at 1.012 s. The requested mode-by-mode CPU/GPU/memory comparisons and renderer/native-worker attribution remain unmeasured; see the [Rig Stage 1 tracker](apx-rig-stage1-tracker.md). |
 | 68 | Hardware privacy | Needs validation | Hardware queries use local APIs and avoid serial numbers/MACs. Audio endpoint IDs are used only in the worker. Review diagnostic exposure and device isolation. |
 | 69 | Future optimizer foundation | Partial | Device config and deterministic recommendations provide extension points. Common structured recommendation/reversibility metadata remains. System-wide optimizers are excluded. |
 
@@ -159,3 +239,150 @@ Baseline reviewed against integration commit `1f26a53`, the working tree, the 10
 2. Finish and validate multistream waveform inspection without changing existing playback or export behavior. Close any reliability regressions and checkpoint.
 3. Follow the tracker for remaining Editor, capture, adaptive and Settings implementation. Run regressions after each phase and update the evidence for every changed section.
 4. Double-check the whole tracker against behavior and recorded validation before publishing. Web deployment and the Windows release are separate release paths. A successful web deployment cannot validate or ship Native recording.
+
+### RIG-ADV-001 — Optimization Lab
+
+- Implementation — Dedicated Games-adjacent workspace, repeatable manual baseline and individual plan trials, warm-up and timed PresentMon windows, local snapshots, review, cancellation and journal recovery.
+- Automated validation — Capture windows, mismatches and validation passed, along with desktop check and build.
+- Physical validation — Pending game, cancellation and Windows restoration checks.
+
+### RIG-ADV-002 — Performance Target
+
+- Implementation — Global FPS/objective default persists in the authoritative local Studio settings; existing per-game target values remain overrides, and missing values inherit the global target. Per-game and Lab controls support refresh, uncapped, consistency, power efficiency and balanced objectives. Lab snapshots the temporary objective, criteria, display ID and refresh rate, and rejects comparisons with mismatched objectives/displays. PresentMon summaries record valid/expected duration, coverage, invalid intervals, interruptions, sufficiency and measurement quality. FPS results use valid present time only. Simple status uses a 30-second rolling window with a 5-second transition hold. No frame cap or graphics setting is changed.
+- Automated validation — Fresh full suite: 215 passed, 0 failed, 0 skipped. Added coverage for global preference defaults/validation, legacy profile inheritance and override preservation, objective-specific scoring, missing power telemetry, monitor selection/fallback, Lab objective mismatches, measurement coverage/interruption accounting and status hysteresis. Desktop type-check, frontend production build and Electron bundle build pass.
+- Physical validation — Pending Windows multi-monitor game/display association and refresh matching, PresentMon coverage/interruption behavior during real gameplay, GPU power sensor comparison, and balanced/consistency status validation against gameplay. Automatic game-window-to-monitor association is unavailable; the user must select a display when multiple displays are connected. Statistical confidence in an optimization benefit is not inferred from target tracking; Lab paired-trial uncertainty remains separate.
+
+### RIG-ADV-003 — Optimization Memory
+
+- Implementation — Local versioned evidence is stored separately from Lab runs and optimization authorization. The Lab integration ingests only opt-in, accepted, applied, verified-restoration comparisons; hardware/display changes retain old evidence as requiring revalidation. My Rig includes filters, per-record delete, confirmed clear, sanitized export and links to source Lab runs. Regressions can be flagged before repeating the same action only for an exact matching fingerprint within 30 days. No optimization action is executed from this feature.
+- Automated validation — Classification/objective evidence, coverage and restoration gates, malformed records, duplicate upsert, invalidation, backup recovery, deletion/clear, privacy export and unsupported power data tests pass. Full regression suite: 228 passed, 0 failed, 0 skipped. Desktop type-check, frontend production build and Electron bundle build pass.
+- Physical validation — Pending repeated comparable Windows Lab runs and verification of driver/game/display/configuration change invalidation. Sample-count labels are not formal statistical confidence estimates; no demonstrated user-specific benefit is claimed.
+
+### RIG-DISC-002 — Game Discovery Completion · 2026-12-12
+
+- Implementation — Manual local registration supports executable selection, install folders, Windows shortcuts, drag/drop executable validation, custom name/artwork, primary and associated executable paths, editing, and install-path repair. Discovery validates filesystem metadata and never runs an unknown binary. Deep Scan supports selected/configured multiple volumes and folders, bounded depth/count, exclusions, progress, pause/resume/cancel, candidate review, and pauses around active Game Boost/recording/replay workloads. Live candidates use the existing process-monitor snapshot and explicit game identities only; add/dismiss/ignore are available. The Games library has grid/list, search, sorting, launcher filtering, installed/unavailable registrations and profile actions. Local discovery preferences persist. Existing memory evidence is retained while inventory, supported system settings, or executable metadata changes mark affected evidence stale through refresh events.
+- Launcher support — Steam and Epic are supported adapters. Ubisoft Connect is partial: checks the documented default installation location and returns candidates for user review; alternate locations require manual registration/Deep Scan. Riot is partial: checks known Riot-published default executable locations for listed games; custom installations require manual registration/Deep Scan. Battle.net, EA App, Xbox/Game Pass, Rockstar, GOG Galaxy and Minecraft Launcher remain explicitly unavailable because no validated metadata adapter is implemented. No proprietary/private launcher database is parsed.
+- Automated validation — `node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs`: **234 passed, 0 failed, 0 skipped**. `npm run desktop:check`: passed. `npm run build` (TypeScript + Vite): passed; existing >500 kB `DirectVoiceControl` chunk warning remains. `node scripts/build-electron.mjs`: passed.
+- Physical validation — Pending Windows confirmation of shortcut resolution and drag/drop, actual Steam/Epic libraries on multiple disks, Ubisoft/Riot paths and installed candidates, volume disconnect/failure behavior, gameplay/recording scan suspension, process candidate precision, and memory invalidation after real driver/game updates. No physical launcher validation is claimed.
+
+### RIG-DISC-001 — Universal Game Discovery
+
+- Implementation — Quick Scan reads Steam libraries and Epic `.item` manifests, verifies installations and in-root executable candidates, assigns stable installation IDs, preserves separate installs, and requires user review. Deep Scan is user-initiated through a native folder picker, bounded to 3,000 directories by default (maximum 10,000, depth 5 by default), skips common protected directories and links, reports progress, supports cancellation, and only returns candidate folders with corroborating game markers plus executables. Games workspace reports adapter capability. Other launchers are explicitly unsupported with reasons.
+- Automated validation — Parser, traversal rejection, duplicate/multiple-install behavior, mocked Steam/Epic discovery, unsupported platform state, corroborated Deep Scan candidates and cancellation are covered. Full regression suite: 228 passed, 0 failed, 0 skipped. Desktop type-check, frontend production build and Electron bundle build pass.
+- Historical status — This was the DISC-001 baseline. Requirements and current support are superseded by the RIG-DISC-002 entry below.
+- Physical validation — Confirm Steam/Epic manifests and multiple-drive libraries on Alex's PC; unsupported launcher formats remain unvalidated and are not represented as supported.
+
+### RIG-ADV-004 — Frame Guard
+
+- Implementation — Actual presents feed a 5–15 bucket rolling reference, configurable spike and sustained drop checks, and last 40 correlated observations persisted with the session. Passive only.
+- Automated validation — Threshold validation, sustained degradation, recovery, missing telemetry and bounded event history passed.
+- Physical validation — Validate live game capture timestamps and driver metrics. Correlations cannot prove causation.
+
+### RIG-ADV-005 — Performance Receipt
+
+- Implementation — Matched Lab receipts show baseline, verified action, restoration, paired changes, frame metrics, hardware and Electron overhead with explicit confidence limits.
+- Automated validation — Comparable averages, missing telemetry and empty evidence tests passed.
+- Physical validation — Require reviewed in-game pairs. No causal attribution or measured gain.
+
+### RIG-ADV-006 — Adaptive Performance Engine
+
+- Implementation — Ranked verified reversible plan candidates by repeated matched FPS and low-percentile evidence, goal, current safety gates and unmet objectives. No eligible benefit defaults to maintaining settings. Automatic use additionally requires exact authorization. Historical comparison retained in receipts.
+- Automated validation — Eligibility, met targets, stale drivers, no samples and no evidence checks passed.
+- Physical validation — Validate evidence invalidation after driver and game changes and consent lifecycle on Windows.
+
+### RIG-ADV-007 — Optimization capabilities
+
+- Implementation — Read-only processor policy and plan fingerprints supplement existing verified switching. See apx-rig-hardware-integration-research.md for Windows, display, scheduling and vendor decisions. Other hardware writes unavailable.
+- Automated validation — AC, DC, corrupt readings and plan eligibility checks passed.
+- Physical validation — Queried five installed Windows plans on AC. Writes and recovery still require isolated physical approval.
+
+### RIG-ADV-008 — Resource efficiency
+
+- Implementation — Lazy routes including Rig, Settings and secondary pages. Settings loads Rig on demand. Targeted small profile lists use a filtered identity worker. Voice and recording lifecycles remain unchanged.
+- Automated validation — Process-tree sampling and missing-data regression passed. App JS measured 992.47 kB before splitting and 429.75 kB in the trial build.
+- Physical validation — Four hidden Direct3D control runs (51–54, ABBA) averaged 0.4745% to 0.4593% machine CPU and 577.54 to 572.97 MiB working set including ten APX processes. See rig-validation-2026-12-12/resources-adv008.json. No gameplay inference.
+
+### Advanced validation closeout · 2026-12-12
+
+See [advanced workflow, evidence rules, results and physical gates](rig-advanced-validation.md). This supersedes earlier reconciliation statuses. Fresh full suite **202 passed, 0 failed, 0 skipped, 0 cancelled**. Desktop type-check, Vite production and Electron builds passed. DirectVoiceControl remains above 500 kB. Two isolated 30-second Lab baselines reached review and were excluded from evidence. No actual game benefit, live power transition or protected workload continuity has been verified. Atlas remained active.
+
+### RIG-ADV-001 · Optimization Lab workflow verification
+
+- Implementation — Desktop My Rig → Optimization Lab in Simple and Tools → Optimization Lab in Advanced. Registered/detected profiles, 30/60/120-second and custom windows, measured frame coverage, timed baseline and approved single-plan runs, cancellation, recovery, reviewed local history and saved comparisons. Five outcomes use matched pairs, paired variability and explicit compatibility checks. Missing values remain unavailable.
+- Automated validation — Fresh full regression suite **207 passed, 0 failed, 0 skipped, 0 cancelled**. Desktop type-check, frontend production build, Electron build, diff checks and isolated Simple/Advanced navigation passed. Vite warned about DirectVoiceControl (578.23 kB). Mocked transactions covered verified restoration, cancellation, interrupted recovery, conflicts and persisted comparisons.
+- Physical validation — [Control results and outstanding live checks](rig-adv-001-physical-validation.md). Direct3D control produced 1,920 measured intervals in 29.9819 seconds and 30 telemetry samples. Excluded from game evidence. Real gameplay, native approvals and physical plan restoration remain open. No performance gain claimed. No publication or release.
+
+### RIG-ADV-004 · Frame Guard and Performance Target integration · 2026-12-13
+
+- Implemented shared per-PID PresentMon subscriptions, bounded adaptive detection, timestamped hardware correlation, session checkpoints, Advanced Frame Guard charts and event inspection, Simple summaries, opt-in alerts and benchmark links. Controlled evidence and gameplay observations remain separate. Reviewed restoration uses existing verified session ownership. No new automatic changes.
+- RIG-ADV-002 integration preserves global and per-game objectives and temporary Lab selection. Corrected measured-time coverage, refresh budget scoring, stale readings and comparison context. Added hardware and reviewed history context, objective history and configurable overlays.
+- Fresh regression run passed 241 tests with zero failures, skips or cancellations. Desktop type-check, frontend production build, Electron bundle, isolated Simple/Advanced navigation including Frame Guard and Git diff checks passed. DirectVoiceControl remains 578.23 kB. The isolated overlay reported shortcut registration warnings.
+- Final hidden Windows Direct3D control recorded 1,930 intervals in 29.9882 seconds with 30 telemetry samples. Concurrent live history persisted 38 graph blocks and one observation. Excluded from benchmark evidence. No plan transaction, publication or release. [Detection rules, control costs, limitations and separate physical gates](rig-frame-guard-validation.md).
+
+### RIG-ADV-005 · Performance Receipts · 2026-12-13
+
+- My Rig → Performance Receipts in Simple and Advanced. Automatic session and Lab archives, interrupted and recovered states, target and measurement history, original Guard events, linked Memory evidence, verified action audit, process-tree cost, retention, deletion and local JSON, CSV and text sharing. Gameplay observations never confer a Lab verdict.
+- Validation passed 247 tests with zero failures, skips or cancellations. Desktop type-check, production frontend, Electron bundle, isolated navigation, actual export downloads, deletion and Git diff checks passed. Vite flagged DirectVoiceControl at 578.23 kB.
+- Separate Windows controls verified interrupted and natural-exit receipts. The completed session had 4,199 intervals and 93.06% coverage, correctly labeled partial. The concurrent excluded baseline measured 1,917 intervals at 99.95% coverage. The independent replay hotkey probe returned Windows error 1409, already registered, with another APX instance active. Owner unknown. No shortcut changes, plan writes, publication or release.
+- [Report semantics, sanitized measurements, shortcut investigation and physical validation gates](rig-performance-receipts.md). Real-game benefit, physical restoration and protected workload continuity remain unverified.
+
+### RIG-ADV-006 · Local Adaptive Performance Engine · 2026-12-13
+
+- Main-process decisions now use fresh telemetry, the resolved performance objective, verified Lab pairs, matching Optimization Memory and Frame Guard findings. My Rig includes Observe by default, Recommend, Adaptive, a global emergency disable, revocable 30-day scoped approvals, an action registry, decision history and receipt evidence. Only the verified Windows power-plan transaction is registered. No automatic response to a single spike.
+- Automated validation passed 253 tests, zero failures, skips or cancellations. Desktop type-check, frontend production build, Electron bundle, isolated Simple and Advanced navigation and Git diff checks passed. The DirectVoiceControl chunk and isolated replay shortcut warnings remain.
+- Two isolated Windows Direct3D controls recorded three and four decisions respectively with zero grants and zero actions. Both baselines were excluded from controlled evidence. Verified transaction execution and recovery used simulated adapters. No real game improvement, physical write or workload continuity claim. No publication or release.
+- [Decision rules, controls and outstanding physical checks](rig-adaptive-performance.md) · [Measured control records](rig-adaptive-controls.json).
+
+## RIG-ADV-007 · Optimization Center · 2026-12-13
+
+- Added Simple and Advanced hardware diagnostics and recommendations across eight sections. [Capability matrix, measured readings and remaining validation](rig-optimization-center.md).
+- Added individually prepared processor minimum, maximum, boost and energy preference trials for AC or battery. Activation uses the existing plan transaction with policy validation, Lab, Memory, Adaptive authorization, Guard and receipts. Desktop refresh preview and reviewed application closure are manual only. Graphics and game settings remain advisory.
+- Fresh validation passed 263 tests with zero failures, cancellations or skips, desktop type-check, production frontend, Electron bundle, isolated navigation in both modes, receipt exports and deletion, and Git diff checks. Vite warned about DirectVoiceControl at 578.23 kB.
+- Physical checks were read-only. AMD x64, discrete RTX 5060, 344 readable power indices, memory and storage counters. Windows accepted a 120 Hz test while the display remained at 240 Hz and High performance stayed active. Physical writes, recovery, closure and matched gameplay results remain unvalidated. No performance claim, release or ADV-008 work.
+
+## RIG-ADV-008 · Resource Intelligence and Ecosystem Efficiency · 2026-12-13
+
+- Added shared lifecycle policy and protected workload tracking, five operating profiles, independent telemetry owners, Resource Monitor in Settings and My Rig, receipt context, optional refresh and preview limits, restart-only acceleration preference, instance locking and shortcut conflict guidance. Deferred editor and LiveKit loads. Existing recovery and active recording paths retained.
+- [Resource efficiency validation, audit, budgets and raw samples](rig-resource-efficiency.md). Fresh/warm window show 1,553/1,201 → 486/376 ms. First Rig import and snapshot 94/42 → 319/278 ms. Hidden synthetic process tree averaged 0.48% CPU both times and 350.07 → 345.60 MiB private memory. Warm visible and settling CPU rose. No general or gameplay performance conclusion.
+- 270 tests passed, no failures, skips or cancellations. Desktop type-check, production frontend, Electron bundle, isolated Simple and Advanced navigation, exports, deletion and whitespace checks passed. The same-profile second launch exited with code 0. The 121.23-second ownership control passed 60 cycles, cleanup and preference restart. First versus last five private means rose by 11.30 MiB. Long-run retention is unresolved.
+- LiveKit remains 583.51 kB and loads on join. Physical gameplay, voice, recording, replay, media and combined validation remain pending. No publishing, release or hardware tuning.
+
+## RIG-HT-001 · Hardware Tuning Foundation · 2026-12-13
+
+- Added My Rig → Hardware Tuning in Simple and Advanced, versioned processor, graphics and memory capabilities, bounded provider inspection, persistent intent profiles, a separate observation-only transaction journal and emergency disable. No device setter or Adaptive tuning action exists.
+- [Vendor compatibility and capability report](rig-hardware-tuning.md) and [real Windows readings](rig-tuning-readings.json). On the Ryzen 7 5800X and RTX 5060 host, 12 of 31 capabilities provided read-only data, 11 were unknown and 8 adjustments unsupported. Corrected NVIDIA thermal margin interpretation and repaired the Windows inventory query. RAM reported two 16 GiB DDR4 modules.
+- Fresh verification passed 279 tests with no failures, skips or cancellations, desktop type-check, production frontend, Electron bundle, isolated navigation, receipt checks, Windows read-only control and diff checks. Existing LiveKit warning remains. Recovery and configuration transitions were simulated. Direct vendor write compatibility and physical restoration remain unverified. No hardware writes, Stability Lab, AutoTune, publication or release.
+
+## RIG-SL-001 · 2026-12-13 · Stability Lab foundation
+
+My Rig now includes manual idle and recovery monitoring and gated 1–4 MiB application memory checks, desktop supervision, Windows event correlation, checkpoint recovery, profile references, receipts and sanitized history exports. CPU workers are development-only. GPU and combined execution remain unavailable. Physical validation pending. Hardware tuning remains disabled. No AutoTune or release.
+
+287 tests passed, zero failed or skipped. Desktop type-check, frontend production build, Electron bundle, Simple and Advanced navigation and receipt smoke checks passed. LiveKit chunk warning remains. See [implementation and validation report](rig-stability-lab.md).
+
+## RIG-UI-001 · My Rig visual polish · 2026-12-13
+
+Grouped workspace navigation, hardware header, sticky mode switch, status footer, responsive dashboard panels and bounded motion use the existing snapshots and resource policy. No provider, safety or hardware control changes. Simple and Advanced dashboard previews inspected in the isolated Electron test. Run scripts/rig-lab-navigation.mjs with APX_RIG_PREVIEW=1 to capture local previews under build/rig-validation. Full Windows scaling and resolution matrix remains unverified.
+
+287 regression tests passed, zero failed or skipped. Desktop type-check, frontend production build, Electron bundle, navigation and receipt checks passed. Existing LiveKit chunk size warning remains. No release.
+
+## RIG-SL-002 · 14 December 2026 · Sensor compatibility and guided validation
+
+Implemented timestamped preflight reporting, model-specific specification display, guided baseline and short-check gates, history and receipt evidence labels, memory fault checks and bounded CPU/GPU development controls. A read-only Electron preflight on the Ryzen 7 5800X and RTX 5060 reported 12 measurements. Independent verification is pending. CPU package sensors and absolute GPU temperature limit were unavailable. Physical CPU, GPU and combined execution remain locked. No physical stress run, tuning, AutoTune or release.
+
+297/297 tests passed including 18 Stability tests. Desktop type-check, frontend production build, Electron bundle, navigation, compatibility report and receipt smoke checks passed. LiveKit chunk size warning remains. See [sensor compatibility and physical validation](rig-stability-validation.md).
+
+## RIG-DI-001 · 14 December 2026 · Driver Intelligence
+
+My Rig → Hardware → Driver Intelligence now includes local device inventory, bounded snapshot retention, deletion, offline Windows update candidates, a curated NVIDIA release reference and official vendor links. Observed changes invalidate adaptive evidence, flag potentially stale tuning profiles and separate Lab cohorts. Guard, receipts and Stability Lab timelines provide context only.
+
+Read-only scan found 127 entries and no exact newer match among five parseable cached offers. No live exhaustive catalog or automated known-issue matching. No actual driver change, stress testing, tuning, AutoTune or publication. 303/303 regressions passed with zero skips. Desktop type-check, frontend production build, Electron bundle and navigation passed. LiveKit size warning and isolated shortcut trace documented in the [Driver Intelligence report](rig-driver-intelligence.md).
+
+## RIG-BENCH-001 · 14 December 2026 · Competitive benchmarking
+
+Optimization Lab supports local competitive reports for closed APX versus eleven candidates. Independent capture, alternating blocks, review gates, workload observations, power-policy restoration checks, variability and negative results are covered in the [implementation report](rig-competitive-benchmarking.md) and [physical guide](rig-competitive-guide.md).
+
+307/307 regression tests passed. Desktop type-check, frontend production build, Electron bundle and Simple/Advanced navigation passed. LiveKit chunk warning and isolated shortcut registration trace documented. Read-only idle preparation and finish matched. Zero physical gameplay pairs. No measured performance advantage, real restoration or continuity claim. No tuning, stress test, AutoTune or release.
+
+## RIG-PROD-001 · 2026-12-14 · Public beta on hold
+
+[My Rig V1 readiness report](rig-v1-production-readiness.md) covers the VRAM fix, telemetry handoff and cleanup, Lab refresh, dashboard and accessibility fixes, artwork validation, walkthrough and local evidence checklist. 312 tests passed, zero skipped or failed. Desktop check, frontend production build, Electron bundle and isolated navigation passed across 13 Simple and 23 Advanced routes. Restart preserved preferences and Rig owners returned to zero. The control census is partial interaction coverage. Physical gameplay, resource, restoration, device lifecycle, protected workload and packaged-build evidence remain open. Tuning and stress testing locked. No release.

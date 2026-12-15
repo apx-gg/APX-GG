@@ -1,3 +1,4 @@
+import {optionalWork} from '../resourcePolicy.ts'
 import {
   createContext,
   useCallback,
@@ -328,7 +329,7 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
 
         heartbeatTimer = window.setInterval(() => void trackOwnPresence(true), HEARTBEAT_MS)
         peopleRefreshTimer = window.setInterval(() => {
-          if (document.visibilityState === 'visible') void refreshPeople()
+          if (optionalWork()) void refreshPeople()
         }, PEOPLE_REFRESH_MS)
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : 'Player presence is not available right now.')

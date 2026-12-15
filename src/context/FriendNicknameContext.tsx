@@ -1,3 +1,4 @@
+import {optionalWork} from '../resourcePolicy.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from './AuthContext.tsx'
 import { loadDirectConversationNicknames } from '../services/directMessages.ts'
@@ -48,7 +49,7 @@ export function FriendNicknameProvider({ children }: { children: ReactNode }) {
     }
     void refresh()
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh()
+      if (optionalWork()) void refresh()
     }, 30_000)
     return () => { active = false; window.clearInterval(timer) }
   }, [user?.id])

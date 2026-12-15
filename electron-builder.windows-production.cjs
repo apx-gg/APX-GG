@@ -5,6 +5,7 @@ module.exports = {
     output: process.env.APX_WINDOWS_OUTPUT_DIR || 'release',
   },
   win: {
+    publish: [{ provider: 'github', owner: 'apx-gg', repo: 'APX-GG', releaseType: 'release' }],
     forceCodeSigning: true,
     verifyUpdateCodeSignature: true,
     signtoolOptions: {

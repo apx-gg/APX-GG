@@ -1,3 +1,4 @@
+import {useMotion} from '../resourcePolicy.ts'
 import { useEffect, useState } from 'react'
 import { Waves } from 'lucide-react'
 import type { VisiblePresenceStatus } from '../services/presence.ts'
@@ -23,7 +24,7 @@ export function PresenceIndicator({
   animateSurfing?: boolean
 }) {
   const style = appearance[status]
-  const canShowSurfing = animateSurfing && status === 'online' && activityLabel === 'Surfing APX'
+  const canShowSurfing = useMotion() && animateSurfing && status === 'online' && activityLabel === 'Surfing APX'
   const [showSurfing, setShowSurfing] = useState(false)
 
   useEffect(() => {

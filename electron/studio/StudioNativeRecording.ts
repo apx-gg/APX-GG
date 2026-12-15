@@ -12,6 +12,7 @@ import { completeStudioMp4Length } from './StudioMp4Fragments.js'
 import { StudioNativeReplay } from './StudioNativeReplay.js'
 import type { OverlayEvent } from '../../src/overlay/events.js'
 import type { StudioAudioEndpoint, StudioEncoderVerification, StudioNativeAudio, StudioNativeState, StudioNativeTelemetry, StudioRecordingFile, StudioSystemInfo } from '../../src/studio/types.js'
+import { measuredCounterFps } from '../../src/studio/studioMetrics.js'
 
 const runTool = promisify(execFile)
 
@@ -155,6 +156,7 @@ export class StudioNativeRecording {
   get calibrating() { return Boolean(this.calibration) }
   get activeCapture() { return Boolean(this.session && !this.session.exited) }
   get activeReplay() { return Boolean(this.session?.replay && !this.session.exited) }
+  get isFinalizing() { return Boolean(this.session?.stopping && !this.session.exited) }
   get activeTelemetry() { return this.session?.telemetry ?? null }
 
   async audioEndpoints(force: boolean): Promise<StudioAudioEndpoint[] | undefined> {
@@ -349,7 +351,7 @@ export class StudioNativeRecording {
     try {
       await writeFile(`${stopFile}.preview-request`, quality === 'low' ? '1' : '22')
       const frame = await readFile(`${stopFile}.preview${quality === 'low' ? '.low' : ''}`)
-      const width = quality === 'low' ? 160 : 320
+      const width = quality === 'low' ? 320 : 640
       return frame.length === width * (width * 9 / 16) * 4 ? new Uint8Array(frame) : null
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -580,6 +582,7 @@ export class StudioNativeRecording {
         let errors = ''
         let sustainedPressure = 0
         let nextDiskCheck = 0
+        let previousMetrics: { mediaTicks: number; submitted: number; encodedSamples: number } | null = null
         child.stdout.on('data', (chunk: Buffer) => {
           output = (output + chunk).slice(-4096)
           const lines = (lineBuffer + chunk).split(/\r?\n/)
@@ -611,6 +614,11 @@ export class StudioNativeRecording {
             const metrics = /^media_ticks=\d+; submitted=(\d+); pool_drops=(\d+); rate_limited=(\d+); queue_bytes=(\d+); encoded_samples=(\d+)(?:; repeated=(\d+); output_bytes=(\d+))?/.exec(line)
             if (metrics) {
               const [, submitted, poolDrops, rateLimited, queueBytes, encodedSamples, repeatedFrames, outputBytes] = metrics.map((value) => Number(value ?? 0))
+              const previous = previousMetrics
+              const mediaTicks = session.mediaTicks
+              const captureFps = previous ? measuredCounterFps(previous.submitted, submitted, previous.mediaTicks, mediaTicks) : null
+              const encodedFps = previous ? measuredCounterFps(previous.encodedSamples, encodedSamples, previous.mediaTicks, mediaTicks) : null
+              previousMetrics = { mediaTicks, submitted, encodedSamples }
               const dropping = poolDrops > session.telemetry.poolDrops
               sustainedPressure = dropping || queueBytes >= 24 * 1024 * 1024 ? sustainedPressure + 1 : 0
               if (configuration && sustainedPressure >= 8) this.onEvent?.({ key: 'native-pressure', category: 'performance', severity: 'important',
@@ -625,7 +633,8 @@ export class StudioNativeRecording {
                   }
                 }).catch(() => undefined)
               }
-              Object.assign(session.telemetry, { submitted, poolDrops, rateLimited, queueBytes, encodedSamples, repeatedFrames, outputBytes })
+              Object.assign(session.telemetry, { submitted, captureFps: captureFps ?? session.telemetry.captureFps,
+                encodedFps: encodedFps ?? session.telemetry.encodedFps, poolDrops, rateLimited, queueBytes, encodedSamples, repeatedFrames, outputBytes })
             }
             const encoder = /^encoder_hardware=(yes|unknown); audio_tracks=(\d+)/.exec(line)
             if (encoder) {
@@ -709,7 +718,8 @@ export class StudioNativeRecording {
         ? new StudioNativeReplay(tools.ffmpeg, replayDirectory, `${input}.partial.mp4`, configuration.replaySeconds) : null
       session = { stopFile, completed, exited: false, id, started: false, stopping: false, paused: false, mediaTicks: 0, marks: [], command: false,
         replay, shortcut: false, destination,
-        telemetry: { submitted: 0, repeatedFrames: 0, poolDrops: 0, rateLimited: 0, queueBytes: 0, outputBytes: 0, encodedSamples: 0, audioTracks: 0, hardware: 'unknown' } }
+        telemetry: { submitted: 0, captureFps: null, encodedFps: null, repeatedFrames: 0, poolDrops: 0, rateLimited: 0,
+          queueBytes: 0, outputBytes: 0, encodedSamples: 0, audioTracks: 0, hardware: 'unknown' } }
       this.session = session
       if (replay && !this.managedReplayShortcut) {
         try {

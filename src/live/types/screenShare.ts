@@ -31,7 +31,7 @@ export type ScreenCaptureSource = {
 
 export type ScreenSourcePickerRequest = {
   requestId: string
-  purpose: 'studio' | 'share'
+  purpose: 'studio' | 'studio-layer' | 'share'
   systemAudioAvailable: boolean
   sources: ScreenCaptureSource[]
 }

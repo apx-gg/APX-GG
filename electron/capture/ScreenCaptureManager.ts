@@ -9,12 +9,15 @@ type PendingCapture = {
   sources: Map<string, DesktopCapturerSource>
   timeout: NodeJS.Timeout
   systemAudioAvailable: boolean
+  purpose: 'studio' | 'studio-layer' | 'share'
 }
 
 export class ScreenCaptureManager {
   private readonly pending = new Map<string, PendingCapture>()
   private readonly getMainWindow: () => Electron.BrowserWindow | null
   private readonly isTrustedOrigin: (value: string) => boolean
+  private nextPurpose: 'studio-layer' | null = null
+  private nextPurposeAt = 0
 
   constructor(getMainWindow: () => Electron.BrowserWindow | null, isTrustedOrigin: (value: string) => boolean) {
     this.getMainWindow = getMainWindow
@@ -25,6 +28,16 @@ export class ScreenCaptureManager {
     session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
       void this.handleRequest(request, callback)
     })
+  }
+
+  setNextStudioLayerCapture() {
+    this.nextPurpose = 'studio-layer'
+    this.nextPurposeAt = Date.now()
+  }
+
+  clearNextStudioLayerCapture() {
+    this.nextPurpose = null
+    this.nextPurposeAt = 0
   }
 
   async resolveRequest(requestId: string, sourceId: string | null, includeSystemAudio: boolean) {
@@ -77,6 +90,10 @@ export class ScreenCaptureManager {
       }
 
       const requestId = randomUUID()
+      const purpose = this.nextPurpose && Date.now() - this.nextPurposeAt < 10_000
+        ? this.nextPurpose : (request.audioRequested ? 'studio' : 'share')
+      this.nextPurpose = null
+      this.nextPurposeAt = 0
       const boundedSources = sources.slice(0, 32)
       const sourceMap = new Map(boundedSources.map((source) => [source.id, source]))
       const displays = screen.getAllDisplays()
@@ -96,9 +113,9 @@ export class ScreenCaptureManager {
       })
 
       const timeout = setTimeout(() => this.complete(requestId, null), 90_000)
-      const systemAudioAvailable = request.audioRequested && process.platform === 'win32'
-      this.pending.set(requestId, { callback, sources: sourceMap, timeout, systemAudioAvailable })
-      window.webContents.send('capture:source-picker-request', { requestId, purpose: request.audioRequested ? 'studio' : 'share', systemAudioAvailable, sources: publicSources })
+      const systemAudioAvailable = purpose === 'studio' && request.audioRequested && process.platform === 'win32'
+      this.pending.set(requestId, { callback, sources: sourceMap, timeout, systemAudioAvailable, purpose })
+      window.webContents.send('capture:source-picker-request', { requestId, purpose, systemAudioAvailable, sources: publicSources })
     } catch {
       callback(null)
     }

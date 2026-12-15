@@ -1,8 +1,17 @@
+import {optionalWork} from '../resourcePolicy.ts'
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext.tsx'
 import { loadSocialOverview, type SocialOverview } from '../services/social.ts'
 
 const emptyOverview: SocialOverview = { friends: [], favoriteIds: [], incoming: [], outgoing: [], blocked: [] }
+const pending=new Map<string,Promise<SocialOverview>>()
+function sharedOverview(id:string){
+ const inflight=pending.get(id)
+ if(inflight)return inflight
+ const next=loadSocialOverview(id).finally(()=>pending.delete(id))
+ pending.set(id,next)
+ return next
+}
 const REFRESH_INTERVAL_MS = 5_000
 
 export function useSocialOverview() {
@@ -21,7 +30,7 @@ export function useSocialOverview() {
     if (showLoading) setLoading(true)
     setError(null)
     try {
-      setOverview(await loadSocialOverview(user.id))
+      setOverview(await sharedOverview(user.id))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load APX Social. Try again.')
     } finally {
@@ -32,7 +41,7 @@ export function useSocialOverview() {
   useEffect(() => {
     void refresh()
     const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh(false)
+      if (optionalWork()) void refresh(false)
     }, REFRESH_INTERVAL_MS)
     function onFocus() { void refresh(false) }
     window.addEventListener('focus', onFocus)

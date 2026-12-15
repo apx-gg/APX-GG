@@ -35,8 +35,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Tag must use vX.Y.Z (optionally with a prerelease suffix)." >&2
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "The verified automatic-update release channel accepts stable vX.Y.Z tags only." >&2
             exit 1
           fi
           git fetch origin main --tags --force
@@ -87,6 +87,8 @@ jobs:
           npm run test:roadmap
           npm run test:windows-release
           npm run test:windows-installer
+          npm run test:windows-update-assets
+          npm run test:updates
           npm audit --omit=dev
       - name: Sign in to Azure with workload identity
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
@@ -134,6 +136,18 @@ jobs:
           "APX_DESKTOP_VERSION=${{ needs.validate.outputs.version }}" >> $env:GITHUB_ENV
       - name: Build the signed Windows installer
         run: npm run desktop:package:win:production
+      - name: Verify stable update feed is embedded only in the signed production build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appMetadata = Get-Content -LiteralPath 'electron-dist/package.json' -Raw | ConvertFrom-Json
+          if ($appMetadata.apxUpdateChannel -ne 'stable') { throw 'The production app package is not marked for the stable update channel.' }
+          $feedConfigPath = 'release\win-unpacked\resources\app-update.yml'
+          if (-not (Test-Path -LiteralPath $feedConfigPath -PathType Leaf)) { throw 'The signed Windows production package has no embedded update feed.' }
+          $feedConfig = Get-Content -LiteralPath $feedConfigPath -Raw
+          foreach ($required in @('provider: github', 'owner: apx-gg', 'repo: APX-GG')) {
+            if ($feedConfig -notmatch [regex]::Escape($required)) { throw "Embedded updater feed is missing $required." }
+          }
       - name: Verify publisher identity, Authenticode signatures, and timestamps
         shell: pwsh
         run: ./scripts/verify-windows-signature.ps1 -Version '${{ needs.validate.outputs.version }}' -ExpectedPublisher $env:APX_EXPECTED_PUBLISHER -SignToolPath $env:APX_SIGNTOOL_PATH
@@ -147,12 +161,17 @@ jobs:
         env:
           APX_SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
         run: node scripts/create-windows-release-assets.mjs '${{ needs.validate.outputs.version }}'
+      - name: Verify signed updater feed and installer digest
+        run: node scripts/verify-update-assets.mjs '${{ needs.validate.outputs.version }}' release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apx-windows-release-${{ needs.validate.outputs.version }}
           if-no-files-found: error
           path: |
             release/APX-${{ needs.validate.outputs.version }}-win-x64.exe
+            release/APX-${{ needs.validate.outputs.version }}-win-x64-engine.exe
+            release/APX-${{ needs.validate.outputs.version }}-win-x64-engine.exe.blockmap
+            release/latest.yml
             release/APX-${{ needs.validate.outputs.version }}-win-x64-engine.__uninstaller.exe
             release/SHA256SUMS.txt
             release/apx-windows-release.json
@@ -168,6 +187,10 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: apx-windows-release-${{ needs.validate.outputs.version }}
@@ -192,6 +215,10 @@ jobs:
           [[ "$(stat -c '%s' "$installer")" == "$(jq -r '.sizeBytes' "$manifest")" ]]
           grep -Fq "$hash  $(basename "$installer")" release-assets/SHA256SUMS.txt
           grep -Fq '<!-- APX_WINDOWS_RELEASE_MANIFEST:' release-assets/release-notes.md
+          [[ -s "release-assets/APX-${RELEASE_VERSION}-win-x64-engine.exe" ]]
+          [[ -s "release-assets/APX-${RELEASE_VERSION}-win-x64-engine.exe.blockmap" ]]
+          [[ -s release-assets/latest.yml ]]
+          node scripts/verify-update-assets.mjs "$RELEASE_VERSION" release-assets
       - name: Create a verified draft release
         shell: bash
         env:
@@ -202,6 +229,9 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" \
             "release-assets/APX-${RELEASE_VERSION}-win-x64.exe" \
+            "release-assets/APX-${RELEASE_VERSION}-win-x64-engine.exe" \
+            "release-assets/APX-${RELEASE_VERSION}-win-x64-engine.exe.blockmap" \
+            release-assets/latest.yml \
             release-assets/SHA256SUMS.txt \
             release-assets/apx-windows-release.json \
             --verify-tag --draft \
@@ -261,6 +291,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SignTool rejected the draft release installer.' }
           $publishedHash = (Get-FileHash -LiteralPath $publishedInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($publishedHash -ne $actualHash) { throw 'The uploaded draft installer differs from the signed build artifact.' }
+          $updateInstaller = Join-Path $publishedAssets "APX-${{ needs.validate.outputs.version }}-win-x64-engine.exe"
+          if (-not (Test-Path -LiteralPath $updateInstaller -PathType Leaf)) { throw 'Draft release updater installer is missing.' }
+          $updateSignature = Get-AuthenticodeSignature -LiteralPath $updateInstaller
+          if ($updateSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $updateSignature.SignerCertificate.Subject -cne $env:APX_EXPECTED_PUBLISHER -or $null -eq $updateSignature.TimeStamperCertificate) { throw 'Draft updater installer signature, publisher, or timestamp is invalid.' }
+          & $signTool.Path verify /pa /all /v $updateInstaller
+          if ($LASTEXITCODE -ne 0) { throw 'SignTool rejected the draft updater installer.' }
+          node scripts/verify-update-assets.mjs '${{ needs.validate.outputs.version }}' $publishedAssets
           $publishedManifest = Get-Content -LiteralPath (Join-Path $publishedAssets 'apx-windows-release.json') -Raw | ConvertFrom-Json
           if ($publishedManifest.sha256 -ne $actualHash -or $publishedManifest.sizeBytes -ne $manifest.sizeBytes -or $publishedManifest.publisher -cne $env:APX_EXPECTED_PUBLISHER) { throw 'Published draft metadata does not match the verified installer.' }
 

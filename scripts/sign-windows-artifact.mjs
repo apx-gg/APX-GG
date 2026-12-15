@@ -60,6 +60,6 @@ export default async function signWindowsArtifact(configuration) {
   }
 
   // The builder verifies the installer against this exact identity, and the
-  // release verifier independently checks all three APX-owned executables.
+  // release verifier independently checks each APX-owned executable.
   if (!expectedPublisher) throw new Error('Expected publisher identity is required.')
 }

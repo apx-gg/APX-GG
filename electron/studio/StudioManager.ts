@@ -1,11 +1,19 @@
+import {LeasePool} from '../../src/rig/resources.ts'
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, mkdtemp, readFile, readdir, rename, rmdir, statfs, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdtemp, readdir, rmdir, statfs } from 'node:fs/promises'
 import path from 'node:path'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { DEFAULT_STUDIO_SETTINGS, STUDIO_OUTPUT_CODECS, STUDIO_OUTPUT_HEIGHTS, STUDIO_REPLAY_DURATIONS, type StudioCapturePreference, type StudioFoundation, type StudioOutput, type StudioPerformancePreference, type StudioRecordingFile, type StudioSettings, type StudioSnapshot } from '../../src/studio/types.js'
 import { normalizeGameEventPreferences } from '../../src/studio/gameEvents.js'
 import { StudioHardware } from './StudioHardware.js'
 import type { StudioConfigurationChange, StudioRigConfiguration } from '../../src/studio/types.js'
+import { decodeSceneArrangement, encodeSceneArrangement } from '../../src/studio/studioScenePersistence.js'
+import type { SceneArrangement } from '../../src/studio/studioScenes.js'
+import { readRecoverableJson, writeRecoverableJson } from './studioConfigFile.js'
+import { normalizeRigDashboardPreferences, validateRigDashboardPreferencePatch } from '../../src/rig/dashboard.js'
+import { RigSystemAudit } from './RigSystemAudit.js'
+import { normalizeRigGameProfiles, validateRigGameProfilesPatch } from '../../src/rig/gameProfiles.js'
+import { normalizeRigGameDiscoverySettings, validateRigGameDiscoverySettings } from '../../src/rig/gameDiscoverySettings.js'
 
 const videoExtensions = new Set(['.mkv', '.mp4', '.mov', '.webm', '.m4v'])
 const foundationValues = new Set<StudioFoundation>(['simple', 'custom', 'advanced'])
@@ -61,6 +69,9 @@ function normalizeSettings(input: unknown): StudioSettings {
     nativeOutputDevice: isEndpoint(input.nativeOutputDevice) ? input.nativeOutputDevice : null,
     nativeRemux: input.nativeRemux === true,
     gameplayMode: input.gameplayMode === true,
+    ...normalizeRigDashboardPreferences(input),
+    rigGameProfiles: normalizeRigGameProfiles(input.rigGameProfiles),
+    rigGameDiscovery: normalizeRigGameDiscoverySettings(input.rigGameDiscovery),
   }
 }
 
@@ -70,28 +81,99 @@ function rigConfiguration(settings: StudioSettings): StudioRigConfiguration {
 
 export class StudioManager {
   private readonly hardware = new StudioHardware()
+  private readonly systemAudit = new RigSystemAudit()
+
+  onHardwareInventoryRefresh(listener:(system:ReturnType<StudioHardware['systemInfo']>)=>void){return this.hardware.onInventoryRefresh(listener)}
+  async refreshHardwareInventory(){await this.hardware.refresh(true);return this.hardware.systemInfo()}
 
   async getRigSnapshot(force = false) {
     await this.loadSettings()
     const [storage] = await Promise.all([this.getStorageInfo(), this.hardware.refresh(force)])
-    return { system: this.hardware.systemInfo(), storage, settings: structuredClone(this.settings),
+    const system = this.hardware.systemInfo()
+    return { system, resourceHistory: this.hardware.history(), storage, settings: structuredClone(this.settings),
       configurationHistory: structuredClone(this.configurationHistory) }
+  }
+
+  async scanSystemConfiguration() {
+    const [rig] = await Promise.all([this.getRigSnapshot()])
+    const latest = rig.resourceHistory.at(-1)
+    return this.systemAudit.scan(rig.system.displays.map(display => ({ label: display.label, width: display.width, height: display.height,
+      refreshRate: display.refreshRate, primary: display.primary })), rig.system.appMemoryBytes ?? null, rig.system.appCpuPercent ?? null,
+    { read: latest?.diskReadBytesPerSecond ?? null, write: latest?.diskWriteBytesPerSecond ?? null, active: latest?.diskActivePercent ?? null })
+  }
+
+  private readonly telemetryOwners=new LeasePool(()=>this.hardware.setRigMonitoringActive(true),()=>this.hardware.setRigMonitoringActive(false))
+  policy?:()=>import('../../src/rig/resources.ts').Report
+  tuningInventory(){return this.hardware.systemInfo()}
+  resourceInterval(){
+    const [a,b]=this.hardware.history(2)
+    return a&&b?b.at-a.at:undefined
+  }
+  latestResource(){return this.hardware.latest()}
+  resourceProcesses(){return this.hardware.processes}
+  resourceView(){
+    this.hardware.systemInfo()
+    return this.hardware.history(125)
+  }
+  monitor(owner:string,on:boolean){this.telemetryOwners.set(owner,on)}
+  private rigRelease?:ReturnType<typeof setTimeout>
+  shutdownMonitoring(){
+    clearTimeout(this.rigRelease)
+    this.telemetryOwners.clear()
+  }
+  sampleBoost(active:boolean,owner='Game Boost'){
+    this.monitor(owner,active)
+    if (!active) return
+    const system=this.hardware.systemInfo()
+    if(!system.hardwareInventoryReadAt)void this.hardware.refresh().catch(()=>{})
+    const history=this.hardware.history(31)
+    if(history.length&&this.policy)history[history.length-1]={...history.at(-1)!,management:this.policy()}
+    return { machine:{cpu:system.cpuModel,memory:system.memoryTotalBytes,gpu:system.gpuAdapters?.map(g=>[g.name,g.driver].filter(Boolean).join(' · ')),
+      displays:system.displays.map(d=>d.width+'×'+d.height+' @ '+d.refreshRate+' Hz')},hz:system.displays.find(d=>d.primary)?.refreshRate, displays:system.displays.map(({id,label,refreshRate,primary})=>({id,label,refreshRate,primary})), samples: history, cpu: system.appCpuPercent, memory: system.appMemoryBytes }
+  }
+
+  setRigMonitoringActive(active: boolean) {
+    clearTimeout(this.rigRelease)
+    if(active)this.monitor('Rig UI',true)
+    else this.rigRelease=setTimeout(()=>this.monitor('Rig UI',false),250)
   }
   private readonly getMainWindow: () => BrowserWindow | null
   private settings: StudioSettings = structuredClone(DEFAULT_STUDIO_SETTINGS)
   private loading: Promise<void> | undefined
   private settingsWrites: Promise<unknown> = Promise.resolve()
   private configurationHistory: StudioConfigurationChange[] = []
+  private sceneArrangement: SceneArrangement | null = null
 
   async deviceSettings() {
     await this.loadSettings()
     return structuredClone(this.settings)
   }
 
+  async getSceneArrangement(): Promise<SceneArrangement | null> {
+    await this.loadSettings()
+    return this.sceneArrangement ? structuredClone(this.sceneArrangement) : null
+  }
+
+  async updateSceneArrangement(input: unknown): Promise<SceneArrangement> {
+    const arrangement = decodeSceneArrangement(input)
+    if (!arrangement) throw new TypeError('Invalid Studio scene configuration.')
+    await this.queueSettingsWrite(async () => {
+      await this.loadSettings()
+      await this.persistSettings(this.settings, this.configurationHistory, arrangement)
+      this.sceneArrangement = arrangement
+      return structuredClone(this.settings)
+    })
+    return structuredClone(arrangement)
+  }
+
   constructor(getMainWindow: () => BrowserWindow | null) {
     this.getMainWindow = getMainWindow
   }
 
+  async getRigGameProfiles() {
+    await this.loadSettings()
+    return structuredClone(this.settings.rigGameProfiles)
+  }
   async getSnapshot(): Promise<StudioSnapshot> {
     await this.loadSettings()
     const [storage, recordings] = await Promise.all([this.getStorageInfo(), this.listRecordings()])
@@ -113,6 +195,7 @@ export class StudioManager {
         audioGain: 1,
         microphoneGain: 1,
         microphoneDevice: '',
+        microphoneInputs: [],
         microphoneActive: false,
         microphoneMonitoring: false,
         bytesWritten: 0,
@@ -130,6 +213,10 @@ export class StudioManager {
 
   updateSettings(input: unknown): Promise<StudioSettings> {
     return this.queueSettingsWrite(() => this.applySettings(input))
+  }
+
+  async flushPendingWrites(): Promise<void> {
+    await this.settingsWrites
   }
 
   applyRecommendedProfile() {
@@ -153,11 +240,14 @@ export class StudioManager {
 
   private async applySettings(input: unknown, reason: StudioConfigurationChange['reason'] = 'manual'): Promise<StudioSettings> {
     await this.loadSettings()
-    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'highlightBeforeSeconds', 'highlightAfterSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio', 'nativeInputDevice', 'nativeOutputDevice', 'nativeRemux', 'gameplayMode'])
+    const allowedKeys = new Set(['onboardingComplete', 'onboardingStep', 'foundation', 'performancePreference', 'capturePreference', 'replayDurationSeconds', 'highlightBeforeSeconds', 'highlightAfterSeconds', 'gameEventPreferences', 'output', 'recordingBackend', 'nativeAudio', 'nativeInputDevice', 'nativeOutputDevice', 'nativeRemux', 'gameplayMode', 'rigInterfaceMode', 'rigAdvancedLayout', 'rigGraphHistorySeconds', 'rigVisibleGraphs', 'rigGraphUpdateSeconds', 'rigGraphOrder', 'rigGraphColors', 'rigDashboardDensity', 'rigDashboardOrder', 'rigCardSizes', 'rigTemperatureUnit', 'rigShowGrid', 'rigShowTooltips', 'rigBackgroundMonitoring', 'rigGuard','rigPerformanceTarget', 'rigPerformanceDisplayId', 'rigAutoEvidenceCollection', 'rigPerformanceGoal', 'rigDismissedRecommendations', 'rigIntentionalRecommendations', 'rigGameProfiles','rigGameDiscovery'])
     if (!isRecord(input) || Object.keys(input).length > allowedKeys.size || Object.keys(input).some((key) => !allowedKeys.has(key))) {
       throw new TypeError('Invalid Studio settings update.')
     }
     const next = { ...this.settings }
+    Object.assign(next, validateRigDashboardPreferencePatch(input))
+    if ('rigGameProfiles' in input) next.rigGameProfiles = validateRigGameProfilesPatch(input.rigGameProfiles)
+    if ('rigGameDiscovery' in input) next.rigGameDiscovery = validateRigGameDiscoverySettings(input.rigGameDiscovery)
     if ('onboardingComplete' in input) {
       if (typeof input.onboardingComplete !== 'boolean') throw new TypeError('Invalid Studio onboarding state.')
       next.onboardingComplete = input.onboardingComplete
@@ -263,9 +353,10 @@ export class StudioManager {
   }
 
   private loadSettings(): Promise<void> {
-    this.loading ??= readFile(this.settingsPath(), 'utf8').then((contents) => {
-      const stored: unknown = JSON.parse(contents)
+    this.loading ??= readRecoverableJson(this.settingsPath()).then((stored) => {
+      if (!stored) return
       this.settings = normalizeSettings(stored)
+      if (isRecord(stored)) this.sceneArrangement = decodeSceneArrangement(stored.sceneArrangement)
       if (isRecord(stored) && Array.isArray(stored.configurationHistory)) {
         this.configurationHistory = stored.configurationHistory.slice(0, 30).flatMap((entry: unknown) => {
           if (!isRecord(entry) || typeof entry.at !== 'number' || !Number.isFinite(entry.at) ||
@@ -275,7 +366,6 @@ export class StudioManager {
         })
       }
     }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return
       this.loading = undefined
       throw error
     })
@@ -338,11 +428,9 @@ export class StudioManager {
     return path.join(app.getPath('userData'), 'studio-settings.json')
   }
 
-  private async persistSettings(settings: StudioSettings, history = this.configurationHistory) {
+  private async persistSettings(settings: StudioSettings, history = this.configurationHistory, arrangement = this.sceneArrangement) {
     const target = this.settingsPath()
-    await mkdir(path.dirname(target), { recursive: true })
-    const temporary = `${target}.tmp`
-    await writeFile(temporary, `${JSON.stringify({ ...settings, configurationHistory: history }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flush: true })
-    await rename(temporary, target)
+    const sceneArrangement = arrangement ? encodeSceneArrangement(arrangement) : null
+    await writeRecoverableJson(target, { ...settings, configurationHistory: history, sceneArrangement })
   }
 }

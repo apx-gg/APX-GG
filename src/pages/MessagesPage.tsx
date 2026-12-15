@@ -1,3 +1,4 @@
+import {optionalWork} from '../resourcePolicy.ts'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
@@ -381,7 +382,7 @@ export function MessagesPage() {
       }
     }
     void load()
-    const interval = window.setInterval(() => void load(), REFRESH_MS)
+    const interval = window.setInterval(() => {if(optionalWork())void load()}, REFRESH_MS)
     return () => { current = false; window.clearInterval(interval) }
   }, [active?.id, active?.is_group, user])
 

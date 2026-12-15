@@ -10,7 +10,7 @@ export function StudioSourcePicker({ onError }: { onError: (message: string) => 
 
   useEffect(() => {
     const unsubscribe = desktopBridge.capture.onSourcePickerRequest((next) => {
-      if (next.purpose !== 'studio') return
+      if (next.purpose !== 'studio' && next.purpose !== 'studio-layer') return
       pending.current = next.requestId
       setIncludeSystemAudio(false)
       setRequest(next)

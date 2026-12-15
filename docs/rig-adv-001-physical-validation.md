@@ -1,0 +1,22 @@
+# RIG-ADV-001 · Optimization Lab physical validation
+
+## What was exercised
+
+The recovered desktop source exposes My Rig under Performance. Simple has an Optimization Lab button. Advanced places it in Tools. In an isolated copy, `node scripts/rig-lab-navigation.mjs` mounted the real My Rig component with the Electron preload and a registered test profile, selected both modes and checked the baseline control, duration menu and custom input. This did not exercise account sign-in or an installed release.
+
+With the hidden Direct3D control and a disposable desktop profile, `./scripts/rig-lab-control.ps1` measured a baseline only. A 5-second warm-up preceded a 30-second window. PresentMon returned 1,920 intervals covering 29.9819 seconds for PID 5556, plus 30 hardware samples. Progress polls advanced from 53 intervals at 0.82 seconds to 1,848 at 28.87 seconds before final drain. The control reached review and was deliberately excluded. It cannot establish gaming performance. Atlas remained the active Windows plan. No optimization was applied.
+
+## Live checks still required
+
+1. Use a permitted offline game, a reliable signed PresentMon installation and a disposable test profile. Record the Windows build, display refresh, hardware, driver, power source, current plan GUID from `powercfg /getactivescheme`, and background workloads. Do not elevate the capture or change protections.
+2. In My Rig → Games associate the real rendering executable with one profile. Open Optimization Lab and select the detected or registered game. Save version, graphics settings, resolution, cap and exact benchmark or manual route. Confirm the game and process match. For manual runs return to the same starting point before each warm-up.
+3. Test 30, 60, 120 seconds and a custom duration from 30–300 seconds. Use 5–120 seconds of warm-up. Verify that only the selected PID contributes and the measured progress bar stays stationary without frames. Compare against a separate trusted reference pass. Check unavailable sensors display a dash.
+4. Record and confirm a clean baseline. Reject menu, loading, alt-tab, scene, thermal or workload changes. APX relies on operator review for scene identity. Choose one eligible temporary plan and verify the native approval names the source and target. Decline once and verify no change. On a separately approved run, verify the target independently during measurement and the original after completion. Verify cancellation during warm-up and capture, process exit, lost provider and app shutdown.
+5. In an isolated environment with no live calls or valuable recordings, test interrupted restart and external plan changes. Verify the pending journal is reconciled, APX does not overwrite external changes, and conflict runs cannot be accepted. Check history, restoration status and saved comparisons after restarting. Never force a missing or unsupported plan.
+6. Alternate baseline and optimized order for at least three independent pairs. Each baseline may be used once per candidate within 24 hours. Compare across equal game, scenario, cap, settings, policies, driver, workloads, duration, warm-up and hardware. Runs with fewer than 1,000 intervals retain available metrics but cannot support a comparison. The journal retains 100 runs. Check deliberately mismatched caps, drivers and scenarios are flagged.
+
+## Reading a saved comparison
+
+The Lab uses paired average FPS changes. For at least three eligible pairs it computes the sample standard deviation of those changes and a conservative uncertainty margin of 4.303 times that deviation divided by the square root of the pair count. A measurable improvement requires the lower bound above +2%, with every paired 1% low within 2% of baseline or better and P99 frame time no more than 2% worse. An upper bound below −2% indicates regression. Other replicated results report no clear difference. Missing replication or measurements yield insufficient evidence. Incompatible conditions are reported separately. These rules are descriptive and cannot rule out confounding or guarantee a gain.
+
+Compare application-present rates, both lows, frame-time percentiles and standard deviation, stutters over 50 ms, CPU/GPU, memory and VRAM utilization, temperature and power where available. APX counters here cover Electron CPU and summed working sets. Use the [external protocol](rig-validation-2026-12-12/protocol.md) for native-worker overhead and APX-closed comparisons. The Lab's current-plan baseline runs with APX open.

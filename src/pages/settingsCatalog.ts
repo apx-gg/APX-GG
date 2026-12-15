@@ -12,6 +12,7 @@ export const settingsGroups = [
   ] },
   { title: 'Gaming and performance', entries: [
     { id: 'rig', title: 'My Rig', terms: 'hardware cpu gpu ram displays storage monitor' },
+    { id: 'resources', title: 'Resource and Performance', terms: 'resource monitor CPU GPU memory profiles gaming priority' },
     { id: 'performance', title: 'Performance', terms: 'fps optimization creator gameplay automatic' },
     { id: 'overlay', title: 'Overlay', terms: 'speaker placement monitor streamer privacy' },
     { id: 'keybinds', title: 'Keybinds', terms: 'hotkey shortcut keyboard replay recording highlight' },
@@ -23,6 +24,7 @@ export const settingsGroups = [
   ] },
   { title: 'Application', entries: [
     { id: 'desktop', title: 'Desktop', terms: 'version platform diagnostics help introduction' },
+    { id: 'updates', title: 'Updates', terms: 'automatic download restart update version release notes stable channel' },
   ] },
 ] as const
 

@@ -20,13 +20,14 @@ if (verification.verified !== true || verification.timestamped !== true
 const expectedSignedFiles = new Set([
   'APX.exe',
   `APX-${version}-win-x64.exe`,
+  `APX-${version}-win-x64-engine.exe`,
   `APX-${version}-win-x64-engine.__uninstaller.exe`,
 ])
 const attestedSignedFiles = verification.files.filter((file) => file?.timestamped === true
   && file.publisher === publisher && /^[a-f0-9]{64}$/i.test(file.sha256 ?? '')
   && expectedSignedFiles.delete(file.name))
-if (expectedSignedFiles.size !== 0 || attestedSignedFiles.length !== 3) {
-  throw new Error('The app, installer, and uninstaller must all have matching signed-file attestations.')
+if (expectedSignedFiles.size !== 0 || attestedSignedFiles.length !== 4) {
+  throw new Error('The app, public installer, updater installer, and uninstaller must all have matching signed-file attestations.')
 }
 const installerName = `APX-${version}-win-x64.exe`
 const installerPath = path.join('release', installerName)

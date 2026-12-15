@@ -1,9 +1,12 @@
 import { normalizeOverlaySettings, type OverlayAction, type OverlayDisplay, type OverlayLayoutDraft, type OverlayPreviewSample, type OverlaySettings, type OverlaySettingsPatch, type OverlayShortcutStatus, type OverlayVoiceSnapshot } from '../overlay/types.ts'
 import type { ScreenSourcePickerRequest } from '../live/types/screenShare.ts'
-import type { StudioAudioEndpoint, StudioEncoderVerification, StudioNativeState, StudioRecordingFile, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../studio/types.ts'
+import type { RigStorageBenchmarkResult, StudioAudioEndpoint, StudioEncoderVerification, StudioNativeState, StudioRecordingFile, StudioRigSnapshot, StudioSettings, StudioSnapshot } from '../studio/types.ts'
 import type { OfflineExportPlan } from '../studio/offlineExportPlan.ts'
 import type { GameId } from '../types/index.ts'
 import type { StudioAudioStream } from '../studio/editorTypes.ts'
+import type { SystemConfigurationSnapshot } from '../rig/systemAudit.ts'
+import type { SceneArrangement } from '../studio/studioScenes.ts'
+import type { UpdatePreferences, UpdateStatus } from '../updates/types.ts'
 import { desktopRecorder } from '../studio/desktopRecorder.ts'
 import { localEditorMediaUrl, measureEditorMedia } from '../studio/editorStore.ts'
 import { withRecordedWebmDuration } from '../studio/webmDuration.ts'
@@ -31,6 +34,14 @@ export type ActivitySubscription = (listener: ActivityListener) => () => void
 type DesktopWindow = Window & {
   apxDesktop?: {
     getInfo: () => Promise<{ version: string; platform: string }>
+    updates: {
+      getStatus: () => Promise<UpdateStatus>
+      check: () => Promise<UpdateStatus>
+      download: () => Promise<UpdateStatus>
+      setPreferences: (preferences: UpdatePreferences) => Promise<UpdateStatus>
+      install: () => Promise<{ installed: boolean; workloads: UpdateStatus['workloads'] }>
+      onStatus: (callback: (status: UpdateStatus) => void) => () => void
+    }
     overlay: {
       captureShortcut: (active: boolean) => void
       onCapturedShortcut: (callback: (accelerator: string) => void) => () => void
@@ -51,11 +62,55 @@ type DesktopWindow = Window & {
       onShortcutStatus: (callback: (status: OverlayShortcutStatus) => void) => () => void
     }
     capture: {
+      setNextStudioLayerCapture: () => void
+      clearNextStudioLayerCapture: () => void
       onSourcePickerRequest: (callback: (request: ScreenSourcePickerRequest) => void) => () => void
       resolveSourcePicker: (requestId: string, sourceId: string | null, includeSystemAudio?: boolean) => Promise<void>
     }
     studio: {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      getRigInstalledGames: () => Promise<import('../rig/installedGames.ts').RigGameDiscoveryResult>
+      deepScanRigGameFolder: () => Promise<import('../rig/installedGames.ts').InstalledRigGame[]>
+      cancelRigGameDeepScan: () => Promise<void>
+      onRigGameScanProgress: (callback:(progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void)=>()=>void
+      pauseRigGameDeepScan: () => Promise<void>
+      resumeRigGameDeepScan: () => Promise<void>
+      scanConfiguredRigGameLocations: () => Promise<import('../rig/installedGames.ts').InstalledRigGame[]>
+      pickRigGameExecutables: () => Promise<{path:string;name:string}[]>
+      validateDroppedRigGameExecutables: (files:File[]) => Promise<{path:string;name:string}[]>
+      pickRigGameFolder: () => Promise<string|null>
+      pickRigGameFolders: () => Promise<string[]>
+      pickRigGameShortcut: () => Promise<{path:string;name:string}|null>
+      pickRigGameArtwork: () => Promise<string|null>
+      lab: (cmd:import('../rig/lab.ts').LabCommand)=>Promise<void>
+      labState: ()=>Promise<import('../rig/lab.ts').LabState>
+      drivers:(cmd:import('../rig/drivers.ts').Command)=>Promise<import('../rig/drivers.ts').View>
+      stability:(cmd:import('../rig/stability.ts').Command)=>Promise<import('../rig/stability.ts').State>
+      tuning:(cmd:import('../rig/tuning.ts').Command)=>Promise<import('../rig/tuning.ts').View>
+      optimizationCenter:(cmd:import('../rig/center.ts').CenterCommand)=>Promise<{audit:import('../rig/systemAudit.ts').SystemConfigurationSnapshot;state:import('../rig/center.ts').CenterState;info:import('../rig/center.ts').NativeInfo}>
+      engineControl:(command:import('../rig/decision.ts').EngineCommand)=>Promise<void>
+      receipts:(command?:{remove:string}|{keep:number})=>Promise<{items:import('../rig/performanceReceipt.ts').PerformanceReceipt[];keep:number;error:boolean}>
+      getRigOptimizationMemory: () => Promise<import('../rig/optimizationMemory.ts').OptimizationMemorySnapshot>
+      removeRigOptimizationMemory: (id: string) => Promise<import('../rig/optimizationMemory.ts').OptimizationMemorySnapshot>
+      clearRigOptimizationMemory: () => Promise<import('../rig/optimizationMemory.ts').OptimizationMemorySnapshot>
+      activateRigGameBoost: (profileId: string) => Promise<import('../rig/gameBoost.ts').RigGameSession | null>
+      stopRigGameBoost: (profileId: string) => Promise<import('../rig/gameBoost.ts').RigGameSession | null>
+      scanSystemConfiguration: () => Promise<SystemConfigurationSnapshot>
+      applyRigPowerPlan: (planGuid: string) => Promise<import('../rig/optimizationActions.ts').OptimizationTransaction | null>
+      restoreRigPowerPlan: (transactionId: string) => Promise<import('../rig/optimizationActions.ts').OptimizationTransaction | null>
+      getRigOptimizationActions: () => Promise<ReturnType<import('../rig/optimizationActions.ts').OptimizationActionService<unknown>['list']>>
+      getRigOptimizationHistory: () => Promise<import('../rig/optimizationActions.ts').OptimizationTransaction[]>
+      getRigStartupEntries: () => Promise<import('../rig/startup.ts').RigStartupEntry[]>
+      changeRigStartup: (name: string, enabled: boolean) => Promise<import('../rig/optimizationActions.ts').OptimizationTransaction | null>
+      restoreRigStartup: (transactionId: string) => Promise<import('../rig/optimizationActions.ts').OptimizationTransaction | null>
+      resourceActivity:(owner:string,state:string)=>void
+      resourceRoute:(m:string)=>Promise<import('../rig/resources.ts').Policy>
+      resourceMonitor:(active:boolean,p?:import('../rig/resources.ts').Preferences)=>Promise<import('../rig/resources.ts').Monitor|undefined>
+      onResourcePolicy:(fn:(p:import('../rig/resources.ts').Policy)=>void)=>()=>void
+      setRigMonitoring: (active: boolean) => Promise<void>
+      setRigProcessMonitoring: (active: boolean) => Promise<void>
+      runStorageBenchmark: (sizeMb: 16 | 32 | 64 | 128) => Promise<RigStorageBenchmarkResult | null>
+      cancelStorageBenchmark: () => void
       audioEndpoints: (force?: boolean) => Promise<StudioAudioEndpoint[] | undefined>
       calibrateEncoder: () => Promise<StudioEncoderVerification>
       cancelCalibration: () => void
@@ -90,6 +145,8 @@ type DesktopWindow = Window & {
       notifyExportFailed: () => Promise<void>
       registerLocalMedia: (file: File) => Promise<{ id: string; mimeType: string }>
       getSnapshot: () => Promise<StudioSnapshot>
+      getSceneArrangement: () => Promise<SceneArrangement | null>
+      updateSceneArrangement: (arrangement: SceneArrangement) => Promise<SceneArrangement>
       updateSettings: (patch: Partial<StudioSettings>) => Promise<StudioSettings>
       chooseRecordingsDirectory: () => Promise<StudioSettings | null>
       checkCompatibilityStorage?: () => Promise<void>
@@ -99,6 +156,7 @@ type DesktopWindow = Window & {
   }
 }
 
+let pendingRig:Promise<StudioRigSnapshot>|undefined
 export const desktopBridge = {
   get isAvailable() {
     return typeof window !== 'undefined' && Boolean((window as DesktopWindow).apxDesktop)
@@ -107,6 +165,15 @@ export const desktopBridge = {
   getInfo() {
     const bridge = typeof window !== 'undefined' ? (window as DesktopWindow).apxDesktop : undefined
     return bridge ? bridge.getInfo() : Promise.reject(new Error('APX Desktop is not available in this browser.'))
+  },
+
+  updates: {
+    getStatus() { return desktopWindowBridge()?.updates.getStatus() ?? Promise.reject(new Error('APX updates are available in APX Desktop.')) },
+    check() { return desktopWindowBridge()?.updates.check() ?? Promise.reject(new Error('APX updates are available in APX Desktop.')) },
+    download() { return desktopWindowBridge()?.updates.download() ?? Promise.reject(new Error('APX updates are available in APX Desktop.')) },
+    setPreferences(preferences: UpdatePreferences) { return desktopWindowBridge()?.updates.setPreferences(preferences) ?? Promise.reject(new Error('APX updates are available in APX Desktop.')) },
+    install() { return desktopWindowBridge()?.updates.install() ?? Promise.reject(new Error('APX updates are available in APX Desktop.')) },
+    onStatus(callback: (status: UpdateStatus) => void) { return desktopWindowBridge()?.updates.onStatus(callback) ?? (() => undefined) },
   },
 
   overlay: {
@@ -166,6 +233,12 @@ export const desktopBridge = {
   },
 
   capture: {
+    setNextStudioLayerCapture() {
+      desktopWindowBridge()?.capture.setNextStudioLayerCapture()
+    },
+    clearNextStudioLayerCapture() {
+      desktopWindowBridge()?.capture.clearNextStudioLayerCapture()
+    },
     onSourcePickerRequest(callback: (request: ScreenSourcePickerRequest) => void) {
       return desktopWindowBridge()?.capture.onSourcePickerRequest(callback) ?? (() => undefined)
     },
@@ -180,7 +253,51 @@ export const desktopBridge = {
       const studio = requireStudioDesktop()
       return studio.nativeStatus?.() ?? studio.nativeState()
     },
-    getRig(force = false) { return requireStudioDesktop().getRig(force) },
+    getRig(force = false) {
+      if(!force&&pendingRig)return pendingRig
+      const task=requireStudioDesktop().getRig(force).finally(()=>{if(pendingRig===task)pendingRig=undefined})
+      pendingRig=task
+      return task
+    },
+    getRigInstalledGames() { return requireStudioDesktop().getRigInstalledGames() },
+    deepScanRigGameFolder() { return requireStudioDesktop().deepScanRigGameFolder() },
+    cancelRigGameDeepScan() { return requireStudioDesktop().cancelRigGameDeepScan() },
+    onRigGameScanProgress(callback:(progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void) { return requireStudioDesktop().onRigGameScanProgress(callback) },
+    pauseRigGameDeepScan() { return requireStudioDesktop().pauseRigGameDeepScan() },
+    resumeRigGameDeepScan() { return requireStudioDesktop().resumeRigGameDeepScan() },
+    scanConfiguredRigGameLocations() { return requireStudioDesktop().scanConfiguredRigGameLocations() },
+    pickRigGameExecutables() { return requireStudioDesktop().pickRigGameExecutables() },
+    validateDroppedRigGameExecutables(files:File[]) { return requireStudioDesktop().validateDroppedRigGameExecutables(files) },
+    pickRigGameFolder() { return requireStudioDesktop().pickRigGameFolder() },
+    pickRigGameFolders() { return requireStudioDesktop().pickRigGameFolders() },
+    pickRigGameShortcut() { return requireStudioDesktop().pickRigGameShortcut() },
+    pickRigGameArtwork() { return requireStudioDesktop().pickRigGameArtwork() },
+    lab(cmd:import('../rig/lab.ts').LabCommand){return requireStudioDesktop().lab(cmd)},
+    labState(){return requireStudioDesktop().labState()},
+    drivers(cmd:import('../rig/drivers.ts').Command){return requireStudioDesktop().drivers(cmd)},
+    stability(cmd:import('../rig/stability.ts').Command){return requireStudioDesktop().stability(cmd)},
+    tuning(cmd:import('../rig/tuning.ts').Command){return requireStudioDesktop().tuning(cmd)},
+    optimizationCenter(cmd:import('../rig/center.ts').CenterCommand){return requireStudioDesktop().optimizationCenter(cmd)},
+    engineControl(command:import('../rig/decision.ts').EngineCommand){return requireStudioDesktop().engineControl(command)},
+    receipts(command?:{remove:string}|{keep:number}){return requireStudioDesktop().receipts(command)},
+    getRigOptimizationMemory(){return requireStudioDesktop().getRigOptimizationMemory()},
+    removeRigOptimizationMemory(id:string){return requireStudioDesktop().removeRigOptimizationMemory(id)},
+    clearRigOptimizationMemory(){return requireStudioDesktop().clearRigOptimizationMemory()},
+    activateRigGameBoost(profileId: string) { return requireStudioDesktop().activateRigGameBoost(profileId) },
+    stopRigGameBoost(profileId: string) { return requireStudioDesktop().stopRigGameBoost(profileId) },
+    scanSystemConfiguration() { return requireStudioDesktop().scanSystemConfiguration() },
+    applyRigPowerPlan(planGuid: string) { return requireStudioDesktop().applyRigPowerPlan(planGuid) },
+    restoreRigPowerPlan(transactionId: string) { return requireStudioDesktop().restoreRigPowerPlan(transactionId) },
+    getRigOptimizationActions() { return requireStudioDesktop().getRigOptimizationActions() },
+    getRigOptimizationHistory() { return requireStudioDesktop().getRigOptimizationHistory() },
+    getRigStartupEntries() { return requireStudioDesktop().getRigStartupEntries() },
+    changeRigStartup(name: string, enabled: boolean) { return requireStudioDesktop().changeRigStartup(name, enabled) },
+    restoreRigStartup(transactionId: string) { return requireStudioDesktop().restoreRigStartup(transactionId) },
+    resources:()=>requireStudioDesktop(),
+    setRigMonitoring(active: boolean) { return requireStudioDesktop().setRigMonitoring(active) },
+    setRigProcessMonitoring(active: boolean) { return requireStudioDesktop().setRigProcessMonitoring(active) },
+    runStorageBenchmark(sizeMb: 16 | 32 | 64 | 128) { return requireStudioDesktop().runStorageBenchmark(sizeMb) },
+    cancelStorageBenchmark() { requireStudioDesktop().cancelStorageBenchmark() },
     audioEndpoints(force = false) { return requireStudioDesktop().audioEndpoints(force) },
     calibrateEncoder() { return requireStudioDesktop().calibrateEncoder() },
     cancelCalibration() { return requireStudioDesktop().cancelCalibration() },
@@ -249,12 +366,18 @@ export const desktopBridge = {
         sourceWidth: null, sourceHeight: null, recordingState: native.phase === 'starting' ? 'idle' : native.phase,
         activeRecordingId: native.id, activeElapsedSeconds: native.elapsed, activeCaptureMode: native.id ? 'full-session' : null,
         bytesWritten: native.telemetry?.outputBytes ?? 0, audioTrackCount: native.telemetry?.audioTracks ?? 0, nativeTelemetry: native.telemetry,
-        canSaveReplay: native.canSaveReplay, nativeReplayShortcut: native.replayShortcut, microphoneActive: false,
+        canSaveReplay: native.canSaveReplay, nativeReplayShortcut: native.replayShortcut, microphoneActive: false, microphoneInputs: [],
         captureError: native.error, mimeType: native.id ? 'video/mp4' : null,
         reason: native.health ?? 'Windows Graphics Capture · H.264 MP4',
       } : { ...recorder.runtime, backend: 'chromium', nativeAvailable: native.available }
       const recordings = [...native.recordings, ...recorder.recordings]
       return { ...recorder, recordings, runtime, settings: host.settings, system: host.system }
+    },
+    getSceneArrangement() {
+      return requireStudioDesktop().getSceneArrangement()
+    },
+    updateSceneArrangement(arrangement: SceneArrangement) {
+      return requireStudioDesktop().updateSceneArrangement(arrangement)
     },
     async updateSettings(patch: Partial<StudioSettings>) {
       if (patch.recordingBackend === 'native') {

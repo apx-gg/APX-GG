@@ -1,3 +1,4 @@
+import {useOptionalWork,deferEditorExport} from '../resourcePolicy.ts'
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronLeft, Clapperboard, Copy, Film, FileAudio2, FileImage, FileVideo2, Grid2X2, ImagePlus, Link2, Lock, MousePointer2, Music2, Pause, Pin, Play, Plus, Redo2, Scissors, Search, Trash2, Type, Undo2, Unlock, Volume2, VolumeX } from 'lucide-react'
 import { DEFAULT_HIGHLIGHT_RANGE, type StudioRecordingFile } from './types.ts'
@@ -16,6 +17,7 @@ import { videoProjectThumbnail } from './editorThumbnail.ts'
 import { clipEdgeFade, fadeCurves, fadeProgress } from './editorFade.ts'
 import { deleteEditorProject, editorMediaUrl, localEditorMediaUrl, releaseEditorMediaUrl, listEditorProjects, measureEditorMedia, readEditorAssetBlob, readEditorProject, readEditorProjectView, readLastEditorProject, rememberEditorProject, saveEditorAsset, saveEditorProject, saveEditorProjectView } from './editorStore.ts'
 import { EditorAudioStreams } from './EditorAudioStreams.tsx'
+import { registerEditorFlush } from '../updates/editorFlush.ts'
 
 type ClipDragMode = 'move' | 'trim-start' | 'trim-end' | EditorFadeEdge
 
@@ -207,10 +209,11 @@ async function createAudioWaveform(blob: EditorMedia) {
 }
 
 const TimelineClipPreview = memo(function TimelineClipPreview({ asset, sourceStartSeconds, sourceEndSeconds, duration, getBlob }: { asset: EditorAsset; sourceStartSeconds: number; sourceEndSeconds: number | null; duration: number; getBlob: (asset: EditorAsset) => Promise<EditorMedia> }) {
+  const enabled=useOptionalWork()
   const [filmstrip, setFilmstrip] = useState<{ key: string; image: string } | null>(null)
   const filmstripKey = `${asset.id}:${sourceStartSeconds}:${sourceEndSeconds ?? ''}:${duration}`
   useEffect(() => {
-    if ((asset.kind !== 'video' && asset.kind !== 'image') || duration * 28 < 112) return
+    if (!enabled || (asset.kind !== 'video' && asset.kind !== 'image') || duration * 28 < 112) return
     const controller = new AbortController()
     void withFilmstripSlot(controller.signal, async () => {
       const blob = await getBlob(asset)
@@ -218,7 +221,7 @@ const TimelineClipPreview = memo(function TimelineClipPreview({ asset, sourceSta
     })
       .then((result) => { if (result && !controller.signal.aborted) setFilmstrip({ key: filmstripKey, image: result }) })
     return () => controller.abort()
-  }, [asset, sourceStartSeconds, sourceEndSeconds, duration, filmstripKey, getBlob])
+  }, [enabled, asset, sourceStartSeconds, sourceEndSeconds, duration, filmstripKey, getBlob])
   return (asset.kind === 'video' || asset.kind === 'image') && duration * 28 >= 112 && filmstrip?.key === filmstripKey ? <span className="apx-editor-filmstrip" aria-hidden="true" style={{ backgroundImage: `url("${filmstrip.image}")` }} /> : null
 })
 
@@ -230,7 +233,7 @@ function TimelineAudioWaveform({ asset, getBlob, start, duration, pixels }: {
   const key = `${asset.id}:${asset.modifiedAt}:${start}:${duration}:${buckets}`
   const local = asset.offlineLocalMedia?.id ?? (asset.source === 'local-file' ? asset.id : undefined)
   const shortAsset = asset.sizeBytes <= 8 * 1024 * 1024 && asset.durationSeconds !== null && asset.durationSeconds <= 90
-  const eligible = asset.hasAudio !== false && (Boolean(local) || shortAsset)
+  const eligible = useOptionalWork() && asset.hasAudio !== false && (Boolean(local) || shortAsset)
   useEffect(() => {
     if (!eligible) return
     const controller = new AbortController()
@@ -343,6 +346,12 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   const [playhead, setPlayhead] = useState(() => Math.min(initialView.playhead, initialProject ? projectDuration(initialProject) : 0))
   const playheadRef = useRef(playhead)
   const [playing, setPlaying] = useState(false)
+  const optional=useOptionalWork()
+  useEffect(()=>{
+    const pause=()=>{if(document.hidden)setPlaying(false)}
+    document.addEventListener('visibilitychange',pause)
+    return ()=>document.removeEventListener('visibilitychange',pause)
+  },[])
   if (!active && playing) setPlaying(false)
   const [exportProgress, setExportProgress] = useState<number | null>(null)
   const [exportStage, setExportStage] = useState('')
@@ -546,6 +555,19 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
     return () => { live = false }
   }, [])
 
+  useEffect(() => registerEditorFlush(async () => {
+    const latest = projectRef.current
+    if (!latest) return
+    setSaveState('saving')
+    try {
+      await saveEditorProject(latest)
+      if (projectRef.current === latest) setSaveState('saved')
+    } catch (cause) {
+      if (projectRef.current === latest) setSaveState('failed')
+      throw new Error(cause instanceof Error ? `The current Editor project could not be saved before updating: ${cause.message}` : 'The current Editor project could not be saved before updating.')
+    }
+  }), [])
+
   useEffect(() => {
     if (!project) return
     const handle = window.setTimeout(() => {
@@ -674,7 +696,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
     if (asset.source === 'local-file') return Promise.resolve(localEditorMediaUrl(asset.offlineLocalMedia?.id ?? asset.id))
     return asset.source === 'studio-recording' && asset.recordingId ? getRecordingBlob(asset.recordingId) : readEditorAssetBlob(asset.id)
   }, [getRecordingBlob])
-  const previewAssetId = activeVideoClip?.assetId ?? project?.tracks.find((track) => track.kind === 'video')?.clips.find((clip) => project.assets.find((item) => item.id === clip.assetId)?.durationSeconds === null)?.assetId
+  const previewAssetId = !active?undefined:activeVideoClip?.assetId ?? project?.tracks.find((track) => track.kind === 'video')?.clips.find((clip) => project.assets.find((item) => item.id === clip.assetId)?.durationSeconds === null)?.assetId
   const source = project?.assets.find((asset) => asset.id === previewAssetId)
   const videoMediaId = source?.offlineLocalMedia?.id
   const projectWidth = project?.output.width ?? 1920
@@ -699,7 +721,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
     setCurrent({ ...current, thumbnail })
   })
   useEffect(() => {
-    if (!active || !project?.id || !thumbnailAsset || (thumbnailUsesPreview && !thumbnailPreviewUrl)) return
+    if (!optional || !active || !project?.id || !thumbnailAsset || (thumbnailUsesPreview && !thumbnailPreviewUrl)) return
     const controller = new AbortController()
     const projectId = project.id
     const media = thumbnailPreviewUrl ? Promise.resolve(thumbnailPreviewUrl) : getAssetBlob(thumbnailAsset)
@@ -707,11 +729,11 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
       if (!controller.signal.aborted) commitThumbnail(projectId, thumbnailAsset.id, thumbnail)
     }).catch(() => { /* Use the project icon when the source cannot provide a frame. */ })
     return () => controller.abort()
-  }, [active, getAssetBlob, project?.id, thumbnailAsset, thumbnailPreviewUrl, thumbnailStart, thumbnailUsesPreview])
-  const activeAudioAssetId = activeAudioClip?.assetId
+  }, [optional, active, getAssetBlob, project?.id, thumbnailAsset, thumbnailPreviewUrl, thumbnailStart, thumbnailUsesPreview])
+  const activeAudioAssetId = active?activeAudioClip?.assetId:undefined
   const musicMediaId = project?.assets.find((asset) => asset.id === activeAudioAssetId)?.offlineLocalMedia?.id
   const audioUrl = audioSource?.assetId === activeAudioAssetId ? audioSource?.url ?? null : null
-  const clipAudioAssetId = detachedAudioClip?.assetId
+  const clipAudioAssetId = active?detachedAudioClip?.assetId:undefined
   const detachedMediaId = project?.assets.find((asset) => asset.id === clipAudioAssetId)?.offlineLocalMedia?.id
   const outgoingMediaId = project?.assets.find((asset) => asset.id === outgoingAssetId)?.offlineLocalMedia?.id
   const clipAudioUrl = clipAudioSource?.assetId === clipAudioAssetId ? clipAudioSource?.url ?? null : null
@@ -1226,6 +1248,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   }
 
   async function exportHighlight(asset: EditorAsset, time: number) {
+    if(deferEditorExport()){setError('New exports are deferred during gameplay. Retry after the game or change Resource and Performance settings.');return}
     const range = highlightClipRange(asset, time, highlightDefaults)
     const current = projectRef.current
     if (!range || !current || exportCancelRef.current) return
@@ -1440,6 +1463,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
   }
 
   async function exportProject() {
+    if(deferEditorExport()){setError('New exports are deferred during gameplay. Retry after the game or change Resource and Performance settings.');return}
     if (exportCancelRef.current || !exportDestination) return
     if (!project || !duration) { setError('Add media to the timeline before exporting.'); return }
     const resolutionWarning = exportResolutionWarning(project.output.width, project.output.height)
@@ -1827,7 +1851,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
               onClick={() => seek(marker.time)} />)}
           </div></div>
           <div className="apx-editor-track-lanes" onPointerMove={(event) => { if (dragRef.current) moveClipDrag(event) }} onPointerUp={(event) => { if (dragRef.current) finishClipDrag(event) }} onPointerCancel={(event) => finishClipDrag(event, true)} onLostPointerCapture={(event) => finishClipDrag(event, true)}>
-            {project.tracks.map((track) => <TrackLane key={track.id} project={project} track={track} zoom={zoom} durationWidth={timelineWidth} visibleFromSeconds={timelineViewport.leftSeconds - 10} visibleToSeconds={timelineViewport.leftSeconds + timelineViewport.widthSeconds + 10} selectedClipIds={selectedGroup} getBlob={getAssetBlob} onSelect={selectClip} onStartDrag={startClipDrag} onDrop={(event) => handleAssetDrop(event, track)} onToggle={(patch) => editProject((current) => updateTrack(current, track.id, patch))} />)}
+            {project.tracks.map((track) => <TrackLane active={active} key={track.id} project={project} track={track} zoom={zoom} durationWidth={timelineWidth} visibleFromSeconds={timelineViewport.leftSeconds - 10} visibleToSeconds={timelineViewport.leftSeconds + timelineViewport.widthSeconds + 10} selectedClipIds={selectedGroup} getBlob={getAssetBlob} onSelect={selectClip} onStartDrag={startClipDrag} onDrop={(event) => handleAssetDrop(event, track)} onToggle={(patch) => editProject((current) => updateTrack(current, track.id, patch))} />)}
             <div className="apx-editor-playhead" style={{ left: 126 + playhead * zoom }} aria-label={`Playhead at ${formatTimecode(playhead, project.output.frameRate)}`} />
           </div>
         </div>
@@ -1928,7 +1952,7 @@ function AudioStreamDetails({ asset }: { asset: EditorAsset }) {
   </details>
 }
 
-function TrackLane({ project, track, zoom, durationWidth, visibleFromSeconds, visibleToSeconds, selectedClipIds, getBlob, onSelect, onStartDrag, onDrop, onToggle }: { project: EditorProject; track: EditorTrack; zoom: number; durationWidth: number; visibleFromSeconds: number; visibleToSeconds: number; selectedClipIds: Set<string>; getBlob: (asset: EditorAsset) => Promise<EditorMedia>; onSelect: (clip: EditorClip, additive: boolean) => void; onStartDrag: (event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: ClipDragMode) => void; onDrop: (event: DragEvent<HTMLDivElement>) => void; onToggle: (patch: Partial<Pick<EditorTrack, 'visible' | 'muted' | 'locked'>>) => void }) {
+function TrackLane({ active, project, track, zoom, durationWidth, visibleFromSeconds, visibleToSeconds, selectedClipIds, getBlob, onSelect, onStartDrag, onDrop, onToggle }: { active:boolean; project: EditorProject; track: EditorTrack; zoom: number; durationWidth: number; visibleFromSeconds: number; visibleToSeconds: number; selectedClipIds: Set<string>; getBlob: (asset: EditorAsset) => Promise<EditorMedia>; onSelect: (clip: EditorClip, additive: boolean) => void; onStartDrag: (event: ReactPointerEvent<HTMLElement>, clip: EditorClip, mode: ClipDragMode) => void; onDrop: (event: DragEvent<HTMLDivElement>) => void; onToggle: (patch: Partial<Pick<EditorTrack, 'visible' | 'muted' | 'locked'>>) => void }) {
   const audioLane = track.kind === 'music' || track.kind === 'clip-audio'
   const Icon = track.kind === 'text' ? Type : audioLane ? Music2 : FileVideo2
   const gridStepSeconds = 10
@@ -1947,8 +1971,8 @@ function TrackLane({ project, track, zoom, durationWidth, visibleFromSeconds, vi
         const width = Math.max(3, clipLength * zoom)
         const crossfade = track.kind === 'video' && timelineCrossfade(project, track, clip, clip.positionSeconds)
         return <div key={clip.id} className={`apx-editor-clip ${track.kind === 'text' ? 'is-text' : audioLane ? 'is-music' : 'is-video'} ${selected ? 'is-selected' : ''} ${track.locked ? 'is-locked' : ''} ${width < 24 ? 'is-narrow' : ''}`} style={{ left, width }} data-clip-id={clip.id} data-left={left} data-width={width} role="button" aria-pressed={selected} tabIndex={0} aria-label={`${asset?.name ?? clip.textStyle?.text ?? 'Timeline clip'}, ${formatTime(clip.positionSeconds)}, duration ${formatTime(clipLength)}`} onPointerDown={(event) => onStartDrag(event, clip, 'move')} onClick={(event) => { event.stopPropagation(); if (event.detail === 0) onSelect(clip, event.shiftKey) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSelect(clip, event.shiftKey) } }}>
-          {asset && !audioLane && (asset.kind === 'video' || asset.kind === 'image') ? <TimelineClipPreview asset={asset} sourceStartSeconds={clip.sourceStartSeconds} sourceEndSeconds={clip.sourceEndSeconds} duration={clipLength} getBlob={getBlob} /> : null}
-          {asset && audioLane ? <TimelineAudioWaveform asset={asset} getBlob={getBlob} start={clip.sourceStartSeconds} duration={clipLength} pixels={width} /> : null}
+          {active && asset && !audioLane && (asset.kind === 'video' || asset.kind === 'image') ? <TimelineClipPreview asset={asset} sourceStartSeconds={clip.sourceStartSeconds} sourceEndSeconds={clip.sourceEndSeconds} duration={clipLength} getBlob={getBlob} /> : null}
+          {active && asset && audioLane ? <TimelineAudioWaveform asset={asset} getBlob={getBlob} start={clip.sourceStartSeconds} duration={clipLength} pixels={width} /> : null}
           {crossfade && <span className="apx-editor-crossfade-band" style={{ width: (crossfade.end - crossfade.start) * zoom }}
             aria-label={`Crossfade ${(crossfade.end - crossfade.start).toFixed(2)} seconds`} title={`Crossfade · ${(crossfade.end - crossfade.start).toFixed(2)} s`} />}
           {clip.kind !== 'text' ? <span className="apx-editor-clip-content"><span className="truncate">{asset?.name ?? clip.kind}</span><span className="apx-editor-clip-time">{formatTime(clip.sourceStartSeconds)} – {formatTime(clip.sourceEndSeconds ?? asset?.durationSeconds ?? 0)}</span></span> : <span className="apx-editor-clip-content"><Type size={11} />{clip.textStyle?.text ?? 'Text overlay'}</span>}

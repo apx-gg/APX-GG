@@ -1,0 +1,38 @@
+# RIG-DI-001 · Driver Intelligence
+
+14 December 2026 · Local Windows desktop · Development only
+
+## Access and boundaries
+
+Open My Rig → Hardware → Driver Intelligence in Simple or Advanced mode. Refresh drivers reads installed packages. Check local update cache requests an offline Windows Update Agent search. Vendor buttons open predefined HTTPS pages in the default browser. The desktop validates the sender and maps a fixed source key to a fixed URL. APX does not send hardware identifiers or performance data, scrape vendor sites, retrieve packages, install, roll back or change Windows Update policy.
+
+## Inventory and official sources
+
+- [Microsoft Win32_PnPSignedDriver](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/whqlprov/win32-pnpsigneddriver) supplements the shared Rig hardware inventory with device class, provider, version, Windows signature flag, hardware ID and installation date where supplied. Instance identifiers are hashed locally. Driver publication dates are never substituted for install dates. Windows signature state is not an independent certificate-chain verification. Device rows can include several logical processors or components of one package. System includes chipset devices, without inferring a bundle version.
+- [Windows Update Agent offline mode](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-get_online) with [driver update properties](https://learn.microsoft.com/en-us/windows/win32/wua_sdk/iwindowsdriverupdate-properties) supplies locally available, uninstalled and visible candidates. An offer needs an exact case-normalized hardware ID, a numeric version suffix in its title and a newer numeric version. Explicitly unsigned installed entries are excluded from suggestions. Beta takes precedence, BrowseOnly maps to Optional and AutoSelectOnWebSites maps to Recommended. Other offers stay unclassified. This categorization describes Windows metadata. It is not a vendor endorsement. Equivalent IDs, localized or unparseable titles and OEM-specific exceptions can reduce coverage. A failed or empty search cannot prove a device is current.
+- [NVIDIA 621.47](https://www.nvidia.com/en-us/drivers/details/288951/) is a fixed, reviewed Game Ready reference for desktop GeForce RTX 5060, PCI vendor 10DE device 2D05, Windows 11 x64 and NVIDIA provider. The installed Windows version 32.0.16.2147 maps to that release. The [vendor listing](https://www.nvidia.com/en-us/drivers/details/289065/) identifies the release date, WHQL designation, desktop product support and Nioh 3 color fix. This one curated release is not a live latest-version feed. Check release notes for unresolved issues and OEM restrictions.
+- [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html), [Intel](https://www.intel.com/content/www/us/en/download-center/home.html) and [Microsoft](https://support.microsoft.com/en-us/windows/update-drivers-through-device-manager-in-windows-ec62f46c-ff14-c91d-eead-d7126dc1f7b6) provide manual review paths. No generalized AMD, Intel, OEM or NVIDIA online catalog or automatic known-issue matching is implemented. Other devices rely on the local Windows catalog and manual review. Unsupported or uncertain combinations get no affirmative update recommendation.
+
+## Actual read-only findings
+
+On Windows 11 Pro build 26200 x64 the probe returned 127 records. There were 71 system/chipset, 16 processor, 14 USB, 11 audio endpoints, 8 audio/media, 4 storage, 2 network and 1 graphics records. Windows reported the NVIDIA driver signed and supplied no installation date. Five cached candidate titles had parseable versions and IDs. Zero matched both exact identity and newer version. No vendor comparison was made for unrelated devices and no physical driver was changed.
+
+## Lifecycle, privacy and evidence
+
+The main process owns rig-drivers-v1.json in local application data. Keep 5, 10 or 20 configurations. Inventory is checked on workspace visits after 6, 24 or 72 hours or on explicit refresh. No recurring timer or vendor polling. Local offer searches are user initiated, capped at 256 candidates and cached for the selected interval. Configuration changes discard that cache. The service serializes access, rejects overlapping requests and uses bounded PowerShell child processes with 15/20 second timeouts and 4 MiB output caps. Conflicting activity defers work. A process already in flight may finish, but a conflicting result is discarded on return. Shared gameplay, transaction, recovery and protected workload checks are reused.
+
+Unchanged scans retain the first observation time. The last scan time is separate. Observed transitions include identity, provider, signed status, version and Windows build. History deletion clears the active file and rotating backup, leaving preferences and a conservative evidence cutoff. It does not delete separate benchmark records, receipts or profiles. Changes between visits may be missed. The cutoff and Lab configuration generation prevent previously detected stale results authorizing adaptive actions. Optimization Memory presents old or untraceable records as requiring revalidation. New accepted measurements remain separate. Tuning profile warnings are conservative. Even a peripheral change can require retesting.
+
+Advanced history shows up to 12 timestamp-contained Frame Guard, receipt and Stability Lab entries per interval. They are contextual observations only. A controlled comparison requires a single signed graphics version transition on the same device, OS and hardware, matching versions in both Lab fingerprints, accepted unmodified baseline runs within 30 days of observation, no overlapping or repeated runs, and matching configuration apart from that driver and evidence generation. The scan timestamp is not the installation time.
+
+Each run needs at least 1,000 frames, high quality, at least 98% coverage and duration, no interruptions or reported throttling. At least three runs per side are required for an FPS direction. The difference must exceed both 3% of the previous mean and 4.303 times the combined standard error. Mean GPU temperature drift over 5 °C suppresses classification. Frame deviation, p99, stutters per minute, temperature and power are shown separately. Thermal and power summaries require at least three distinct fresh sensor timestamps and 80% sample coverage. Missing optional measurements limit interpretation. Changes are observational, with no causal claim. No real before-and-after driver benchmark was performed.
+
+Hardware tuning, physical stress tests and combined workloads remain locked. AutoTune was not started. No publication or release.
+
+
+## Validation results
+
+- node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs passed 303 tests with zero failures, skips or cancellations. Six Driver Intelligence tests exercise missing information, exact matching, version ordering, transitions, evidence invalidation, timeline boundaries, repeated performance classifications, offline failures, cache expiry, restart, cleanup and deletion.
+- npm run desktop:check, npm run build and node scripts/build-electron.mjs passed. Vite reported the existing 583.51 kB LiveKit chunk warning.
+- node scripts/rig-lab-navigation.mjs passed both modes, including Driver Intelligence controls and Advanced comparisons, Stability Lab checks and receipt export/deletion. The isolated process logged an OverlayManager shortcut-registration trace while the original desktop app was running. Global shortcut operation was not independently verified.
+- git diff --check passed with core.safecrlf disabled for the check.

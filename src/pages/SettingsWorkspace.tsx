@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Accessibility, Bell, ChevronRight, Clapperboard, Cpu, HardDrive, Keyboard, Monitor, PanelsTopLeft, Palette, Search, Settings2, Shield, Sparkles, UserRound, Zap } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Accessibility, Bell, ChevronRight, Clapperboard, Cpu, Download, HardDrive, Keyboard, Monitor, PanelsTopLeft, Palette, Search, Settings2, Shield, Sparkles, UserRound, Zap } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { APXPreferencesSettings } from '../components/APXPreferencesSettings.tsx'
 import { OverlaySettingsPanel } from '../components/OverlaySettingsPanel.tsx'
@@ -11,9 +11,12 @@ import { readAPXMaterial, setAPXMaterial, type APXMaterial } from '../lib/prefer
 import { desktopBridge } from '../platform/desktop.ts'
 import { field, secondaryButton } from '../styles/ui.ts'
 import { SecuritySettingsPage } from './auth/SecuritySettingsPage.tsx'
-import { RigDashboard, RigPanel } from './RigPage.tsx'
+const ResourceMonitor=lazy(()=>import('../rig/ResourceMonitor.tsx').then(m=>({default:m.ResourceMonitor})))
+const RigDashboard=lazy(()=>import('./RigPage.tsx').then(m=>({default:m.RigDashboard})))
+const RigPanel=lazy(()=>import('./RigPage.tsx').then(m=>({default:m.RigPanel})))
 import { findSettingFields, findSettings, settingsEntries, settingsGroups } from './settingsCatalog.ts'
 import { readEditorShortcuts, saveEditorShortcut, type EditorShortcut } from '../studio/editorShortcuts.ts'
+import { UpdateSettings } from '../components/UpdateCenter.tsx'
 
 const preferenceKey = 'apx-settings-category'
 const categories = {
@@ -25,13 +28,15 @@ const categories = {
   notifications: [Bell, 'Choose which alerts can interrupt you while gaming or recording.'],
   accessibility: [Accessibility, 'Adjust motion, text size, contrast, and interface density.'],
   rig: [Cpu, 'Review this device’s hardware and its recommended capture settings.'],
-  performance: [Zap, 'Set how Compatibility capture balances gameplay and recording quality.'],
+  resources: [Cpu,'Review APX activity and manage optional background work.'],
+  performance: [Zap, 'Review live system resources and hardware measurements.'],
   overlay: [Monitor, 'Set up the in-game overlay, voice activity, and recording feedback.'],
   keybinds: [Keyboard, 'Manage global desktop shortcuts and Studio Editor keys.'],
   recording: [Clapperboard, 'Select a capture engine and configure your recording output.'],
   replay: [Sparkles, 'Configure the rolling buffer and find your highlight controls.'],
   storage: [HardDrive, 'Choose the recording folder and check its available capacity.'],
   desktop: [Settings2, 'Find desktop diagnostics and revisit the APX introduction.'],
+  updates: [Download, 'Check for signed APX releases and choose how updates are downloaded.'],
 } as const
 
 export function SettingsWorkspace() {
@@ -121,7 +126,7 @@ export function SettingsWorkspace() {
       })}
     </nav>
     <section className="apx-settings-content" ref={viewport}>
-      <div className="apx-settings-page">
+      <div className={`apx-settings-page ${active.id === 'rig' || active.id === 'performance' ? 'is-rig' : ''}`}>
         <header className="apx-settings-header">
           <span className="apx-settings-category-icon"><ActiveIcon size={24} aria-hidden="true" /></span>
           <div><h1 ref={heading} tabIndex={-1}>{active.title}</h1><p>{description}</p></div>
@@ -153,8 +158,10 @@ function SettingsContent({ category }: { category: string }) {
     }}><option value="glass">Glass</option><option value="standard">Standard</option><option value="performance">Performance</option></select></label></div>}
     <APXPreferencesSettings section={category} material={material} resetMaterial={() => { setAPXMaterial('standard'); setMaterial('standard') }} />
   </>
-  if (category === 'rig' || category === 'performance') return <RigDashboard initialMode={category} />
-  if (category === 'recording' || category === 'replay' || category === 'storage') return <RigPanel mode={category} />
+  if(category==='resources')return <Suspense fallback="Loading monitor…"><ResourceMonitor/></Suspense>
+  if (category === 'rig' || category === 'performance') return <Suspense fallback="Loading Rig…"><RigDashboard initialMode={category} /></Suspense>
+  if (category === 'updates') return <UpdateSettings />
+  if (category === 'recording' || category === 'replay' || category === 'storage') return <Suspense fallback="Loading Rig…"><RigPanel mode={category} /></Suspense>
   return <div className="apx-settings-panel"><Link to="/onboarding?replay=1">Replay APX introduction</Link>
     {desktopBridge.isAvailable && <button type="button" onClick={() => void desktopBridge.getInfo().then((info) => setVersion(`APX ${info.version} · ${info.platform}`)).catch(() => setVersion('Diagnostics unavailable.'))}>Show desktop version</button>}
     {version && <p role="status">{version}</p>}</div>

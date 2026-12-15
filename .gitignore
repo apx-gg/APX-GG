@@ -32,3 +32,6 @@ build/windows-installer.generated.nsh
 *.njsproj
 *.sln
 *.sw?
+
+# Local competitive captures and reviews
+/rig-benchmarks/

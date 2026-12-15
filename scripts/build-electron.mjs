@@ -35,6 +35,8 @@ await writeFile('electron-dist/package.json', `${JSON.stringify({
   version: desktopVersion,
   description: 'APX — Built by gamers, for gamers.',
   author: 'APX',
+  apxUpdateChannel: process.env.APX_SIGNING_MODE === 'production' && /^\d+\.\d+\.\d+$/.test(desktopVersion)
+    ? 'stable' : 'disabled',
   main: 'main.cjs',
   private: true,
 }, null, 2)}\n`)
