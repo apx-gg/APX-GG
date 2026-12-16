@@ -1,3 +1,4 @@
+import {AskEntry} from './AskEntry.tsx'
 import {confirmed,depths,selectPersonal,type Depth,type Effective} from './personal.ts'
 import {useEffect,useState} from 'react'
 import {supabase} from '../lib/supabase.ts'
@@ -32,6 +33,22 @@ function PersonalSection({r,g}:{r:Report;g:Effective}){
   {selected.map(c=><div key={c.id}>Official change matching your preferences · {c.text}<Reference claim={c}/></div>)}
   {messages.map((m,i)=><div key={i}>APX interpretation · {m.message}<Reference claim={r.claims[m.id]}/></div>)}
  </section>
+}
+function RevisionHistory({report}:{report:Report}){
+ const [rows,set]=useState<{revision:number;recorded:string;corrects:number}[]|null>()
+ useEffect(()=>{
+  const c=new AbortController()
+  void (async()=>{
+   try{
+    const {data,error}=await supabase!.rpc('intel_reader_history',{article:report.claims[0].citation.article,rev:report.revision}).abortSignal(c.signal)
+    if(!c.signal.aborted)set(!error&&Array.isArray(data)&&data.length?data:null)
+   }catch{if(!c.signal.aborted)set(null)}
+  })()
+  return ()=>c.abort()
+ },[report])
+ return <div className="space-y-1"><h4>Revision and correction history</h4>
+  {rows?rows.map(row=><p key={row.revision}>Revision {row.revision} · Recorded {date(row.recorded)}{row.corrects?' · Replaces '+row.corrects+' earlier announcement(s)':''}</p>):<p>{rows===null?'History unavailable.':'Checking history…'}</p>}
+ </div>
 }
 function Breakdown({report:r,preference,allowed}:{report:Report;preference?:Effective;allowed:boolean}){
  const [depth,read]=useState<Depth>(preference?.depth??'Standard')
@@ -68,6 +85,7 @@ function Breakdown({report:r,preference,allowed}:{report:Report;preference?:Effe
   <details open={depth==='Detailed'}><summary className="cursor-pointer">Verification and original source</summary>
    <div className="mt-2 space-y-1 text-muted">
     <p>{r.mode==='live'?'Provider-assisted ordering and review':'Deterministic checks only'} · Staff published · {r.version} · Revision {r.revision}</p>
+    {depth==='Detailed'&&<RevisionHistory report={r}/>}
     <p>Processing started {date(r.processed)} · Checked {date(r.verified_at)}</p>
     <p>Based on the retrieved announcement. Effects on individual gameplay have not been measured. Tags and relevance are APX judgments.</p>
     {safeLink(r.url)&&<a href={safeLink(r.url)} target="_blank" rel="noopener noreferrer" className="text-accent-soft underline">Open original announcement</a>}
@@ -98,7 +116,7 @@ export function PatchPanel({article,preference,track}:{article:Article;preferenc
   })()
   return ()=>{controller.abort();document.removeEventListener('visibilitychange',reset)}
  },[open,article.id,article.revision,article.url])
- return <div className="space-y-3">
+ return <div className="space-y-3"><AskEntry label="Explain this patch" seed={{game:article.game_id,focus:article.id,question:"Explain this patch"}}/>
   <button className={button} aria-expanded={open} onClick={()=>{set(undefined);fail(false);if(!open)track?.();toggle(!open)}}>{open?'Close analysis':'Patch intelligence'}</button>
   {open&&(failed?<p role="alert">Analysis unavailable. Reopen to retry.</p>:report?<Breakdown report={report} preference={preference} allowed={!!preference&&confirmed(article,preference)}/>:<p role="status" className="text-sm text-muted">{report===null?'No published analysis for this revision.':'Checking current revision…'}</p>)}
  </div>

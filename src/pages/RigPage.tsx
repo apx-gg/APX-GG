@@ -1,3 +1,6 @@
+import {hardwareCard} from '../intel/deviceEvidence.ts'
+import {AttachEvidence} from '../intel/AttachEvidence.tsx'
+import {label} from '../intel/ecosystem.ts'
 import '../rig/workspace.css'
 import {useResourcePolicy} from '../resourcePolicy.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -416,7 +419,7 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
   return <div ref={host} className="apx-settings-panel">
     {!desktopBridge.isAvailable ? <p>This category is available in APX Desktop.</p> : !snapshot || !settings || !system ? error?<button type="button" className={secondaryButton} onClick={()=>{setError('');void refreshRef.current?.(true)}}>Retry hardware detection</button>:<p className="rig-skeleton" role="status">Reading this device…</p> : <>
       {(mode === 'rig' || mode === 'hardware') && <>
-        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{mode === 'rig' ? simpleMode ? 'Your gaming setup' : 'System overview' : 'Detected hardware'}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{mode === 'rig' ? simpleMode ? 'Your gaming setup' : 'System overview' : 'Detected hardware'}</h2>{system&&<AttachEvidence module="My Rig" read={()=>hardwareCard(system)}/>}
           <button type="button" className={secondaryButton} disabled={refreshing} onClick={() => {
             setError('')
             setRefreshing(true)
@@ -865,7 +868,7 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
               const session = snapshot?.gameBoost?.sessions.slice().reverse().find(item => item.profileId === profile.id)
               const live = session && ['game-detected', 'preparing', 'awaiting-approval', 'boost-active', 'monitoring', 'degraded', 'restoring'].includes(session.state)
               return <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted">Session: {session?.state ?? 'idle'}{session?.startedAt ? ` · ${Math.max(0, Math.floor(((session.endedAt ?? Date.now()) - session.startedAt) / 1000))} sec` : ''}</span>
+                <AttachEvidence module="My Rig" read={()=>({kind:'Registered profile',game:label(profile.name),at:Date.now(),lines:[label(profile.name)+' · target '+label(profile.target??settings.rigPerformanceTarget),'Game Boost last state · '+label(session?.state),'Most recent session · '+(session?.startedAt?new Date(session.startedAt).toLocaleString():'unavailable')]})}/><span className="text-xs text-muted">Session: {session?.state ?? 'idle'}{session?.startedAt ? ` · ${Math.max(0, Math.floor(((session.endedAt ?? Date.now()) - session.startedAt) / 1000))} sec` : ''}</span>
                 {match?.running && session && ['game-detected','monitoring'].includes(session.state) && <button type="button" className={primaryButton} onClick={() => void activateGameMonitoring(profile.id)}>Review Game Boost</button>}
                 {live && <button type="button" className={secondaryButton} onClick={() => void stopGameMonitoring(profile.id)}>Stop session</button>}
                 {session&&settings.rigGuard.enabled&&(!session.endedAt||settings.rigGuard.post)&&<p className="w-full text-sm">Frame Guard · {guardMessage(session.report?.frames?.guard,session.endedAt??Date.now())} Menus and loading may affect readings.</p>}

@@ -1,3 +1,4 @@
+import {competitive,casual,presetScore,presetOf} from './experience.ts'
 import type {Article} from './feed.ts'
 export const sections=['Daily briefing','Main game spotlight','Important updates','Followed games','Recommended intelligence','Recently published','Saved articles','Continue reading']
 export const styles=['Competitive','Casual','Creating content']
@@ -14,7 +15,7 @@ export const schemas:Record<string,{roles:string[],character:string}>={
  dota2:{roles:['Carry','Mid','Offlane','Support'],character:'Heroes'}
 }
 export type GameChoice={styles?:string[];platforms?:string[];roles?:string[];favorites?:string[];equipment?:string[];topics?:string[];depth?:Depth;tier?:string}
-export type Settings={inherit:boolean;learning:boolean;history:boolean;depth:Depth;styles?:string[];platforms?:string[];topics:string[];order:string[];hidden:string[];games:Record<string,GameChoice>;frequency:string;delivery:string;mode:string}
+export type Settings={queue:boolean;metaAlerts:string[];inherit:boolean;learning:boolean;history:boolean;depth:Depth;styles?:string[];platforms?:string[];topics:string[];order:string[];hidden:string[];games:Record<string,GameChoice>;frequency:string;delivery:string;mode:string}
 export type Defaults={styles:string[];platforms:string[]}
 export type Signal={tags:string[];text:string;impact:string;relevance:string}
 export type Item=Article&{replaces?:boolean;reviewed:string|null;signals:Signal[];feedback:string|null;opened:string|null;briefed:number|null;notified:number|null;saved_at:string|null;superseded_by?:string|null}
@@ -32,10 +33,10 @@ export function normalize(raw:unknown):Settings{
   if(g.depth&&depths.includes(g.depth))choice.depth=g.depth
   games[id]=choice
  }
- return {history:p.history!==false,inherit:p.inherit!==false,learning:p.learning!==false,depth:pick(p.depth,depths,'Standard') as Depth,
+ return {metaAlerts:clean(p.metaAlerts).filter(x=>['Trend','Emerging','Report','Correction','Balance'].includes(x)),queue:p.queue!==false,history:p.history!==false,inherit:p.inherit!==false,learning:p.learning!==false,depth:pick(p.depth,depths,'Standard') as Depth,
  styles:p.styles===undefined?undefined:clean(p.styles),platforms:p.platforms===undefined?undefined:clean(p.platforms),
  topics:clean(p.topics),games,order:[...new Set([...clean(p.order).filter(x=>sections.includes(x)),...sections])],hidden:clean(p.hidden),
- mode:pick(p.mode,modes,'Disabled'),frequency:pick(p.frequency,['Daily','Weekly','Manual','Off'],'Daily'),
+ mode:pick(p.mode,modes,'Disabled'),frequency:pick(p.frequency,['Daily','Weekly','Major updates only','Manual','Off'],'Daily'),
  delivery:pick(p.delivery,['In Intel','In Intel with reminder'],'In Intel')}
 }
 export function effective(p:Settings,d:Defaults,id:string):Effective{
@@ -68,10 +69,11 @@ export function confirmed(a:Article,g:Effective){
  return s.unsafe===false&&s.mixed===false&&s.status==='confirmed live'&&!!s.gameVersion&&applicable(a,g)==='match'
 }
 export function selectPersonal<T extends {id:number;text:string;tags:string[]}>(claims:T[],g:Effective){
- return claims.filter(c=>matchTerms(c.text,g).length||c.tags.some(t=>g.topics.includes(t)||t==='Fix'&&g.topics.includes('Hotfix')||t==='Competition'&&g.topics.includes('Competitive')))
+ const relevant=[...(g.styles.includes('Competitive')?competitive:[]),...(g.styles.includes('Casual')?casual:[])]
+ return claims.filter(c=>c.tags.some(t=>relevant.includes(t))||matchTerms(c.text,g).length||c.tags.some(t=>g.topics.includes(t)||t==='Fix'&&g.topics.includes('Hotfix')||t==='Competition'&&g.topics.includes('Competitive')))
 }
 const intersects=(a:string[],b:string[])=>a.some(k=>b.includes(k))
-const priority=['Patch notes','Hotfix','Balance','Gameplay','Known issues','Performance','Competitive','Events']
+const priority=['Patch notes','Hotfix','Balance','Gameplay','Known issues','Known','Performance','Competitive','Events','Developer']
 export function rank(pool:Item[],p:Settings,d:Defaults,following:string[],now:number,allowAll=false){
  const weights=new Map<string,number>()
  if(p.learning)for(const a of pool){
@@ -103,8 +105,8 @@ export function rank(pool:Item[],p:Settings,d:Defaults,following:string[],now:nu
   if(event)add(5,'Reviewed announcement')
   if(major)add(10,'High relevance')
   if(intersects(g.topics,tags))add(7,'Preferred topic')
-  if(g.styles.includes('Competitive')&&intersects(tags,['Competitive','Competition','Ranked','Balance','Matchmaking']))add(7,'Competitive interests')
-  if(g.styles.includes('Casual')&&intersects(tags,['Gameplay','Game news','Events','Map','Accessibility']))add(7,'Casual interests')
+  const points=presetScore(g.styles,tags,a.title)
+  if(points)add(points,'Relevant to your '+presetOf(g.styles).toLowerCase()+' preferences')
   if(g.styles.includes('Creating content')&&intersects(tags,['Events','Developer','Patch notes','Cosmetic']))add(7,'Creator interests')
   if(live){
    const terms=[...new Set(a.signals.flatMap(c=>matchTerms(c.text,g)))]
@@ -128,9 +130,9 @@ export function due(frequency:string,last:string|null,now:Date){
  const day=(d:Date)=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())
  return day(now)-day(new Date(last))>=(frequency==='Weekly'?7:1)*86400000
 }
-export function briefing(rows:Ranked[],last:string|null,now:Date){
+export function briefing(rows:Ranked[],last:string|null,now:Date,frequency='Daily'){
  const cutoff=last?Date.parse(last):now.getTime()-7*86400000
- return rows.filter(({a,live,event,important})=>a.briefed!==a.revision&&!!a.reviewed&&Date.parse(a.reviewed)>cutoff&&Date.parse(a.reviewed)<=now.getTime()&&
+ return rows.filter(({a,live,event,important,major})=>frequency!=='Off'&&(frequency!=='Major updates only'||major)&&a.briefed!==a.revision&&!!a.reviewed&&Date.parse(a.reviewed)>cutoff&&Date.parse(a.reviewed)<=now.getTime()&&
   (event||live&&(important||a.scope.correction||a.revision>1)))
 }
 export type Quiet={enabled:boolean;game:boolean;optional:boolean;dnd:boolean}
@@ -138,7 +140,7 @@ export function eligible(rows:Ranked[],mode:string,q:Quiet){
  if(!q.enabled||q.game||!q.optional||q.dnd||!modes.includes(mode)||mode==='Disabled')return []
  return rows.filter(({a,live,major,tags})=>live&&a.notified!==a.revision&&(
   mode==='All followed game updates'||mode==='Daily briefing only'||mode==='Major updates only'&&major||
-  mode==='Competitive announcements'&&tags.includes('Competitive')||mode==='Performance fixes'&&tags.includes('Performance')&&intersects(tags,['Fix','Hotfix'])||
+  mode==='Competitive announcements'&&intersects(tags,['Competitive','Competition'])||mode==='Performance fixes'&&tags.includes('Performance')&&intersects(tags,['Fix','Hotfix'])||
   mode==='Server maintenance'&&tags.includes('Maintenance')))
 }
 

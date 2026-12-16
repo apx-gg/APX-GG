@@ -1,0 +1,25 @@
+.apx-intel {container-type:inline-size}
+.intel-edition {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.intel-edition > :is(header,p,.intel-wide,.intel-loading,[data-section="Recommended intelligence"]) {grid-column:1/-1}
+.intel-mast {padding:10px 0 6px}
+.intel-mast h2 {font-size:clamp(24px,4cqi,38px);line-height:1.15;letter-spacing:-.035em;margin:6px 0 10px}
+.intel-kicker {color:var(--color-accent-soft,#fb7185);letter-spacing:.17em;text-transform:uppercase;font-size:10px;font-weight:700}
+.intel-warning {padding:10px 14px;border-left:2px solid #e11d48;background:#e11d480c;font-size:13px}
+.intel-module {border-radius:16px;overflow-wrap:anywhere;min-width:0;align-self:start}
+.intel-module h3 {font-size:18px;letter-spacing:-.02em}
+.intel-module[data-section="Daily briefing"] h3::before {content:"";display:inline-block;background:#e11d48;width:3px;height:1em;margin-right:10px;vertical-align:-.1em}
+.intel-module button[aria-expanded]:hover {color:var(--color-accent-soft,#fda4af)}
+.intel-module button[aria-expanded=true] {padding-left:10px;border-left:2px solid #e11d48}
+.intel-art {margin:-16px -16px 16px;height:clamp(144px,22cqi,220px);overflow:hidden;border-radius:16px 16px 0 0;background:#19191d}
+.intel-art img {width:100%;height:100%;object-fit:cover;object-position:center 35%}
+.intel-loading {display:grid;gap:12px}
+.intel-loading i {display:block;background:rgb(127 127 145 / .12);height:76px;border-radius:14px}
+@container (min-width:780px) {
+ .intel-edition {grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ .intel-module:has(article) {grid-column:1/-1}
+}
+@media(prefers-reduced-motion:no-preference){
+ html:not([data-apx-reduced-motion=true]):not([data-apx-motion=off]):not([data-apx-motion=reduced]) .intel-edition[data-static=false] :is(.intel-module,.intel-loading) {animation:intel-enter .16s ease-out}
+}
+@keyframes intel-enter {from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:none}}
+.intel-edition[data-static=true] button {animation:none;transition:none;transform:none}

@@ -1,3 +1,4 @@
+import {forget} from '../intel/ecosystem.ts'
 import {
   createContext,
   useCallback,
@@ -103,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let active = true
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if(!nextSession)forget()
       setSession(nextSession)
       setSessionError(null)
     })

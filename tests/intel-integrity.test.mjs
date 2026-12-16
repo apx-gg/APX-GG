@@ -90,7 +90,7 @@ test('7 and 10 Database verification, publication, outages, revisions and cross-
  create function auth.uid() returns uuid language sql as $$ select current_setting('app.uid')::uuid $$;
  create function public.is_apx_feedback_admin() returns boolean language sql as $$select current_setting('app.staff')='yes'$$;
  set app.staff='yes';set app.uid='00000000-0000-0000-0000-000000000001';insert into auth.users values(auth.uid()),('00000000-0000-0000-0000-000000000002');`)
- for(const path of ['20270123000000_apx_intel','20270124000000_intel_patch','20270125000000_intel_integrity','20270126000000_intel_personal'])await exec(readFileSync('supabase/migrations/'+path+'.sql','utf8'))
+ for(const path of ['20270123000000_apx_intel','20270124000000_intel_patch','20270125000000_intel_integrity','20270126000000_intel_personal','20270127000000_intel_history'])await exec(readFileSync('supabase/migrations/'+path+'.sql','utf8'))
  await exec("set role authenticated;select intel_configure('cs2-steam',true,true,60,true);set role service_role;update intel_patch_policy set enabled=true,since_at='2020-01-01'")
  async function ingest(item){
   await exec('update intel_sources set attempted=null,due=now() where enabled')
@@ -119,6 +119,8 @@ test('7 and 10 Database verification, publication, outages, revisions and cross-
  await one("select intel_patch_admin($1,'publish','checked')",[j.id])
  await exec("set app.staff='no'")
  const r=await read()
+ const history=()=>one('select revision from intel_reader_history($1,1)',[j.article_id])
+ assert.equal(await history(),1)
  const identity='00000000-0000-0000-0000-000000000001'
  const other='00000000-0000-0000-0000-000000000002'
  const pool=()=>one("select intel_personal_pool(null)")
@@ -158,6 +160,7 @@ test('7 and 10 Database verification, publication, outages, revisions and cross-
  assert.equal(await eligible(),false)
  await exec('set role authenticated')
  assert.equal(await pool(),undefined)
+ assert.equal(await history(),undefined)
  assert.equal(await read(),null)
  await exec("set role service_role;update intel_sources set failures=0 where enabled")
  const correction=await ingest(steam('Movement speed changed from 3 to 2','Official correction','124',1700000500))

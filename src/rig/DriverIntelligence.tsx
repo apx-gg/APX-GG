@@ -1,3 +1,5 @@
+import {AttachEvidence} from '../intel/AttachEvidence.tsx'
+import {driverCard} from '../intel/deviceEvidence.ts'
 import {useEffect,useRef,useState} from 'react'
 import {desktopBridge} from '../platform/desktop.ts'
 import {observations,changes,links,matching,release,type View,type Command} from './drivers.ts'
@@ -23,7 +25,7 @@ export function DriverIntelligence({advanced}:{advanced:boolean}){
  const open=(vendor:keyof typeof links)=>void run({kind:'open',vendor})
  return <section className="grid gap-4 text-sm">
   <header className="flex flex-wrap items-center gap-3">
-   <div className="mr-auto"><h2 className="text-lg font-semibold">Driver Intelligence</h2>
+   <div className="mr-auto"><h2 className="text-lg font-semibold">Driver Intelligence</h2>{current&&<AttachEvidence module="My Rig" read={()=>driverCard(current)}/>}
     <p className="text-muted">{current?current.os+' · '+date(current.checked??current.at):'Local Windows inventory'}</p></div>
    <button className={field} disabled={pending} onClick={()=>void run({kind:'refresh'})}>Refresh drivers</button>
    <button className={field} disabled={pending||!current} onClick={()=>void run({kind:'offers'})}>Check local update cache</button>

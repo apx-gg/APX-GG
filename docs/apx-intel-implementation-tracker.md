@@ -71,3 +71,31 @@ Only the latest 20 Steam announcements are requested. High-volume periods and ol
 ## APX-INT-003 · 2026-12-15 · Personalized Intelligence Engine
 
 [Implementation, limits and validation](apx-intel-personalization.md). Added private per-game profiles, deterministic ranking with explanations, customizable For You sections, local-day briefings, cited personal perspectives, three reading depths, explicit feedback, resource-aware in-app reminders and revision invalidation. 348/348 regression tests passed, preserving all 339 baseline cases. Desktop check, frontend production build, Electron bundle and isolated UI fixture passed. Delivery is in Intel only. Hosted account, Realtime, source coverage and protected workload checks remain pending. No paid AI, deployment, publication or release.
+
+## APX-INT-003 · 2026-12-15 · Experience presets and shared Intel views
+
+[Revised Personalized Intelligence implementation report](apx-intel-personalized-engine.md). Extended the existing engine with four experience presets and optional creator interests, editorial For You layout, source health warnings, major-only briefings, detailed revision metadata, configurable gameplay deferral, six widget selectors in three layouts and canonical game views. 356/356 tests passed, including the prior 348. Desktop check, both builds, isolated database access, Electron preference/widget checks and My Rig navigation passed. Signed-in hosted validation and physical gameplay tests remain pending. No paid AI, deployment or release.
+
+## APX-INT-004 · Meta Watch
+
+Implemented locally with a disabled source registry, server staging and staff reviews, correction history, statistical comparisons, verified patch associations, personalized Intel views, foreground reminders and reusable widgets. [Coverage, workflow and limitations](apx-intel-meta-watch.md).
+
+The full suite passed 366/366 including the 356-test baseline. Desktop check, frontend and Electron builds and Electron fixture checks passed. A real OpenDota read staged 384 count fields across 128 heroes in a disposable database. No comparable live trends established. Siege, CS2 and VALORANT still require authorized statistical datasets. Hosted migration, live association and delivery validation remain pending. No deployment or paid services.
+
+## APX-INT-005 · Competitive Intelligence
+
+Local implementation includes eight Intel views, game-scoped follows, spoiler controls, optional in-view reminders, linked professional Meta Watch observations, reviewed revisions, source administration and six reusable widgets. [Report and deployment requirements](apx-intel-competitive.md).
+
+Validation passed 373/373 regressions, desktop type-check, production frontend build, Electron bundle and interactive fixture checks. A real OpenDota probe staged 96 delayed game records in disposable storage only. No production sources or live scores enabled. Rights clearance, hosted migration, authorized exports and populated end-to-end validation remain pending. No paid services, publication or INT-006 work.
+
+## APX-INT-006 · Ask Intel
+
+Implemented locally with a simulation-only Edge Function, bounded Intel retrieval, in-app citations, Quick, Detailed and Research modes, private history, temporary sessions, contextual entry points, reusable widgets and aggregate administration. [Implementation report, limits and validation](apx-intel-ask.md).
+
+381/381 regression tests passed, preserving the previous 373. Desktop type-check, frontend build, Electron bundle, local handler type-check and interactive Electron fixtures passed. PGlite and simulated transport exercised account isolation, reservations and adversarial inputs. Hosted operation, native Deno packaging and live model accuracy remain unvalidated. No paid processing, INT-007, deployment or release.
+
+## APX-INT-007 · Ecosystem Intelligence
+
+Added a private, deterministic Ask Intel workspace with scoped permissions, explicit device record selection, bounded account lookups, session comparisons, manual associations, briefings and five reusable widgets. [Integration status and validation report](apx-intel-ecosystem.md).
+
+390/390 regression tests passed including the 381-test baseline. Desktop and handler type-checks, production frontend and Electron builds, local isolation and interactive checks passed. Gameplay Analysis remains unavailable because the existing records are samples. Hosted permissions and physical validation are pending. No paid AI, INT-008, deployment or release.

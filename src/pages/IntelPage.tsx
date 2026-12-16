@@ -1,3 +1,5 @@
+import {onboardingStyles} from '../intel/experience.ts'
+import '../intel/edition.css'
 import {PersonalHome} from '../intel/PersonalHome.tsx'
 import {PersonalSettings} from '../intel/PersonalSettings.tsx'
 import {useResourcePolicy} from '../resourcePolicy.ts'
@@ -10,7 +12,13 @@ import {supabase} from '../lib/supabase.ts'
 import {card,secondaryButton} from '../styles/ui.ts'
 import {availability,patch,safeLink,selections,type Article,type Game,type Job,type Revision,type Source} from '../intel/feed.ts'
 
-const tabs=['For You','All Intel','Patch Notes','Game News','Saved','Settings']
+import {lazy,Suspense} from 'react'
+import {useLocation} from 'react-router-dom'
+import type {Seed} from '../intel/AskEntry.tsx'
+const Ask=lazy(()=>import('../intel/AskIntel.tsx'))
+const Competitive=lazy(()=>import('../intel/Competitive.tsx'))
+const MetaWatch=lazy(()=>import('../intel/MetaWatch.tsx').then(m=>({default:m.MetaWatch})))
+const tabs=['For You','All Intel','Meta Watch','Competitive','Ask Intel','Patch Notes','Game News','Saved','Settings']
 const field='rounded-lg border border-line bg-card px-3 py-2 text-sm text-ink'
 const button=secondaryButton+' motion-reduce:transition-none'
 const date=(s:string|null)=>s?new Date(s).toLocaleString():'Unavailable'
@@ -28,7 +36,12 @@ function Workspace({uid}:{uid:string}){
  const cache=useRef(new Map<string,{at:number;items:Article[]}>())
  const [catalog,setCatalog]=useState<Catalog>()
  const [articles,setArticles]=useState<Article[]>([])
- const [tab,choose]=useState(tabs[0])
+ const location=useLocation()
+ const seed=location.state?.ask as Seed|undefined
+ const [tab,choose]=useState(seed?'Ask Intel':tabs[0])
+ useEffect(()=>{if(seed)choose('Ask Intel')},[location.key,seed])
+ const asking=tab==='Ask Intel'
+ const [askAdmin,manageAsk]=useState(false)
  const [game,filter]=useState('')
  const [category,tag]=useState('')
  const [search,query]=useState('')
@@ -42,7 +55,11 @@ function Workspace({uid}:{uid:string}){
  const admin=tab==='Administration'
  const settings=tab==='Settings'
  const home=tab==='For You'
- const setup=admin||settings
+ const setup=admin||settings||asking
+ const competitive=tab==='Competitive'
+ const [compAdmin,showComp]=useState(false)
+ const meta=tab==='Meta Watch'
+ const [statsAdmin,showStats]=useState(false)
  const policy=useResourcePolicy()
  const optional=policy.optional&&!policy.game&&policy.profile!=='Low Resource'&&policy.profile!=='Gaming Priority'
  const stale=useRef(false)
@@ -82,7 +99,7 @@ function Workspace({uid}:{uid:string}){
    const options=answers.data?.answers
    const strings=(value:unknown)=>Array.isArray(value)?value.filter(v=>typeof v==='string'):[]
    const p=normalize(personal.data?.settings)
-   const defaults={styles:strings(options?.interests),platforms:strings(options?.platforms)}
+   const defaults={styles:onboardingStyles(strings(options?.interests),options?.experience??options?.preferences?.experience),platforms:strings(options?.platforms)}
    const following=selections(games.data!,p.inherit?profile.data!.map(v=>v.game_id):[],p.inherit?strings(options?.games):[],prefs.data!)
    let feedback:Catalog['feedback']=[]
    if(settings){
@@ -111,7 +128,7 @@ function Workspace({uid}:{uid:string}){
  },[uid,version,db,admin,auditPage,settings])
  useEffect(()=>{
   setArticles([])
-  if(!catalog||setup||home)return
+  if(!catalog||setup||home||meta||competitive)return
   const c=new AbortController()
   setBusy(true);fail('')
   async function feed(){
@@ -146,6 +163,11 @@ function Workspace({uid}:{uid:string}){
   finally{setWriting(false)}
  }
  const entries=articles.slice(0,limit)
+ async function resetIntel(all:boolean){
+  if(!window.confirm(all?'Delete your Intel preferences, history and overrides?':'Clear feedback and hidden articles?'))return
+  if(all)try{localStorage.removeItem('apx.intel.suppress.'+uid)}catch{/* Local storage unavailable */}
+  await change(db.rpc('intel_reset_personal',{clear_profile:all}))
+ }
  const saveProfile=(p:Settings)=>change(db.from('intel_profiles').upsert({user_id:uid,settings:p}))
  const vote=(article_id:string,choice:string|null)=>change(db.from('intel_feedback').upsert({user_id:uid,article_id,choice}))
  function article(a:Article){
@@ -183,7 +205,10 @@ function Workspace({uid}:{uid:string}){
    <button key={t} className={button+(tab===t?' border-accent bg-accent/15':'')} aria-pressed={tab===t} onClick={()=>{choose(t);auditGo(0);go(0);filter('');tag('');query('');fail('')}}>{t}</button>)}</nav>
   <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last checked '+updated:''}</p>
   {error&&<p role="alert" className="text-sm text-accent-soft">{error}</p>}
-  {catalog&&!setup&&<>
+  {catalog&&asking&&<Suspense fallback="Loading Ask Intel…"><Ask key={location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
+  {catalog&&competitive&&<Suspense fallback="Loading competitions…"><Competitive games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
+  {catalog&&meta&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
+  {catalog&&!setup&&!meta&&!competitive&&<>
    <div className="flex flex-wrap gap-2">
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>
     <select className={field} aria-label="Category" value={category} onChange={e=>{tag(e.target.value);go(0)}}><option value="">All categories</option>{catalog.tags.map(t=><option key={t}>{t}</option>)}</select>
@@ -191,14 +216,14 @@ function Workspace({uid}:{uid:string}){
      <input type="search" name="title" aria-label="Search titles" placeholder="Search titles" maxLength={80} className={field}/><button className={button}>Search</button>
     </form>
    </div>
-   {home?<PersonalHome key={game+':'+version} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p} last={catalog.last} game={game} category={category} search={search} filter={filter} render={row=>article(row.a)} refresh={()=>reload(v=>v+1)}/>:<>
+   {home?<PersonalHome sources={catalog.sources} key={game+':'+version} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p} last={catalog.last} game={game} category={category} search={search} filter={filter} render={row=>article(row.a)} refresh={()=>reload(v=>v+1)}/>:<>
     {!busy&&!error&&!entries.length&&<p className={card+' p-6'}>No verified updates match this view. Check source availability in Settings.</p>}
     {entries.map(article)}
     <div className="flex gap-2"><button className={button} disabled={!page||busy} onClick={()=>go(page-1)}>Previous</button><button className={button} disabled={articles.length<=limit||busy} onClick={()=>go(page+1)}>Next</button></div>
    </>}
   </>}
-  {catalog&&setup&&(!admin||catalog.staff)&&<>
-   {!admin&&<PersonalSettings initial={catalog.p} games={catalog.games} defaults={catalog.defaults} tags={catalog.tags} save={saveProfile} feedback={catalog.feedback} clear={id=>vote(id,null)} reset={all=>{if(window.confirm(all?'Delete your Intel preferences, history and overrides?':'Clear feedback and hidden articles?'))void change(db.rpc('intel_reset_personal',{clear_profile:all}))}}/>}
+  {catalog&&!asking&&setup&&(!admin||catalog.staff)&&<>
+   {!admin&&<PersonalSettings initial={catalog.p} games={catalog.games} defaults={catalog.defaults} tags={catalog.tags} save={saveProfile} feedback={catalog.feedback} clear={id=>vote(id,null)} reset={resetIntel}/>}
    {!admin&&<div className={card+' space-y-3 p-5'}>
     <h2 className="font-semibold">Follow games</h2>
     <p className="text-sm text-muted">{catalog.p.inherit?'Selections start with your APX games.':'Only explicit selections are used.'} Overrides affect Intel only.</p>
@@ -233,7 +258,7 @@ function Workspace({uid}:{uid:string}){
     <p className="my-2 text-muted">Withheld from confirmed personalization. Inspect the official evidence before resolving disputes.</p>
     {catalog.exceptions.map(e=><p key={e.article} className="my-2 break-words">{e.title} · {e.reason} · {e.article}</p>)}
    </details>}
-   {admin&&<PatchAdmin/>}
+   {admin&&<><PatchAdmin/><button onClick={()=>manageAsk(!askAdmin)} aria-expanded={askAdmin}>Ask Intel controls</button>{askAdmin&&<Suspense fallback="Loading controls…"><Ask admin uid={uid} games={catalog.games} following={catalog.following}/></Suspense>}<button aria-expanded={compAdmin} onClick={()=>showComp(!compAdmin)}>Competitive administration</button>{compAdmin&&<Suspense fallback="Loading review…"><Competitive admin games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}<button aria-expanded={statsAdmin} onClick={()=>showStats(!statsAdmin)}>Statistical source administration</button>{statsAdmin&&<Suspense fallback="Loading datasets…"><MetaWatch admin games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}</>}
    {admin&&<div className={card+' space-y-3 p-4 text-sm'}>
     <div className="flex gap-2"><button className={button} disabled={!auditPage} onClick={()=>auditGo(auditPage-1)}>Newer records</button>
     <button className={button} disabled={catalog.jobs.length<50&&catalog.history.length<50} onClick={()=>auditGo(auditPage+1)}>Older records</button></div>

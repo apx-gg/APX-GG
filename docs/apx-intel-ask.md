@@ -1,0 +1,48 @@
+# APX-INT-006 · Ask Intel implementation report
+
+## Readiness
+
+Local implementation with a simulated, deterministic provider. No external language model, paywall, live billing, deployment, publication or release. No INT-007 integration. The production app needs the new migration and Edge Function before it can answer questions. Source availability still depends on the earlier Intel services and their authorized datasets. Empty coverage is an expected outcome.
+
+## How to use the workspace
+
+Open Intel → Ask Intel. Select a game and Quick, Detailed or Research. Compose a question or choose a suggestion. Responses stream as a summary, evidence cards and a completion marker. Each numbered reference opens an in-app evidence panel with available dates, source location and an HTTPS link. Statistical cards retain provider units and include rate meters only for percentages. Related official links are limited to the cited articles. Text is escaped by React. Bold and inline code are the supported Markdown subset. Tables and comparison cards are structured components. No raw HTML is executed.
+
+Patch articles, Meta Watch details and comparisons, competition records, briefings and GameIntelligence can prefill a question. A source ID is a ranking hint, never a credential. The user sends the request. AskWidget offers compact, standard and expanded layouts for Home consumers. The existing homepage was left intact. No background desktop worker or notification loop was introduced.
+
+New, resume, title and content search, rename, delete, clear, copy, retry, stop and temporary mode are included. The first question supplies the initial title. The game stays fixed in a started thread. Retry last creates a new turn. Saved responses are historical snapshots, so retry to check current coverage. Temporary turns are held in component memory and sent only to answer the request. No conversation text is written by the Edge Function. Temporary mode still incurs a usage reservation without question content. A user can explicitly copy a response to the clipboard.
+
+## Evidence path and safeguards
+
+- The Edge Function validates a bearer session through Auth, reserves capacity under that verified identity and uses the caller's JWT for the game catalog and ask_pool. It never accepts a caller-supplied actor, source URL, SQL statement, provider endpoint or privileged command. The service key is used only on the server for accounting and shutdown checks.
+- ask_pool reuses intel_current_authority, intel_patch_read, current reviewed Meta batches and patch associations, approved competitive records, user settings and spoiler preferences. This is a bounded view of shared records. No separate intelligence corpus or cross-user answer cache was created.
+- The simulation ranks approved records and selects integer IDs. Provider output cannot supply free-form claims or URLs. The server composes the claims and references from the retrieved records. Official citations are checked against article, revision, source, digest, game, URL, scope and exact quotation. Headline-only records are identified. Disputed or superseded articles already blocked by Intel are excluded. No absence of evidence is presented as proof of falsity.
+- Meta Watch retains original definitions, periods, sample sizes, methodology, limitations, units and comparable scopes. The existing trend and impact logic is reused. Comparison references include underlying snapshots. Missing coverage does not fall back to another game. Professional records stay distinct from ranked records. No gameplay prescription or causal claim is generated.
+- Competitive entries use existing authority, freshness, review, proof and spoiler checks. Results are hidden by default. Live scoring is unavailable. Scheduled times in evidence retain provider UTC dates. Rules are scoped to the competition.
+- Question parsing uses explicit game selection, catalog aliases, platform and version patterns, metric names, entity and role words, exact dates, selected context IDs and bounded prior questions for follow-ups. Personalization uses INT-003 settings, onboarding interests, roles, creator interests, favorites, preferred platforms and team follows for ranking. The UI identifies followed games and the server explains ranking influence. Personalization can be switched off independently of spoiler protection.
+- This is extractive retrieval, not open-ended language understanding. Ambiguous or unfamiliar wording may need rephrasing. Context uses recent user questions rather than generated answers. Relative statistical periods may require explicit dates. Research flags mixed statuses and potential contradictions using limited wording checks. It cannot resolve all semantic conflicts or identify every rumor. Approved coverage is bounded, with no web fallback. No arbitrary file, operating system, private message or team access exists. Future ecosystem descriptors have empty permission sets.
+
+## Storage, budgets and administration
+
+The migration adds only conversation, preference, administration and usage tables. Row-level security limits conversation and preference access to their owner. Admin reporting aggregates usage without titles or messages. Saved history supports 40 turns and 512,000 JSON bytes per thread. Search is paginated by 20. Retention options are 1, 7, 30, 90 or 365 days since the last change. Expired records are hidden by policy. ask_prune physically deletes expired rows for the signed-in user during history loading. Inactive accounts require a separately authorized scheduled cleanup for guaranteed physical erasure by deadline. No scheduler was installed.
+
+| Mode | Retrieval setting | Prior questions | Reserved units | Daily requests | Maximum selected cards |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quick | 3 | 1 | 4,096 | 40 | 1 |
+| Detailed | 8 | 3 | 12,000 | 30 | 4 |
+| Research | 16 | 5 | 24,000 | 6 | 8 |
+
+Retrieval settings bound official articles and competition records separately. At most six Meta batches and the existing bounded patch links are returned. User text is limited to 1,000 characters per question. The client cancels after 30 seconds. Server work has a 25-second signal and abandoned usage reservations expire for concurrency after 60 seconds. A single account may have one active request, with eight globally by default.
+
+Intel → Administration → Ask Intel controls offers simulation model selection, shutdown, rate and budget settings, mode limits and monthly aggregate outcomes. The compact selector is additionally capped at 6,000 units and two cards. Default allowances are 40 daily requests and 200,000 reserved units per user, 3 million daily and 60 million monthly globally. Reservations serialize on the configuration row and charge the full cap conservatively, including unsuccessful attempts. ask_allowances permits service-managed user overrides and Research eligibility without changing subscriptions.
+
+Usage units are approximated from serialized question, prior questions and answer bytes divided by three. Estimated cost uses a configurable price per million units, initially zero. Actual provider billing is null. Reports distinguish unsupported, citation, retrieval, provider, cancellation and expired outcomes. An unavailable reserve returns a generic limit or pause message. This is request-based monitoring without a live health probe. The provider registry and database constraint permit simulation only. Live authorization would require a separate adapter, verified tokenizer and billing enforcement, secret management, privacy review and model evaluation. A configuration edit alone cannot start paid processing.
+
+## Validation and remaining work
+
+- Full regression command `node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs` passed 381 of 381, including all 373 previous tests and eight new grouped scenarios. No failures, skips or cancellations.
+- New scenarios cover context, citations, forged evidence, unsupported selectors, provider failure, testing versus live, conflicting wording, stale and missing statistics, numerical comparisons, opt-out, spoilers, streaming cancellation, account isolation, retention, search, deletion, temporary requests, limits, concurrency and shutdown. All six requested adversarial question types were exercised with synthetic records. One early failure exposed unrelated live results for a test-server question. The corrected filter passed the rerun.
+- Local PGlite executed the Intel migrations with simulated identities. A Node test invoked the Edge handler with mocked Auth and REST transport and real local reservation and completion functions. The handler passed a separate strict TypeScript check with a local Deno declaration. Native Deno hosting, deployment bundling and real Supabase sessions were not exercised.
+- `npm run desktop:check`, `npm run build`, `node scripts/build-electron.mjs` and tracked whitespace checks passed. Vite warned about large chunks including LiveKit at 583.51 kB.
+- `node scripts/intel/validate-evidence.mjs` passed previous Intel flows plus the three Ask widget sizes, citation inspection, a statistical meter, mode selection, temporary composer, suggestions and unmount in Electron. The UI check used fixtures. It did not establish hosted streaming, model accuracy or physical resource overhead.
+- Before deployment, apply migrations through 20270130000000_intel_ask.sql in an approved staging environment. Package the ask-intel function with its shared Intel imports. Verify Auth, RLS, resource limits, actual streaming through the gateway, cancellation, emergency shutdown, cleanup and approved data coverage with separate accounts. No production changes were made.

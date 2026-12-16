@@ -1,3 +1,5 @@
+import {AttachEvidence} from '../intel/AttachEvidence.tsx'
+import {memoryCard} from '../intel/deviceEvidence.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { desktopBridge } from '../platform/desktop.ts'
 import { sanitizeOptimizationMemoryForExport, type OptimizationMemoryRecord, type OptimizationMemorySnapshot } from './optimizationMemory.ts'
@@ -45,7 +47,7 @@ export function OptimizationMemory({ contexts,advanced, onOpenLab }:Props) {
         <label>Evidence status<select className={select} value={classification} onChange={event=>setClassification(event.target.value)}><option value="all">All statuses</option>{[...new Set(records.map(record=>record.classification))].map(value=><option key={value}>{value}</option>)}</select></label>
       </div>
       {filtered.length?<div className="grid gap-3">{filtered.map(record=><article key={record.id} className="grid gap-3 rounded-lg border border-line bg-surface p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{record.game} · {record.action.name}</h3><p className="text-sm text-muted">{objectiveName(record.objective)} · {record.classification} · {record.lastValidatedAt?`Validated ${new Date(record.lastValidatedAt).toLocaleDateString()}`:'Not validated'}</p></div><button type="button" className={button} disabled={busy} onClick={()=>void remove(record.id)}>Delete evidence</button></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{record.game} · {record.action.name}</h3><AttachEvidence module="My Rig" read={()=>memoryCard(record)}/><p className="text-sm text-muted">{objectiveName(record.objective)} · {record.classification} · {record.lastValidatedAt?`Validated ${new Date(record.lastValidatedAt).toLocaleDateString()}`:'Not validated'}</p></div><button type="button" className={button} disabled={busy} onClick={()=>void remove(record.id)}>Delete evidence</button></div>
         <p className="text-sm">{summary(record)}</p>
         <div className="grid gap-2 text-sm sm:grid-cols-3"><span>Comparable pairs: {record.baselineRunIds.length}</span><span>Confidence: {record.confidence}</span><span>Restoration: {record.restorationOutcome}</span></div>
         <p className="text-sm">Average FPS {pct(record.observed.averageFpsChange)} · 1% low {pct(record.observed.onePercentLowChange)} · P99 {pct(record.observed.p99Change)} · Objective attainment {pct(record.observed.targetAchievementChange)}</p>

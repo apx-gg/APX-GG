@@ -1,3 +1,5 @@
+import {AttachEvidence} from '../intel/AttachEvidence.tsx'
+import {receiptCard} from '../intel/deviceEvidence.ts'
 import {DecisionHistory} from './AdaptiveWorkspace.tsx'
 import {useEffect,useState} from 'react'
 import {desktopBridge} from '../platform/desktop.ts'
@@ -155,7 +157,7 @@ export function ReceiptHistory({advanced,openLab,links}:{advanced:boolean;openLa
         <small>{limitations} Dashes mean unavailable.</small>
       </section>
       <p>Share a sanitized copy without game names, paths, raw notes or identifiers. Timestamps are retained.</p>
-      <div className="flex flex-wrap gap-2">{(['json','csv','txt'] as const).map(ext=><button key={ext} className={field} onClick={()=>download(r,ext)}>{ext==='txt'?'Readable report':ext.toUpperCase()}</button>)}
+      <AttachEvidence module="My Rig" read={()=>receiptCard(r)}/><div className="flex flex-wrap gap-2">{(['json','csv','txt'] as const).map(ext=><button key={ext} className={field} onClick={()=>download(r,ext)}>{ext==='txt'?'Readable report':ext.toUpperCase()}</button>)}
         <button className={field+' ml-auto'} disabled={pending} onClick={()=>{if(window.confirm('Delete this local receipt?'))void load({remove:r.id})}}>Delete receipt</button>
       </div>
     </>}

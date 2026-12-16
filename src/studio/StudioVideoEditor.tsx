@@ -1,3 +1,5 @@
+import {AttachEvidence} from '../intel/AttachEvidence.tsx'
+import {label} from '../intel/ecosystem.ts'
 import {useOptionalWork,deferEditorExport} from '../resourcePolicy.ts'
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronLeft, Clapperboard, Copy, Film, FileAudio2, FileImage, FileVideo2, Grid2X2, ImagePlus, Link2, Lock, MousePointer2, Music2, Pause, Pin, Play, Plus, Redo2, Scissors, Search, Trash2, Type, Undo2, Unlock, Volume2, VolumeX } from 'lucide-react'
@@ -1633,7 +1635,7 @@ export function StudioVideoEditor({ active = true, initialProject, recordings, o
       <button type="button" className="apx-editor-mobile-panel-button" aria-pressed={mobilePanel === 'media'} onClick={() => setMobilePanel((value) => value === 'media' ? null : 'media')}>Media</button>
       <button type="button" className="apx-editor-mobile-panel-button" aria-pressed={mobilePanel === 'properties'} onClick={() => setMobilePanel((value) => value === 'properties' ? null : 'properties')}>Properties</button>
       <div className="mx-1 h-5 w-px bg-line" />
-      <input aria-label="Project name" value={project.name} maxLength={80} onChange={(event) => editProject((current) => withProjectName(current, event.target.value))} className="apx-editor-name min-w-0 max-w-64 flex-1" />
+      <AttachEvidence module="Studio" read={()=>({kind:'Editor project',at:Date.parse(project.modifiedAt),lines:[label(project.name),'Export at selection · '+(exportProgress!==null?'in progress':completedExport?'completed':exportStage==='Export failed'?'failed':'unavailable')]})}/><input aria-label="Project name" value={project.name} maxLength={80} onChange={(event) => editProject((current) => withProjectName(current, event.target.value))} className="apx-editor-name min-w-0 max-w-64 flex-1" />
       <span className={`hidden items-center gap-1 text-[0.625rem] sm:flex ${saveState === 'failed' ? 'text-amber-300' : 'text-muted'}`} role="status">{saveState === 'saving' ? <><span className="apx-editor-saving-dot" />Saving…</> : saveState === 'failed' ? 'Save failed' : 'Saved locally'}</span>
       <div className="ml-auto flex items-center gap-1">
         <button type="button" className="apx-studio-icon-button" disabled={!past.length || exportProgress !== null} onClick={undo} aria-label="Undo" title="Undo · Ctrl/Cmd+Z"><Undo2 size={14} /></button>
