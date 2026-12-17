@@ -1,3 +1,4 @@
+import {intelligence} from './operations.ts'
 import {AskEntry} from './AskEntry.tsx'
 import {confirmed,depths,selectPersonal,type Depth,type Effective} from './personal.ts'
 import {useEffect,useState} from 'react'
@@ -104,9 +105,12 @@ export function PatchPanel({article,preference,track}:{article:Article;preferenc
   document.addEventListener('visibilitychange',reset)
   void (async()=>{
    try{
-    const {data,error}=await supabase!.rpc('intel_patch_read',{article:article.id,rev:article.revision}).abortSignal(controller.signal)
+    const data=await intelligence.read('public','patch/'+article.id+'/'+article.revision,controller.signal,async signal=>{
+     const reply=await supabase!.rpc('intel_patch_read',{article:article.id,rev:article.revision}).abortSignal(signal)
+     if(reply.error)throw Error()
+     return reply.data
+    })
     if(controller.signal.aborted)return
-    if(error)throw Error()
     const r=data as Report|null
     set(r?.revision===article.revision&&r.url===article.url&&r.claims?.length&&r.claims.every((c,i)=>
      c.id===i&&c.citation?.quote===c.text&&c.citation.article===article.id&&c.citation.source===article.source_id&&

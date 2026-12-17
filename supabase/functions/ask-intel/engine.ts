@@ -41,7 +41,7 @@ export async function answer(input:RequestData,plan:Plan,games:Game[],pool:Pool,
  if(!ctx)return refuse('Select the single game you mean before continuing.','clarify')
  const {combined:q,terms,platform,version}=ctx
  if(/live score|right now.{0,20}score/i.test(q))return refuse('No authorized live scoring provider is available.')
- const stats=/\b(statistics|stats|popular\w*|selection|presence|usage|trend\w*|pick rate|ban rate|win rate|win delta|meta|compare)\b/i.test(q)
+ const stats=/\b(statistics|stats|popular\w*|selection|presence|usage|trend\w*|pick count|win count|ban count|pick rate|ban rate|win rate|win delta|meta|compare)\b/i.test(q)
  const competition=/\b(esports|team|player|matches?|results?|rosters?|tournament|league|schedule|upcoming|standing\w*|rules?|transfers?|competition)\b/i.test(q)
  const prefs=pool.competition??empty
  const personal=pool.personal&&input.personal!==false
@@ -84,10 +84,12 @@ export async function answer(input:RequestData,plan:Plan,games:Game[],pool:Pool,
   const dates=q.match(/\d{4}-\d\d-\d\d/g)??[]
   const seriesList=histories(rows.filter(r=>!dates.length||!r.end||r.end<=dates.at(-1)!))
   const compare=/\b(compare|versus|vs)\b/i.test(q)
+  const namedEntities=new Set(seriesList.map(h=>h[0].entity).filter(name=>has(q,name)))
   const candidates=seriesList.map(h=>h.at(-1)!).filter(r=>has(q,r.entity)&&!r.stale&&r.value!==null&&(!metrics.length||metrics.includes(r.metric)))
   if(compare&&candidates.length<2)return refuse('Name two characters with reviewed observations for the same metric and period.','clarify')
   for(const series of seriesList){
    const b=series.at(-1)!
+   if(namedEntities.size&&!namedEntities.has(b.entity))continue
    if(b.stale||b.value===null||metrics.length&&!metrics.includes(b.metric)||/popular/i.test(q)&&!['Pick rate','Presence','Usage','Competitive selection'].includes(b.metric))continue
    if((competition||/professional/i.test(q))&&b.play!=='Professional'||/ranked/i.test(q)&&b.play!=='Ranked')continue
    if(dates.length&&!dates.every(x=>x===b.start||x===b.end))continue

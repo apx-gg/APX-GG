@@ -1,3 +1,4 @@
+import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useState,useEffect} from 'react'
 import {supabase} from '../lib/supabase.ts'
 import {useAppState} from '../context/AppState.tsx'
@@ -38,19 +39,20 @@ async function load(game:string,page:number,admin:boolean,focus:string,signal:Ab
  }
  return {sources,rows,log,stats,prefs} as Model
 }
-export default function Competitive({games,p,defaults,following,admin=false}:{games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
+export default function Competitive({games,p,defaults,following,admin=false,uid}:{uid?:string;games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
  const [game,select]=useState(following[0]??games[0]?.id??''),[section,tab]=useState('Overview'),[page,go]=useState(0),[rev,bump]=useState(0)
  const [model,set]=useState<Model>(),[error,fail]=useState(''),[busy,lock]=useState(false),[note,write]=useState('')
  const [focus,inspect]=useState(''),[search,query]=useState(''),[region,area]=useState(''),[event,tournament]=useState(''),[only,toggle]=useState(false)
  const [visible,show]=useState(!document.hidden),[messages,say]=useState<string[]>([])
  const policy=useResourcePolicy(),{notificationsEnabled}=useAppState()
- const paused=!visible||policy.game||!policy.optional
+ const paused=!visible||suspended(policy)
  useEffect(()=>{const sync=()=>show(!document.hidden);document.addEventListener('visibilitychange',sync);return ()=>document.removeEventListener('visibilitychange',sync)},[])
  useEffect(()=>{
   if(paused)return
   const c=new AbortController()
   set(undefined);fail('');say([])
-  load(game,page,admin,focus,c.signal).then(v=>{if(!c.signal.aborted)set(v)}).catch(()=>{if(!c.signal.aborted)fail('Competitive data unavailable. Check connection and database setup.')})
+  const request=(signal:AbortSignal)=>load(game,page,admin,focus,signal)
+  void (admin||!uid||rev?request(c.signal):intelligence.read('competition/'+uid,JSON.stringify([game,page,focus]),c.signal,request)).then(v=>{if(!c.signal.aborted)set(v)}).catch(()=>{if(!c.signal.aborted)fail('Competitive data unavailable. Check connection and database setup.')})
   return ()=>c.abort()
  },[game,page,admin,focus,rev,games,paused])
  const prefs=model?.prefs??empty
@@ -59,7 +61,7 @@ export default function Competitive({games,p,defaults,following,admin=false}:{ga
   try{checkEntry(r.doc,model!.sources.find(s=>s.id===r.source)!);return true}catch{return false}
  }
  useEffect(()=>{
-  if(!model||admin||focus||page||paused||!notificationsEnabled||!prefs.alerts.length||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
+  if(!windowOpen(p)||!model||admin||focus||page||paused||!notificationsEnabled||!prefs.alerts.length||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
   const c=new AbortController()
   void (async()=>{
    const {policy:o}=await desktopBridge.overlay.getSettings()
@@ -81,7 +83,7 @@ export default function Competitive({games,p,defaults,following,admin=false}:{ga
   lock(true)
   try{
    await db.from('comp_prefs').upsert({game,...next},{onConflict:'user_id,game'}).throwOnError()
-   set(old=>old&&{...old,prefs:next});fail('')
+   intelligence.clear();set(old=>old&&{...old,prefs:next});fail('')
   }catch{fail('Unable to save preferences. Try again.')}finally{lock(false)}
  }
  async function review(s:Authority,decision:string,r:string|null=null){

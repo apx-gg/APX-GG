@@ -1,2 +1,3 @@
-# Trusted server with scoped environment and Node 22.18+. Replace path before installation.
-*/10 * * * * cd /srv/apx && node scripts/intel/ingest.mjs
+# Disabled example for a trusted server only. Replace the path and configure credentials outside cron.
+# Disable legacy direct ingestion before enabling this worker. See docs/apx-intel-automation-efficiency.md.
+# * * * * * cd /srv/apx && node --experimental-strip-types scripts/intel/operations.mjs --once

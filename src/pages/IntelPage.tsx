@@ -15,6 +15,8 @@ import {availability,patch,safeLink,selections,type Article,type Game,type Job,t
 import {lazy,Suspense} from 'react'
 import {useLocation} from 'react-router-dom'
 import type {Seed} from '../intel/AskEntry.tsx'
+import {intelligence} from '../intel/operations.ts'
+const Operations=lazy(()=>import('../intel/OperationsPanel.tsx'))
 const Ask=lazy(()=>import('../intel/AskIntel.tsx'))
 const Competitive=lazy(()=>import('../intel/Competitive.tsx'))
 const MetaWatch=lazy(()=>import('../intel/MetaWatch.tsx').then(m=>({default:m.MetaWatch})))
@@ -52,10 +54,18 @@ function Workspace({uid}:{uid:string}){
  const [error,fail]=useState('')
  const [updated,stamp]=useState('')
  const [auditPage,auditGo]=useState(0)
+ const operations=tab==='Operations'
  const admin=tab==='Administration'
+ useEffect(()=>{
+  const c=new AbortController()
+  void db.rpc('intel_cache_ttl').abortSignal(c.signal).then(({data})=>{
+   if(!c.signal.aborted)intelligence.ttl=Number.isInteger(data)&&data>=5&&data<=300?1000*data:60000
+  })
+  return ()=>{c.abort();intelligence.clear()}
+ },[uid,db])
  const settings=tab==='Settings'
  const home=tab==='For You'
- const setup=admin||settings||asking
+ const setup=admin||settings||asking||operations
  const competitive=tab==='Competitive'
  const [compAdmin,showComp]=useState(false)
  const meta=tab==='Meta Watch'
@@ -64,8 +74,8 @@ function Workspace({uid}:{uid:string}){
  const optional=policy.optional&&!policy.game&&policy.profile!=='Low Resource'&&policy.profile!=='Gaming Priority'
  const stale=useRef(false)
  useEffect(()=>{
-  if(setup)return
-  if(!optional){stale.current=true;cache.current.clear();return}
+  if(setup){cache.current.clear();intelligence.clear();return}
+  if(!optional){stale.current=true;cache.current.clear();intelligence.clear();return}
   if(stale.current){stale.current=false;reload(v=>v+1)}
   const resume=()=>{if(stale.current&&!document.hidden){stale.current=false;reload(v=>v+1)}}
   document.addEventListener('visibilitychange',resume)
@@ -81,7 +91,7 @@ function Workspace({uid}:{uid:string}){
  },[db,uid,optional,setup])
  useEffect(()=>{
   const controller=new AbortController(),signal=controller.signal
-  cache.current.clear()
+  cache.current.clear();intelligence.clear()
   setBusy(true);fail('');setCatalog(undefined)
   async function load(){
    const [games,sources,profile,answers,prefs,categories,staff,personal]=await Promise.all([
@@ -134,7 +144,8 @@ function Workspace({uid}:{uid:string}){
   async function feed(){
    const key=JSON.stringify([tab,game,category,search,page])
    const hit=cache.current.get(key)
-   if(hit&&Date.now()-hit.at<60000){setArticles(hit.items);return}
+   if(hit&&Date.now()-hit.at<intelligence.ttl)intelligence.hits++;else intelligence.misses++
+   if(hit&&Date.now()-hit.at<intelligence.ttl){setArticles(hit.items);return}
    const verified=catalog!.sources.filter(s=>s.verified&&s.method==='steam').map(s=>s.id)
    if(!verified.length)return
    let q=db.from('intel_articles').select('id,game_id,source_id,title,url,published,retrieved,categories,state,scope,revision,intel_feedback(choice),'+(tab==='Saved'?'intel_saved!inner':'intel_saved')+'(article_id)')
@@ -201,12 +212,13 @@ function Workspace({uid}:{uid:string}){
    <div><h1 className="text-2xl font-semibold">APX Intel</h1><p className="text-sm text-muted">Official updates from the games you follow</p></div>
    <button className={button} disabled={busy||writing} onClick={()=>reload(v=>v+1)}><RefreshCw size={15}/> Refresh</button>
   </header>
-  <nav aria-label="Intel" className="flex flex-wrap gap-2">{[...tabs,...(catalog?.staff?['Administration']:[])].map(t=>
+  <nav aria-label="Intel" className="flex flex-wrap gap-2">{[...tabs,...(catalog?.staff?['Administration','Operations']:[])].map(t=>
    <button key={t} className={button+(tab===t?' border-accent bg-accent/15':'')} aria-pressed={tab===t} onClick={()=>{choose(t);auditGo(0);go(0);filter('');tag('');query('');fail('')}}>{t}</button>)}</nav>
   <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last checked '+updated:''}</p>
   {error&&<p role="alert" className="text-sm text-accent-soft">{error}</p>}
+  {catalog?.staff&&operations&&<Suspense fallback="Loading operations…"><Operations/></Suspense>}
   {catalog&&asking&&<Suspense fallback="Loading Ask Intel…"><Ask key={location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
-  {catalog&&competitive&&<Suspense fallback="Loading competitions…"><Competitive games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
+  {catalog&&competitive&&<Suspense fallback="Loading competitions…"><Competitive uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
   {catalog&&meta&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
   {catalog&&!setup&&!meta&&!competitive&&<>
    <div className="flex flex-wrap gap-2">
@@ -222,7 +234,7 @@ function Workspace({uid}:{uid:string}){
     <div className="flex gap-2"><button className={button} disabled={!page||busy} onClick={()=>go(page-1)}>Previous</button><button className={button} disabled={articles.length<=limit||busy} onClick={()=>go(page+1)}>Next</button></div>
    </>}
   </>}
-  {catalog&&!asking&&setup&&(!admin||catalog.staff)&&<>
+  {catalog&&!asking&&!operations&&setup&&(!admin||catalog.staff)&&<>
    {!admin&&<PersonalSettings initial={catalog.p} games={catalog.games} defaults={catalog.defaults} tags={catalog.tags} save={saveProfile} feedback={catalog.feedback} clear={id=>vote(id,null)} reset={resetIntel}/>}
    {!admin&&<div className={card+' space-y-3 p-5'}>
     <h2 className="font-semibold">Follow games</h2>

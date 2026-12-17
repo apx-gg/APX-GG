@@ -430,3 +430,7 @@ Implemented locally with a simulation-only Edge Function, bounded Intel retrieva
 Added a private, deterministic Ask Intel workspace with scoped permissions, explicit device record selection, bounded account lookups, session comparisons, manual associations, briefings and five reusable widgets. [Integration status and validation report](apx-intel-ecosystem.md).
 
 390/390 regression tests passed including the 381-test baseline. Desktop and handler type-checks, production frontend and Electron builds, local isolation and interactive checks passed. Gameplay Analysis remains unavailable because the existing records are samples. Hosted permissions and physical validation are pending. No paid AI, INT-008, deployment or release.
+
+## APX-INT-008 · Automation, efficiency and operational intelligence
+
+Saved locally on 2026-12-17. Added opt-in job orchestration, source health, staff Operations, caching, briefing windows, budget controls and offline validation. 395/395 tests passed including the 390-test baseline. Desktop and handler checks, frontend and Electron builds, isolated UI and synthetic exercises passed. Hosted concurrency, provider billing and full-app workload validation remain open. [Report and staging prerequisites](apx-intel-automation-efficiency.md). No hosted activation or release.

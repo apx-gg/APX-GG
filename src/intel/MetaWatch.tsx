@@ -1,3 +1,4 @@
+import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useEffect,useMemo,useState} from 'react'
 import {supabase} from '../lib/supabase.ts'
 import {useAppState} from '../context/AppState.tsx'
@@ -21,9 +22,8 @@ function useDataset(game:string,page:number,admin:boolean,refresh:number,catalog
  const [model,set]=useState<Model>(),[failed,fail]=useState(false)
  useEffect(()=>{
   const c=new AbortController()
-  const signal=c.signal
   set(undefined);fail(false)
-  void (async()=>{
+  const fetchData=async(signal:AbortSignal)=>{
    const sources=await db.from('meta_sources').select('id,game,owner,url,methodology,rights,official,hours,enabled,last_good,failure').eq('game',game).limit(10).abortSignal(signal)
    if(sources.error)throw Error()
    const ids=sources.data.filter(s=>admin||s.enabled).map(s=>s.id)
@@ -43,8 +43,10 @@ function useDataset(game:string,page:number,admin:boolean,refresh:number,catalog
    const links=await db.rpc('meta_patches',{g:game}).abortSignal(signal)
    if(links.error)throw Error()
    data.links=links.data
-   if(!signal.aborted)set(data)
-  })().catch(()=>{if(!signal.aborted)fail(true)})
+   return data
+  }
+  void (admin?fetchData(c.signal):intelligence.read('public','meta/'+game+'/'+page,c.signal,fetchData))
+   .then(v=>{if(!c.signal.aborted)set(v)}).catch(()=>{if(!c.signal.aborted)fail(true)})
   return ()=>c.abort()
  },[game,page,admin,refresh,catalog])
  return {model:model?.game===game&&model.page===page?model:undefined,failed}
@@ -136,9 +138,9 @@ function Explore({data,p,defaults,game,following,current}:{data:Model;p:Settings
  const second=alternatives.find(o=>o.entity===other)
  const coverage=all.length?all.length+' reviewed observations on this page · '+all.filter(o=>o.stale).length+' stale. Missing values are unavailable.':'No reviewed statistics for this game on this page.'
  const snapshot={game,series,links:data.links,favorites:profile.favorites,coverage}
- const quiet=policy.game||!policy.optional||!visible
+ const quiet=suspended(policy)||!visible
  useEffect(()=>{
-  if(!current||quiet||!notificationsEnabled||!p.metaAlerts.length||!following.includes(game)||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
+  if(!windowOpen(p)||!current||quiet||!notificationsEnabled||!p.metaAlerts.length||!following.includes(game)||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
   const c=new AbortController()
   void (async()=>{
    const {policy:overlay}=await desktopBridge.overlay.getSettings()

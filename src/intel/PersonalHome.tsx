@@ -1,4 +1,5 @@
 import {AskEntry} from './AskEntry.tsx'
+import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useEffect,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {useAuth} from '../context/AuthContext.tsx'
 import {useAppState} from '../context/AppState.tsx'
@@ -33,20 +34,23 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
   const controller=new AbortController()
   void (async()=>{
    try{
-    const {data,error}=await supabase!.rpc('intel_personal_pool',{game:game||null}).abortSignal(controller.signal)
-    if(error)throw error
+    const data=await intelligence.read<Item[]>('personal/'+user?.id,'pool/'+game,controller.signal,async signal=>{
+     const r=await supabase!.rpc('intel_personal_pool',{game:game||null}).abortSignal(signal)
+     if(r.error)throw r.error
+     return r.data
+    })
     if(!controller.signal.aborted)set(data)
    }catch{if(!controller.signal.aborted)fail('Personalized updates are unavailable. Refresh to retry.')}
   })()
   return ()=>controller.abort()
- },[game])
+ },[game,user?.id])
  const unavailable=useMemo(()=>coverage(following,sources,now.getTime()),[following,sources,now])
  const rows=useMemo(()=>rank((pool??[]).filter(a=>!unavailable.includes(a.game_id)),p,defaults,following,now.getTime()),[pool,p,defaults,following,now,unavailable])
- const ready=due(p.frequency,last,now)&&(p.frequency!=='Manual'||manual)
+ const ready=(['Daily','Weekly'].includes(p.frequency)&&p.zone?windowOpen({zone:p.zone},now,true,last,p.frequency==='Weekly'):due(p.frequency,last,now))&&(p.frequency!=='Manual'||manual)
  const digest=useMemo(()=>briefing(rows,last,now,p.frequency),[rows,last,now,p.frequency])
  const filtered=!!(game||category||search)
  const protectedWork=activity.length>0||recording!=='idle'
- const quiet=protectedWork||policy.game||!policy.optional||policy.profile==='Gaming Priority'||policy.profile==='Low Resource'||!notificationsEnabled
+ const quiet=protectedWork||suspended(policy)||!windowOpen(p)||!notificationsEnabled
  useEffect(()=>{
   const cutoffKey='apx.intel.suppress.'+user?.id
   if(policy.game&&!p.queue&&p.mode!=='Disabled'&&p.delivery==='In Intel with reminder'){
@@ -57,14 +61,15 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
   if(!pool||quiet||filtered||(p.mode==='Daily briefing only'&&p.hidden.includes('Daily briefing'))||p.delivery!=='In Intel with reminder'||p.mode==='Disabled'||document.hidden)return
   const c=new AbortController()
   const isBrief=p.mode==='Daily briefing only'
+  if(isBrief&&!windowOpen(p,new Date(),true,last,p.frequency==='Weekly'))return
   void (async()=>{
    try{
     const {policy:overlay}=await desktopBridge.overlay.getSettings()
     const dnd=overlay.dnd==='on'&&(overlay.until===null||overlay.until>Date.now())||(overlay.whileRecording&&desktopRecorder.getRecordingState()!=='idle')
     const list=eligible(noticeWindow(isBrief?(ready?digest:[]):rows,p.queue,Number(localStorage.getItem(cutoffKey)??0)),p.mode,{enabled:notificationsEnabled,game:policy.game,optional:policy.optional,dnd})
     if(!list.length||c.signal.aborted||document.hidden)return
-    const {data,error}=await supabase!.rpc('intel_mark_seen',{items:refs(list),brief:false}).abortSignal(c.signal)
-    if(!error&&data&&!c.signal.aborted&&!document.hidden)notice(isBrief?'Your briefing has new reviewed updates.':data+' new reviewed updates match your notice settings.')
+    const {data,error}=await supabase!.rpc('ops_deliver',{items:refs(list),digest:isBrief,device_zone:Intl.DateTimeFormat().resolvedOptions().timeZone}).abortSignal(c.signal)
+    if(!error&&data&&!c.signal.aborted&&!document.hidden&&windowOpen(p))notice(isBrief?'Your briefing has new reviewed updates.':data+' new reviewed updates match your notice settings.')
    }catch{/* Optional reminders fail closed. */}
   })()
   return ()=>c.abort()

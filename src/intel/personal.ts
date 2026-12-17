@@ -15,7 +15,7 @@ export const schemas:Record<string,{roles:string[],character:string}>={
  dota2:{roles:['Carry','Mid','Offlane','Support'],character:'Heroes'}
 }
 export type GameChoice={styles?:string[];platforms?:string[];roles?:string[];favorites?:string[];equipment?:string[];topics?:string[];depth?:Depth;tier?:string}
-export type Settings={queue:boolean;metaAlerts:string[];inherit:boolean;learning:boolean;history:boolean;depth:Depth;styles?:string[];platforms?:string[];topics:string[];order:string[];hidden:string[];games:Record<string,GameChoice>;frequency:string;delivery:string;mode:string}
+export type Settings={quietStart?:number;quietEnd?:number;briefHour?:number;zone?:string;queue:boolean;metaAlerts:string[];inherit:boolean;learning:boolean;history:boolean;depth:Depth;styles?:string[];platforms?:string[];topics:string[];order:string[];hidden:string[];games:Record<string,GameChoice>;frequency:string;delivery:string;mode:string}
 export type Defaults={styles:string[];platforms:string[]}
 export type Signal={tags:string[];text:string;impact:string;relevance:string}
 export type Item=Article&{replaces?:boolean;reviewed:string|null;signals:Signal[];feedback:string|null;opened:string|null;briefed:number|null;notified:number|null;saved_at:string|null;superseded_by?:string|null}
@@ -33,7 +33,8 @@ export function normalize(raw:unknown):Settings{
   if(g.depth&&depths.includes(g.depth))choice.depth=g.depth
   games[id]=choice
  }
- return {metaAlerts:clean(p.metaAlerts).filter(x=>['Trend','Emerging','Report','Correction','Balance'].includes(x)),queue:p.queue!==false,history:p.history!==false,inherit:p.inherit!==false,learning:p.learning!==false,depth:pick(p.depth,depths,'Standard') as Depth,
+ const hour=(n?:number)=>Number.isInteger(n)&&n!>=0&&n!<24?n:0
+ return {zone:typeof p.zone==='string'?p.zone.slice(0,64):'',quietStart:hour(p.quietStart),quietEnd:hour(p.quietEnd),briefHour:hour(p.briefHour),metaAlerts:clean(p.metaAlerts).filter(x=>['Trend','Emerging','Report','Correction','Balance'].includes(x)),queue:p.queue!==false,history:p.history!==false,inherit:p.inherit!==false,learning:p.learning!==false,depth:pick(p.depth,depths,'Standard') as Depth,
  styles:p.styles===undefined?undefined:clean(p.styles),platforms:p.platforms===undefined?undefined:clean(p.platforms),
  topics:clean(p.topics),games,order:[...new Set([...clean(p.order).filter(x=>sections.includes(x)),...sections])],hidden:clean(p.hidden),
  mode:pick(p.mode,modes,'Disabled'),frequency:pick(p.frequency,['Daily','Weekly','Major updates only','Manual','Off'],'Daily'),

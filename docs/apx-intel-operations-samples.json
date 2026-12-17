@@ -1,0 +1,327 @@
+{
+  "environment": "Windows Electron isolated component fixtures",
+  "runs": [
+    [
+      {
+        "phase": "startup",
+        "ms": 148,
+        "cpuPct": null,
+        "workingSetMiB": 200.9,
+        "processes": 3,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "warmup",
+        "ms": 364,
+        "cpuPct": null,
+        "workingSetMiB": 293.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "inactive",
+        "ms": 1008,
+        "cpuPct": 0.018,
+        "workingSetMiB": 293.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "feed",
+        "ms": 595,
+        "cpuPct": 2.441,
+        "workingSetMiB": 315.8,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "widgets",
+        "ms": 731,
+        "cpuPct": 0.486,
+        "workingSetMiB": 321.5,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "chart",
+        "ms": 508,
+        "cpuPct": 0.78,
+        "workingSetMiB": 326.6,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "competition",
+        "ms": 865,
+        "cpuPct": 0.248,
+        "workingSetMiB": 328.7,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "stream",
+        "ms": 881,
+        "cpuPct": 0.454,
+        "workingSetMiB": 335.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "other",
+        "ms": 1049,
+        "cpuPct": 0.362,
+        "workingSetMiB": 338.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "minimized",
+        "ms": 1006,
+        "cpuPct": 0.137,
+        "workingSetMiB": 338.3,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": true
+      }
+    ],
+    [
+      {
+        "phase": "startup",
+        "ms": 138,
+        "cpuPct": null,
+        "workingSetMiB": 203.8,
+        "processes": 3,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "warmup",
+        "ms": 357,
+        "cpuPct": null,
+        "workingSetMiB": 296.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "inactive",
+        "ms": 1006,
+        "cpuPct": 0.016,
+        "workingSetMiB": 296.2,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "feed",
+        "ms": 592,
+        "cpuPct": 2.385,
+        "workingSetMiB": 318.6,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "widgets",
+        "ms": 739,
+        "cpuPct": 0.468,
+        "workingSetMiB": 324.2,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "chart",
+        "ms": 509,
+        "cpuPct": 0.793,
+        "workingSetMiB": 329,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "competition",
+        "ms": 869,
+        "cpuPct": 0.249,
+        "workingSetMiB": 331.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "stream",
+        "ms": 879,
+        "cpuPct": 0.465,
+        "workingSetMiB": 337.4,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "other",
+        "ms": 1034,
+        "cpuPct": 0.371,
+        "workingSetMiB": 340.5,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "minimized",
+        "ms": 480,
+        "cpuPct": 0.228,
+        "workingSetMiB": 340.7,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": true
+      }
+    ],
+    [
+      {
+        "phase": "startup",
+        "ms": 140,
+        "cpuPct": null,
+        "workingSetMiB": 203.8,
+        "processes": 3,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "warmup",
+        "ms": 353,
+        "cpuPct": null,
+        "workingSetMiB": 296.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "inactive",
+        "ms": 1005,
+        "cpuPct": 0.015,
+        "workingSetMiB": 296.2,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "feed",
+        "ms": 599,
+        "cpuPct": 2.66,
+        "workingSetMiB": 318.7,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "widgets",
+        "ms": 730,
+        "cpuPct": 0.482,
+        "workingSetMiB": 324.3,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "chart",
+        "ms": 509,
+        "cpuPct": 0.347,
+        "workingSetMiB": 326.2,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "competition",
+        "ms": 866,
+        "cpuPct": 0.659,
+        "workingSetMiB": 331.7,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "stream",
+        "ms": 863,
+        "cpuPct": 0.246,
+        "workingSetMiB": 336.1,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "other",
+        "ms": 1033,
+        "cpuPct": 0.547,
+        "workingSetMiB": 341.5,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": false
+      },
+      {
+        "phase": "minimized",
+        "ms": 583,
+        "cpuPct": 0.274,
+        "workingSetMiB": 342.9,
+        "processes": 4,
+        "serviceWorkers": 0,
+        "httpAttempts": 0,
+        "minimized": true
+      }
+    ]
+  ],
+  "load": [
+    "Synthetic only v26.14.0 win32 x64 16 logical processors. PGlite single backend.",
+    "feed batches of 20 250 ops 5905/s p95 ms 37.81 unexpected errors 0",
+    "personal feeds 100 ops 2265/s p95 ms 33.43 unexpected errors 0",
+    "notification batches 500 ops 170858/s p95 ms 2.46 unexpected errors 0",
+    "Notification candidates 80000",
+    "duplicate cache readers 1000 ops 150643/s p95 ms 5.80 unexpected errors 0",
+    "competitive validation 1000 ops 127108/s p95 ms 6.13 unexpected errors 0",
+    "stat batches of 300 60 ops 1690/s p95 ms 32.34 unexpected errors 0",
+    "simulated conversations 60 ops 690/s p95 ms 79.67 unexpected errors 0",
+    "provider outages 20 ops 909/s p95 ms 20.18 unexpected errors 0",
+    "job contenders 40 ops 2286/s p95 ms 16.95 unexpected errors 0",
+    "budget contenders 40 ops 1737/s p95 ms 22.10 unexpected errors 0",
+    "Five admitted, 35 expected denials. Cache hits 999 job winners 1",
+    "Node CPU ms 485 RSS change MiB -89"
+  ]
+}

@@ -133,9 +133,9 @@ test('Ask · isolated persistence, rename, removal, allowances, concurrency, shu
   if(path==='ask_pool')return Response.json({...pool,articles:[article('Example update')]})
   assert.equal(options.headers.apikey,'SUPABASE_SERVICE_ROLE_KEY')
   await exec('set role service_role')
-  if(path==='ask_reserve')return Response.json(await one('select ask_reserve($1,$2)',[args.actor,args.requested]))
-  assert.equal(path,'ask_finish')
-  await one('select ask_finish($1,$2,$3)',[args.ticket,args.outcome,args.units])
+  if(path==='ops_ask')return Response.json(await one('select ops_ask($1,$2,$3)',[args.actor,args.requested,args.rid]))
+  assert.equal(path,'ops_finish')
+  await one('select ops_finish($1,$2,$3,$4)',[args.ticket,args.outcome,args.units,args.input_units])
   return new Response(null,{status:204})
  }
  await import('../supabase/functions/ask-intel/index.ts')

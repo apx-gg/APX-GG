@@ -60,18 +60,18 @@ function Controls(){
   }).catch(()=>{if(!c.signal.aborted)say('Controls unavailable.')})
   return ()=>c.abort()
  },[reload])
- return <section className={box}><h2>Ask Intel · simulation only</h2><p>Uncheck the enabled box and save to stop requests. Price is estimated per million units. No billed usage. Mode request limits apply daily.</p>
+ return <section className={box}><h2>Ask Intel · simulation only</h2><p>Uncheck the enabled box and save to stop requests. Price is estimated per million units. No billed usage. Blank USD or model-specific daily caps use the base unit limits. Mode request limits apply daily.</p>
  {rows.map((row,i)=><form key={i+'-'+reload} className="flex flex-wrap items-end gap-2" onSubmit={async e=>{
   e.preventDefault()
   const data=new FormData(e.currentTarget)
-  const values=Object.fromEntries([...data].map(([k,v])=>[k,k==='model'?String(v):Number(v)]))
+  const values=Object.fromEntries([...data].map(([k,v])=>[k,k==='model'?String(v):v===''?null:Number(v)]))
   const q=i?db.from('ask_modes').update(values).eq('mode',row.mode):db.from('ask_config').update({...values,enabled:data.has('enabled')}).eq('singleton',true)
   const {error}=await q.select().single()
   say(error?'Update rejected.':'Saved.');refresh(v=>v+1)
  }}>
  <strong>{row.mode??row.provider}</strong>
  {Object.entries(row).filter(([k])=>!['singleton','mode','provider'].includes(k)).map(([k,v])=><label className="grid" key={k}>{k==='research_requests'?'Mode requests':k}
- {k==='model'?<select name={k} defaultValue={String(v)} className={field}><option>selector</option><option>compact</option></select>:typeof v==='boolean'?<input type="checkbox" name={k} defaultChecked={v}/>:<input name={k} type="number" required step="any" defaultValue={v} className={field+' w-28'}/>}</label>)}
+ {k==='model'?<select name={k} defaultValue={String(v)} className={field}><option>selector</option><option>compact</option></select>:typeof v==='boolean'?<input type="checkbox" name={k} defaultChecked={v}/>:<input name={k} type="number" required={v!=null&&!k.endsWith('_usd')&&!k.endsWith('_daily')} step="any" defaultValue={v??''} className={field+' w-28'}/>}</label>)}
  <button className={button}>Save</button></form>)}
  <p role="status">{message}</p><button className={button} onClick={()=>refresh(v=>v+1)}>Refresh monthly usage</button>
  <pre className="max-h-64 overflow-auto">{JSON.stringify(report,null,2)}</pre></section>
@@ -149,7 +149,7 @@ function Chat({games,following,seed,uid,defaults}:{defaults?:Defaults;uid:string
    if(!session||session.user.id!==uid)throw Error('Sign in again.')
    const response=await fetch(import.meta.env.VITE_SUPABASE_URL+'/functions/v1/ask-intel',{method:'POST',redirect:'error',signal:c.signal,
     headers:{Authorization:'Bearer '+session.access_token,apikey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({...next,game,focus:focus.current,personal:settings.personal,defaults:settings.personal?defaults:undefined,previous:turns.slice(-6).map(t=>t.question)})})
+    body:JSON.stringify({...next,rid:crypto.randomUUID(),game,focus:focus.current,personal:settings.personal,defaults:settings.personal?defaults:undefined,previous:turns.slice(-6).map(t=>t.question)})})
    if(!response.ok||!response.body)throw Error(response.status===429?'Request limit reached or service paused.':'Ask Intel unavailable. Check the server function.')
    const answer=await readAnswer(response.body,c.signal,a=>stream({...next,answer:a}))
    c.signal.throwIfAborted()

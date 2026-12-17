@@ -48,6 +48,9 @@ export function PersonalSettings({initial,defaults,games,tags,save,reset,feedbac
   <Menu label="Frequency" options={['Daily','Weekly','Major updates only','Manual','Off']} value={p.frequency} set={frequency=>patch({frequency})}/>
   <Menu label="Delivery" options={['In Intel','In Intel with reminder']} value={p.delivery} set={delivery=>patch({delivery})}/>
   <Choices label="Meta Watch · optional in-view reminders for All followed game updates or Competitive announcements" options={['Trend','Emerging','Report','Correction','Balance']} values={p.metaAlerts} set={metaAlerts=>patch({metaAlerts})}/>
+  <label>Reminder time zone (IANA, blank for device) <input className="rounded bg-card p-2" maxLength={64} value={p.zone??''} onChange={e=>patch({zone:e.target.value.trim()})}/></label>
+  {(['quietStart','quietEnd','briefHour'] as const).map((k,i)=><label key={k}>{['Quiet from','Quiet until','Briefing after'][i]} <select className="rounded bg-card p-2" value={p[k]??0} onChange={e=>patch({[k]:Number(e.target.value)})}>{Array.from({length:24},(_,n)=><option key={n} value={n}>{n}:00</option>)}</select></label>)}
+  <p>Equal quiet hours disable the interval. Invalid zones suppress reminders. Scheduling is checked in Intel when you visit or refresh.</p>
   <Menu label="Notice eligibility" options={modes} value={p.mode} set={mode=>patch({mode})}/>
   <label className="block"><input type="checkbox" checked={p.queue} onChange={()=>patch({queue:!p.queue})}/> Queue in-app reminders until gameplay ends</label>
   <p className="text-muted">Reminders appear only when opening or refreshing Intel. Reviewed live updates only. Local timezone · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>

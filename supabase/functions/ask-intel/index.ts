@@ -17,11 +17,11 @@ Deno.serve(async(req:Request)=>{
   return (r.status===204?null:await r.json()) as T
  }
  const rpc='/rest/v1/rpc/ask_'
- let ticket='',outcome='retrieval',units=0,ended=false
+ let ticket='',outcome='retrieval',units=0,inputUnits=0,ended=false
  async function finish(status:string){
   if(!ticket||ended)return
   ended=true
-  await api(rpc+'finish',{ticket,outcome:status,units},true,true).catch(()=>{})
+  await api('/rest/v1/rpc/ops_finish',{ticket,outcome:status,units,input_units:inputUnits},true,true).catch(()=>{})
  }
  try{
   const user=await api<{id:string}>('/auth/v1/user').catch(()=>null)
@@ -42,10 +42,14 @@ Deno.serve(async(req:Request)=>{
   if(typeof input.question!=='string'||!input.question.trim()||input.question.length>1000||!['Quick','Detailed','Research'].includes(input.mode)||
     typeof input.game!=='string'||!/^[a-z0-9_-]{1,60}$/.test(input.game)||input.focus!==undefined&&!/^[a-z0-9:_-]{1,100}$/.test(input.focus)||
     input.previous!==undefined&&(!Array.isArray(input.previous)||input.previous.some(x=>typeof x!=='string'||x.length>1000)))return fail(400)
-  const plan=await api<Plan&{ticket:string}>(rpc+'reserve',{actor:user.id,requested:input.mode},true).catch(()=>null)
+  const rid=(input as RequestData&{rid?:string}).rid??crypto.randomUUID()
+  if(typeof rid!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(rid))return fail(400)
+  const plan=await api<Plan&{ticket:string}>('/rest/v1/rpc/ops_ask',{actor:user.id,requested:input.mode,rid},true).catch(()=>null)
   if(!plan)return fail(429)
   ticket=plan.ticket
-  input.previous=plan.context_size?input.previous?.slice(-plan.context_size):[]
+  // Compress only earlier questions. Current evidence is retrieved and cited again.
+  input.previous=plan.context_size?[...new Set(input.previous?.slice(-plan.context_size).map(q=>q.replace(/\s+/g,' ').trim().slice(0,360)))]:[]
+  inputUnits=Math.ceil(new TextEncoder().encode(JSON.stringify([input.question,input.previous])).length/3)
   const [games,pool]=await Promise.all([api<Game[]>('/rest/v1/intel_games?select=id,title,aliases&limit=100'),
    api<Pool>(rpc+'pool',{g:input.game,n:plan.items,focus:input.focus??''})])
   outcome='provider'
