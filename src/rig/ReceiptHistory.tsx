@@ -1,3 +1,5 @@
+import {useLocation} from 'react-router-dom'
+import {useAuth} from '../context/AuthContext.tsx'
 import {AttachEvidence} from '../intel/AttachEvidence.tsx'
 import {receiptCard} from '../intel/deviceEvidence.ts'
 import {DecisionHistory} from './AdaptiveWorkspace.tsx'
@@ -56,7 +58,9 @@ function Comparison({c,open,advanced}:{c:LabComparison;open:(id:string)=>void;ad
 export function ReceiptHistory({advanced,openLab,links}:{advanced:boolean;openLab?:(id?:string)=>void;links:GuardSettings['links']}){
   const [data,set]=useState<Awaited<ReturnType<typeof api.receipts>>>()
   const [memory,remember]=useState<OptimizationMemoryRecord[]>([])
-  const [game,filter]=useState(''),[from,begin]=useState(''),[to,end]=useState(''),[selected,select]=useState(''),[other,compare]=useState('')
+  const {state}=useLocation(),{user}=useAuth()
+  const requested=user&&state?.hubOwner===user.id&&typeof state.receipt==='string'?state.receipt:''
+  const [game,filter]=useState(''),[from,begin]=useState(''),[to,end]=useState(''),[selected,select]=useState<string>(requested),[other,compare]=useState('')
   const [error,fail]=useState(''),[pending,busy]=useState(false)
   async function load(command?:Parameters<typeof api.receipts>[0]){
     busy(true);fail('')
@@ -70,7 +74,7 @@ export function ReceiptHistory({advanced,openLab,links}:{advanced:boolean;openLa
   },[])
   const all=data?.items??[]
   const items=all.filter(r=>(!game||r.profile===game)&&(!from||day(r.start)>=from)&&(!to||day(r.start)<=to))
-  const r=items.find(v=>v.id===selected)??items[0]
+  const r=items.find(v=>v.id===selected)??(requested&&selected===requested?undefined:items[0])
   const b=items.find(v=>v.id===other&&v.id!==r?.id)
   const f=r?.frames,m=f??r?.measurement
   const trend=r?items.filter(v=>v.frames&&!differences(r,v).length).reverse():[]

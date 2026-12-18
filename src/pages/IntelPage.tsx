@@ -43,13 +43,13 @@ function Workspace({uid}:{uid:string}){
  const seed=location.state?.ask as Seed|undefined
  const libraryGame=typeof location.state?.libraryGame==='string'&&/^[a-z0-9_]{1,48}$/.test(location.state.libraryGame)?String(location.state.libraryGame):''
  const section=String(location.state?.librarySection??'')
- const [tab,choose]=useState(seed?'Ask Intel':libraryGame&&['Patch Notes','For You','Competitive','Meta Watch'].includes(section)?section:libraryGame?'All Intel':tabs[0])
+ const [tab,choose]=useState(seed?'Ask Intel':libraryGame&&['Patch Notes','For You','Competitive','Meta Watch','Saved','Settings'].includes(section)?section:libraryGame?'All Intel':tabs[0])
  useEffect(()=>{if(seed)choose('Ask Intel')},[location.key,seed])
  const asking=tab==='Ask Intel'
  const [askAdmin,manageAsk]=useState(false)
  const [game,filter]=useState(libraryGame)
  const [category,tag]=useState('')
- const [search,query]=useState('')
+ const [search,query]=useState(libraryGame&&typeof location.state?.libraryTitle==='string'?String(location.state.libraryTitle).slice(0,80):'')
  const [page,go]=useState(0)
  const [version,reload]=useState(0)
  const [busy,setBusy]=useState(false)
@@ -229,7 +229,7 @@ function Workspace({uid}:{uid:string}){
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>
     <select className={field} aria-label="Category" value={category} onChange={e=>{tag(e.target.value);go(0)}}><option value="">All categories</option>{catalog.tags.map(t=><option key={t}>{t}</option>)}</select>
     <form key={tab} className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();query(String(new FormData(e.currentTarget).get('title')).trim());go(0)}}>
-     <input type="search" name="title" aria-label="Search titles" placeholder="Search titles" maxLength={80} className={field}/><button className={button}>Search</button>
+     <input type="search" name="title" aria-label="Search titles" placeholder="Search titles" defaultValue={search} maxLength={80} className={field}/><button className={button}>Search</button>
     </form>
    </div>
    {home?<PersonalHome sources={catalog.sources} key={game+':'+version} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p} last={catalog.last} game={game} category={category} search={search} filter={filter} render={row=>article(row.a)} refresh={()=>reload(v=>v+1)}/>:<>

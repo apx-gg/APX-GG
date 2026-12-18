@@ -7,11 +7,12 @@ await mkdir('build/rig-validation',{recursive:true})
 const dir=await mkdtemp(resolve('build/rig-validation/library-'))
 await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','import.meta.env.DEV':'true'},outfile:join(dir,'ui.js'),
  plugins:[{name:'isolated',setup(b){
- b.onResolve({filter:/\/(AuthContext|social|desktop)\.ts(x)?$/},a=>({path:a.path,namespace:'stub'}))
+ b.onResolve({filter:/\/(AuthContext|social|desktop|teams|communities|directMessages|supabase)\.ts(x)?$/},a=>({path:a.path,namespace:'stub'}))
  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:`
- export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[]})
+ export const loadTeams=async()=>[],listCommunities=async()=>[],loadDirectConversations=async()=>[],supabase={rpc:()=>({abortSignal:()=>({throwOnError:async()=>({data:[]})})})}
+ export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
  let settings={rigGameProfiles:[]}
- export const desktopBridge={isAvailable:true,studio:{onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
+ export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
  pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async()=>({registered:{},games:[],adapters:[]})}}`}))
  }}],stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -38,6 +39,21 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  check(!find('Favorite Counter-Strike 2'),'owner isolation')
  render('a');await wait()
  check(find('Favorite Counter-Strike 2').getAttribute('aria-pressed')==='true'&&find('Grid view'),'restore')
+ document.title='sample board';await wait()
+ await click('Open Game Hub')
+ check(find('Play Counter-Strike 2')&&!window.mediaLoads,'hub and lazy sources')
+ for(const tab of ['Performance','Intel','Social','Improvement','Sessions','Studio','Settings','Overview']){
+  await click(tab)
+  check(find(tab).getAttribute('aria-current')==='page',tab)
+ }
+ check(window.mediaLoads===1,'one media load')
+ await click('Settings');await click('Casual');await click('Overview')
+ check(document.body.innerText.includes('Game Hub · Casual'),'presentation')
+ document.title='sample hub';await wait()
+ await click('← Game Library')
+ await click('Open Game Hub')
+ check(document.body.innerText.includes('Game Hub · Casual'),'hub preference restore')
+ await click('← Game Library')
  await click('Add Game');await click('Choose executable');await click('Confirm identity and register in My Rig')
  check(find('Favorite Test'),'manual registration')
  await click('Scan for Games')
@@ -53,9 +69,15 @@ await writeFile(join(dir,'main.cjs'),`
 const {app,BrowserWindow}=require('electron')
 app.setPath('userData',require('path').join(__dirname,'profile'))
 app.whenReady().then(()=>{
- const w=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}})
+ const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}})
  w.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}))
- w.on('page-title-updated',(_,t)=>{if(/^(FAIL|PASS)/.test(t)){console.log(t);app.exit(t.startsWith('PASS')?0:1)}})
+ app.getAppMetrics()
+ w.on('page-title-updated',(_,t)=>{
+  if(t.startsWith('sample ')){
+   const m=app.getAppMetrics()
+   console.log(t,{processes:m.length,workingSetMiB:m.reduce((sum,r)=>sum+r.memory.workingSetSize,0)/1024,cpu:m.some(r=>!(r.cpu.percentCPUUsage>=0))?null:m.reduce((sum,r)=>sum+r.cpu.percentCPUUsage,0)})
+  }
+  if(/^(FAIL|PASS)/.test(t)){console.log(t);app.exit(t.startsWith('PASS')?0:1)}})
  w.loadFile(require('path').join(__dirname,'index.html'))
  setTimeout(()=>app.exit(2),15000)
 })`)

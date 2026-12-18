@@ -446,3 +446,7 @@ Local checkpoint based on 20f7e74. Added Game Library under Discover using Rig d
 ## APX-LIB-002 · Game launching and execution
 
 Implemented locally with Steam and confirmed standalone Windows adapters, native confirmation, installation choice, bounded Rig lifecycle monitoring and local activity history. 417/417 tests, both type-checks, both builds and isolated UI tests passed. Read-only Windows preflight verified the running Steam client and protocol registration. No real game launched. Physical gameplay, client transitions and protected-workload validation remain outstanding. [Report and supervised procedure](apx-game-library-launching.md). LIB-003 has not started.
+
+## APX-LIB-003 · Individual Game Hubs
+
+Local implementation on 2026-12-18. Eight destinations, shared game-specific reads, contextual return links, reusable cards and four presentation presets. Final 423/423 tests passed after an intermittent existing Rig fixture failure. Desktop and server checks, both builds and isolated interaction tests passed. [Report and physical checklist](apx-game-library-hubs.md). No real games launched. Supervised gameplay, authenticated integrations and protected-workload continuity remain pending. LIB-004 has not started.

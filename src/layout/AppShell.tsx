@@ -11,6 +11,8 @@ import { migrateNavigationMode, useNavigationMode } from './navigationPreference
 import { navigation } from './navigation.ts'
 import { TopBar } from './TopBar.tsx'
 import { DailyReleaseDialog } from '../components/DailyReleaseDialog.tsx'
+import {returnHub} from '../library/hub.ts'
+import {Link as HubBack} from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.tsx'
 import { latestPublishedRelease } from '../data/whatsNew.ts'
 import { AppTour } from '../components/AppTour.tsx'
@@ -29,6 +31,7 @@ export function AppShell() {
   const { setSidebarOpen, analysisOpen, reportId, notice, pushNotificationNotice } = useAppState()
   const { user } = useAuth()
   const userId = user?.id
+  const hubReturn=userId&&location.state?.hubOwner===userId?returnHub(location.state.fromHub):''
   const workspace = '/' + (pathname.split('/')[1] ?? '')
   const studioActive = desktopBridge.isAvailable && workspace === '/studio'
   const [studioOpened, setStudioOpened] = useState(studioActive)
@@ -80,6 +83,7 @@ export function AppShell() {
         <WorkspaceNavigation mode={mode} destinations={destinations} showRailNotifications={!home} />
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar immersive={immersive} navigationDocked={mode === 'always-visible'} />
+          {hubReturn&&<HubBack className="block bg-black/60 px-4 py-1 text-sm text-accent-soft hover:underline" to={hubReturn}>← Return to Game Hub</HubBack>}
           <main className={`apx-workspace-viewport min-h-0 min-w-0 flex-1 overflow-hidden ${studioActive ? 'apx-studio-main' : ''}`}>
             {studioOpened ? <div key={userId} hidden={!studioActive} className="apx-page-enter apx-studio-page-shell h-full min-w-0">
               <Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading Studio…</p>}>

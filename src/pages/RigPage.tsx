@@ -19,7 +19,8 @@ import {OptimizationCenter} from '../rig/OptimizationCenter.tsx'
 import {TargetControl} from '../rig/TargetControl.tsx'
 import { Lab } from '../rig/Lab.tsx'
 import { OptimizationMemory } from '../rig/OptimizationMemory.tsx'
-import { Link } from 'react-router-dom'
+import { Link,useLocation } from 'react-router-dom'
+import {useAuth} from '../context/AuthContext.tsx'
 import { Activity, ClipboardList, Cpu, Gauge, HardDrive, LayoutDashboard, ListChecks, Monitor, RefreshCw, Search, Settings2, ShieldCheck, Thermometer, Workflow } from 'lucide-react'
 import { desktopBridge } from '../platform/desktop.ts'
 import { recommendStudioOutput, studioMediaBudget } from '../studio/recordingProfile.ts'
@@ -119,6 +120,8 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
   const [gameLauncherDraft,setGameLauncherDraft]=useState<{launcher:string;id:string}[]>([])
   const [editingGameId,setEditingGameId]=useState<string|null>(null)
   const [gameSearch,setGameSearch]=useState('')
+  const hubLocation=useLocation(),hubUser=useAuth().user
+  const visitedHub=useRef('')
   const [gameLauncherFilter,setGameLauncherFilter]=useState('all')
   const [gameLibraryView,setGameLibraryView]=useState<'grid'|'list'>('grid')
   const [gameSort,setGameSort]=useState<'name'|'recent'>('name')
@@ -354,6 +357,12 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
 
   const system = snapshot?.system
   const settings = snapshot?.settings
+  useEffect(()=>{
+    if(mode!=='games'||!settings||!hubUser||hubLocation.state?.hubOwner!==hubUser.id||visitedHub.current===hubLocation.key)return
+    visitedHub.current=hubLocation.key
+    const p=settings.rigGameProfiles.find(x=>x.id===hubLocation.state?.profile)
+    if(p)setGameSearch(p.name)
+  },[mode,settings,hubLocation,hubUser])
   useEffect(()=>{if(!settings||startupDiscoveryChecked.current)return;startupDiscoveryChecked.current=true;if(settings.rigGameDiscovery.startupRefresh)void scanInstalledGames()},[settings?.rigGameDiscovery.startupRefresh])
   useEffect(()=>{if(mode!=='games'){autoDiscoveryOnGamesEntry.current=false;return}if(settings?.rigGameDiscovery.automaticQuickScan&&!autoDiscoveryOnGamesEntry.current){autoDiscoveryOnGamesEntry.current=true;void scanInstalledGames()}},[mode,settings?.rigGameDiscovery.automaticQuickScan])
   const registeredExecutableNames=new Set(settings?.rigGameProfiles.flatMap(profile=>profile.executableNames.map(name=>name.toLowerCase()))??[])
@@ -988,8 +997,10 @@ function StudioVolumeCapacity({ storage, bytesPerSecond }: { storage: StudioSnap
 }
 
 export function RigPage() {
+  const location=useLocation(),{user}=useAuth()
+  const mode=user&&location.state?.hubOwner===user.id?rigTabs.find(t=>t.mode===location.state.hubRig)?.mode:undefined
   return <section className="apx-settings-content rig-container"><div className="apx-settings-page apx-rig-page">
-    <RigDashboard />
+    <RigDashboard key={mode?location.key:'rig'} initialMode={mode}/>
   </div></section>
 }
 
@@ -1092,7 +1103,7 @@ export function RigDashboard({ initialMode = 'rig' }: { initialMode?: typeof rig
     void desktopBridge.studio.getRig().then(snapshot => {
       const {settings,system}=snapshot
       if (!live) return
-      setInterfaceMode(initialMode==='performance'?'advanced':settings.rigInterfaceMode)
+      setInterfaceMode(initialMode!=='rig'?'advanced':settings.rigInterfaceMode)
       setAdvancedLayout(settings.rigAdvancedLayout)
       setGraphHistorySeconds(settings.rigGraphHistorySeconds)
       setVisibleGraphs(settings.rigVisibleGraphs)

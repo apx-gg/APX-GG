@@ -1,5 +1,6 @@
 import {AttachEvidence} from '../intel/AttachEvidence.tsx'
 import {recordingCard,runtimeCard} from '../intel/deviceEvidence.ts'
+import {useLocation} from 'react-router-dom'
 import {running as gameRunning,type Activity} from '../library/launch.ts'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, EyeOff, FileVideo2, Gauge, HardDrive, Library, Maximize2, Minus, Pause, Play, Plus, Radio, Redo2, RotateCcw, Search, Settings2, Sparkles, Square, Trash2, Undo2, Video, X } from 'lucide-react'
@@ -179,6 +180,17 @@ export function StudioWorkspace({ active, snapshot, gameId, playerId, saving, ac
   })
   const [rotationSnapping, setRotationSnapping] = useState(() => localStorage.getItem(rotationSnappingKey) !== 'false')
   const [query, setQuery] = useState('')
+  const hubRoute=useLocation()
+  const handledHub=useRef('')
+  useEffect(()=>{
+    if(!active||handledHub.current===hubRoute.key||hubRoute.state?.hubOwner!==playerId)return
+    const f=snapshot.recordings.find(r=>r.status==='ready'&&r.id===hubRoute.state?.recording)
+    if(!f&&!hubRoute.state?.capture)return
+    handledHub.current=hubRoute.key
+    if(!f){setView('capture');return}
+    setView('library');setQuery(f.name);setLibraryFilter('all')
+    if(hubRoute.state?.editor)setProjectRecording(f)
+  },[active,hubRoute,playerId,snapshot.recordings])
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'favorites' | 'ready' | 'incomplete'>('all')
   const [sort, setSort] = useState<'newest' | 'oldest' | 'largest'>('newest')
   const [settingsOpen, setSettingsOpen] = useState(false)

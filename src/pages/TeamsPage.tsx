@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link,useLocation } from 'react-router-dom'
 import { CalendarDays, Check, ChevronDown, CirclePlus, Flag, ImagePlus, LoaderCircle, MessageSquare, Pencil, Plus, Settings2, Shield, Swords, Trash2, Users, X } from 'lucide-react'
 import { Avatar } from '../components/Avatar.tsx'
 import apxMark from '../assets/apx-mark.png'
@@ -32,6 +32,7 @@ export function TeamsPage() {
   const userId = user?.id ?? ''
   const [teams, setTeams] = useState<TeamCard[]>([])
   const [invitations, setInvitations] = useState<TeamInvitation[]>([])
+  const hubRoute=useLocation()
   const [selectedId, setSelectedId] = useState(() => localStorage.getItem('apx.teams.selected') ?? '')
   const [tab, setTab] = useState<Tab>('overview')
   const [loading, setLoading] = useState(true)
@@ -101,6 +102,9 @@ export function TeamsPage() {
     finally { setBusy(false) }
   }
 
+  const teamFromHub=hubRoute.state?.hubOwner===userId?hubRoute.state?.hubTeam:null
+  const validTeam=teams.some(t=>t.id===teamFromHub)
+  useEffect(()=>{if(validTeam)setSelectedId(teamFromHub)},[hubRoute.key,teamFromHub,validTeam])
   function chooseTeam(id: string) { setSelectedId(id); localStorage.setItem('apx.teams.selected', id); setTab('overview'); setActiveChannelId(''); setActiveStrategy(null) }
 
   async function changeTeamAvatar(file: File | undefined) {

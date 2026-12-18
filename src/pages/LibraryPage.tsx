@@ -1,5 +1,7 @@
 import {Play,useActivity,confirmedTime} from '../library/Play.tsx'
-import {useEffect,useRef,useState} from 'react'
+import {useSearchParams} from 'react-router-dom'
+import {hubUrl} from '../library/hub.ts'
+import {lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {Gamepad2,Star} from 'lucide-react'
 import {useAuth} from '../context/AuthContext.tsx'
@@ -14,6 +16,7 @@ import {catalog,quickScan} from '../library/shared.ts'
 import {candidate,defaults,identify,installationState,key,label,library,locationKey,mediaGame,normalize,readDevice,readPrefs,register,type Entry,type Preferences} from '../library/registry.ts'
 import type {InstalledRigGame,RigGameDiscoveryResult} from '../rig/installedGames.ts'
 import type {StudioRigSnapshot,StudioRecordingFile} from '../studio/types.ts'
+const GameHub=lazy(()=>import('../library/GameHub.tsx'))
 type Row=ReturnType<typeof library>[number]
 const box='rounded-2xl border border-white/10 bg-[#19191d] p-4 space-y-3'
 const studio=desktop.studio
@@ -35,6 +38,8 @@ export default function LibraryPage(){
  return user?<Workspace key={user.id} uid={user.id}/>:<p>Sign in to open your game library.</p>
 }
 export function Workspace({uid}:{uid:string}){
+ const [params,route]=useSearchParams()
+ const [waiting,wait]=useState(true)
  const policy=useResourcePolicy()
  const launches=useActivity()
  const [error,warn]=useState(''),[message,say]=useState(''),[busy,work]=useState(''),[panel,show]=useState('')
@@ -50,8 +55,8 @@ export function Workspace({uid}:{uid:string}){
   alive.current=true
   let live=true
   const failure=()=>{if(live)warn('Some device or profile information is unavailable. Saved games are still shown.')}
-  if(desktop.isAvailable)studio.getRig().then(x=>{if(live)update(x)}).catch(failure)
-  loadProfileGames(uid).then(rows=>{if(live)select(rows.map(r=>r.game_id))}).catch(failure)
+  void Promise.allSettled([desktop.isAvailable?studio.getRig().then(x=>{if(live)update(x)}).catch(failure):null,
+   loadProfileGames(uid).then(rows=>{if(live)select(rows.map(r=>r.game_id))}).catch(failure)]).then(()=>{if(live)wait(false)})
   const off=desktop.isAvailable?studio.onRigGameScanProgress(p=>{if(deep.current&&live)say((p.paused?'Paused · ':'')+p.directories+' / '+p.maximum+' folders · '+p.candidates+' candidates')}):undefined
   return ()=>{live=false;alive.current=false;off?.();if(deep.current)void studio.cancelRigGameDeepScan().catch(()=>{})}
  },[uid])
@@ -129,6 +134,25 @@ export function Workspace({uid}:{uid:string}){
  filtered.sort((a,b)=>(v.sort==='Recent'?b.played-a.played:v.sort==='Added'?item(b).added-item(a).added:v.sort==='Favorites'?Number(!!item(b).favorite)-Number(!!item(a).favorite):0)||a.name.localeCompare(b.name))
  const linked=files.filter(f=>mediaGame(f,device)===hero?.id)
  const action=(m:string)=>()=>void run(m,()=>discover(m))
+ function enter(id:string){open(id);route({game:id})}
+ const requested=params.get('game')
+ if(requested!==null){
+  const row=rows.find(r=>r.id===requested&&hubUrl(r.id)!=='/library')
+  if(!row)return waiting?<p role="status">Loading game…</p>:<section className={box}>Game unavailable in this library. <button className={btn} onClick={()=>route({})}>Back to Library</button></section>
+  const id=row.id
+  return <Suspense fallback={<p role="status">Loading Game Hub…</p>}>
+   {(error||launches.error)&&<p role="alert">{error||launches.error}</p>}
+   <GameHub key={id} uid={uid} row={row} rig={rig} status={status(row)} image={artwork(row)||row.profiles.find(p=>p.artworkDataUrl)?.artworkDataUrl||info(row)?.coverImage}
+    checked={scan?.registered} service={launches} device={device} store={store} prefs={prefs} save={save} blocked={blocked}
+    favorite={()=>change(row,{favorite:!item(row).favorite})} back={add=>{open(id);route({});if(add)show('Add')}}
+    art={clear=>void run('Artwork',async()=>{
+     const k=key(uid,true)+'.art.'+id
+     if(clear){localStorage.removeItem(k);paint({});return}
+     const img=await studio.pickRigGameArtwork()
+     if(img&&/^data:image\/(png|jpeg|webp);base64,/i.test(img)&&img.length<=3000000){localStorage.setItem(k,img);paint({[id]:img})}
+    })}/>
+  </Suspense>
+ }
  const options=[...catalog,...rows.filter(r=>!info(r))]
  return <main className="space-y-5 pb-12 text-ink">
  <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-accent-soft">APX · Collection</p><h1 className="text-3xl font-semibold">Game Library</h1></div>
@@ -164,7 +188,7 @@ export function Workspace({uid}:{uid:string}){
  <button className={btn} disabled={!label(group)||prefs.groups.some(x=>x.name===group.trim())} onClick={()=>{save({...prefs,groups:prefs.groups.map(x=>x===g?{...g,name:group.trim()}:x)});limit('All');rename('')}}>Rename to input</button>
  <button disabled={!i} className={btn} onClick={()=>{const groups=[...prefs.groups];groups.splice(i,1);groups.splice(i-1,0,g);save({...prefs,groups})}}>Move up</button>
  <button className={btn} onClick={()=>{save({...prefs,groups:prefs.groups.filter(x=>x!==g)});limit('All')}}>Delete collection</button></div>)}</section>}
- {hero&&<section className={box+' overflow-hidden border-l-4 border-l-accent'}>{(artwork(hero)||info(hero)?.coverImage)&&<img alt="" loading="lazy" className="float-right ml-4 hidden h-40 w-28 rounded-xl object-cover sm:block" src={artwork(hero)||info(hero)?.coverImage}/>}<p className="text-xs uppercase tracking-widest text-accent-soft">{hero.id===v.featured?'Featured':'Selected game'}</p><h2 className="text-2xl font-semibold">{hero.name}</h2>
+ {hero&&<section className={box+' overflow-hidden border-l-4 border-l-accent'}>{(artwork(hero)||info(hero)?.coverImage)&&<img alt="" loading="lazy" className="float-right ml-4 hidden h-40 w-28 rounded-xl object-cover sm:block" src={artwork(hero)||info(hero)?.coverImage}/>}<p className="text-xs uppercase tracking-widest text-accent-soft">{hero.id===v.featured?'Featured':'Selected game'}</p><h2 className="text-2xl font-semibold">{hero.name}</h2><button className={btn} onClick={()=>enter(hero.id)}>Open Game Hub</button>
  <Play key={hero.id} row={hero} uid={uid} service={launches} details checked={scan?.registered} rediscover={action('Quick')}/>
  <p>{status(hero)} · {hero.profiles.length} Rig profiles {selected.includes(hero.id)&&' · On your profile'} {info(hero)?.publisher&&' · '+info(hero)?.publisher}</p>
  <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>view({featured:hero.id})}>Feature game</button>
@@ -182,7 +206,7 @@ export function Workspace({uid}:{uid:string}){
  <button className={btn} disabled={!!busy||blocked} onClick={()=>void run('Studio',async()=>media((await studio.getSnapshot()).recordings.filter(f=>f.status==='ready')))}>Load local recordings</button>
  {!!files.length&&<><p>{linked.filter(f=>!f.replayOfSessionId).length} recordings · {linked.filter(f=>f.replayOfSessionId).length} replay clips</p><label><input type="checkbox" checked={only} onChange={e=>restrict(e.target.checked)}/> Only this game</label>
  <div className="max-h-60 overflow-auto">{(only?linked:files).map(f=><p key={f.id}>{f.name} <button className={btn} onClick={()=>store({...device,media:{...device.media,[f.id]:mediaGame(f,device)===hero.id?'none':hero.id}})}>{mediaGame(f,device)===hero.id?'Unlink':'Link to '+hero.name}</button></p>)}</div></>}</details>}</section>}
- {!!recent.length&&<div className="flex flex-wrap items-center gap-2">Recently played {recent.slice(0,4).map(r=><button key={r.id} className={btn} onClick={()=>open(r.id)}>{r.name}</button>)}</div>}
+ {!!recent.length&&<div className="flex flex-wrap items-center gap-2">Recently played {recent.slice(0,4).map(r=><button key={r.id} className={btn} onClick={()=>enter(r.id)}>{r.name}</button>)}</div>}
  <div className="flex flex-wrap gap-2"><input className={field+' max-w-xs'} placeholder="Search games and tags" aria-label="Search games" value={query} onChange={e=>{search(e.target.value);go(0)}}/>
  <select className={field+' max-w-xs'} aria-label="Filter" value={filter} onChange={e=>{limit(e.target.value);go(0)}}>{['All','Favorites','Installed','Uninstalled / unknown','Profile','Hidden',...prefs.groups.map(g=>'#'+g.name)].map(f=><option key={f}>{f}</option>)}</select>
  <select className={field+' max-w-xs'} aria-label="Sort" value={v.sort} onChange={e=>view({sort:e.target.value})}>{['Title','Recent','Added','Favorites'].map(x=><option key={x}>{x}</option>)}</select>
@@ -190,7 +214,7 @@ export function Workspace({uid}:{uid:string}){
  {!filtered.length&&<p className={box}>{rows.length?'No matching games. Try another filter.':'Your library is empty. Add a game or scan a selected location.'}</p>}
  <div className={'grid '+(v.layout==='Grid'?'grid-cols-[repeat(auto-fit,minmax(min(100%,210px),1fr))] ':'')+(v.density==='Dense'?'gap-2':'gap-5')}>
  {filtered.slice(page*32,page*32+32).map(r=>{
- return <GameTile key={r.id} row={r} view={v} art={artwork(r)} status={status(r)} favorite={!!item(r).favorite} toggle={()=>change(r,{favorite:!item(r).favorite})} open={()=>open(r.id)}><Play row={r} uid={uid} service={launches} checked={scan?.registered}/></GameTile>
+ return <GameTile key={r.id} row={r} view={v} art={artwork(r)} status={status(r)} favorite={!!item(r).favorite} toggle={()=>change(r,{favorite:!item(r).favorite})} open={()=>enter(r.id)}><Play row={r} uid={uid} service={launches} checked={scan?.registered}/></GameTile>
  })}</div>
  {page>0&&<button className={btn} onClick={()=>go(page-1)}>Previous</button>} {filtered.length>(page+1)*32&&<button className={btn} onClick={()=>go(page+1)}>Next</button>}
  </main>
