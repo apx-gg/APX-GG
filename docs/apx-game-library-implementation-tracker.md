@@ -7,3 +7,7 @@ Local implementation and automated validation complete. Shared Rig discovery, ca
 Steam returned three present folders. Additional physical launcher, protected-workload and authenticated integration checks remain open. [Evidence and limits](apx-game-library-foundation.md).
 
 LIB-002 has not begun. No game launching or deployment.
+
+## APX-LIB-002 · Game launching and execution
+
+Implemented locally with Steam and confirmed standalone Windows adapters, native confirmation, installation choice, bounded Rig lifecycle monitoring and local activity history. 417/417 tests, both type-checks, both builds and isolated UI tests passed. Read-only Windows preflight verified the running Steam client and protocol registration. No real game launched. Physical gameplay, client transitions and protected-workload validation remain outstanding. [Report and supervised procedure](apx-game-library-launching.md). LIB-003 has not started.

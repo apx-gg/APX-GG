@@ -1,3 +1,4 @@
+import {Play,useActivity,confirmedTime} from '../library/Play.tsx'
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {Gamepad2,Star} from 'lucide-react'
@@ -18,7 +19,7 @@ const box='rounded-2xl border border-white/10 bg-[#19191d] p-4 space-y-3'
 const studio=desktop.studio
 const date=(n:number)=>new Date(n).toLocaleString()
 const info=(row:Row)=>catalog.find(g=>g.id===row.id)
-function GameTile({row,view,status,art,favorite,open,toggle}:{row:Row;view:Preferences['view'];status:string;art?:string;favorite:boolean;open:()=>void;toggle:()=>void}){
+function GameTile({row,view,status,art,favorite,open,toggle,children}:{children:React.ReactNode;row:Row;view:Preferences['view'];status:string;art?:string;favorite:boolean;open:()=>void;toggle:()=>void}){
  const image=art||row.profiles.find(x=>x.artworkDataUrl)?.artworkDataUrl||info(row)?.coverImage
  const list=view.layout==='List'
  return <article className="relative overflow-hidden rounded-xl border border-line bg-card hover:border-accent/60">
@@ -27,7 +28,7 @@ function GameTile({row,view,status,art,favorite,open,toggle}:{row:Row;view:Prefe
  {image?<img className="h-full min-h-0 w-full object-cover" loading="lazy" src={image} alt=""/>:<Gamepad2 size={36} className="text-accent"/>}</div>
  <div className="space-y-1 p-3 pr-11"><strong className="block break-words">{row.name}</strong><span className="block text-xs text-muted">{status}</span>
  {view.info&&<span className="block text-xs text-muted">{[...new Set(row.profiles.flatMap(x=>x.launcherAssociations?.map(a=>a.launcher)??[]))].join(' · ')} {row.profiles.length?' · Rig':''} {info(row)?.intel?' · Intel sources':''} {row.played?' · Played '+date(row.played):''}</span>}</div></button>
- <button className="absolute right-2 top-2 rounded-full bg-black/80 p-2 text-accent-soft" aria-label={'Favorite '+row.name} aria-pressed={favorite} onClick={toggle}><Star size={17} fill={favorite?'currentColor':'none'}/></button></article>
+ <button className="absolute right-2 top-2 rounded-full bg-black/80 p-2 text-accent-soft" aria-label={'Favorite '+row.name} aria-pressed={favorite} onClick={toggle}><Star size={17} fill={favorite?'currentColor':'none'}/></button>{children}</article>
 }
 export default function LibraryPage(){
  const {user}=useAuth()
@@ -35,6 +36,7 @@ export default function LibraryPage(){
 }
 export function Workspace({uid}:{uid:string}){
  const policy=useResourcePolicy()
+ const launches=useActivity()
  const [error,warn]=useState(''),[message,say]=useState(''),[busy,work]=useState(''),[panel,show]=useState('')
  const [prefs,set]=useState(()=>{try{return readPrefs(localStorage.getItem(key(uid)))}catch{return readPrefs(null)}})
  const [device,local]=useState(()=>{try{return readDevice(localStorage.getItem(key(uid,true)))}catch{return readDevice(null)}})
@@ -55,6 +57,7 @@ export function Workspace({uid}:{uid:string}){
  },[uid])
  const profiles=rig?.settings.rigGameProfiles??[],v=prefs.view
  const rows=library(catalog,profiles,prefs,device,selected,rig?.gameBoost?.sessions??[])
+ for(const row of rows)row.played=confirmedTime(row,launches.history)
  const item=(r:Row):Entry=>prefs.items[r.id]??{name:r.name,added:0}
  function save(p:Preferences){
   try{const next=readPrefs(JSON.stringify(p));localStorage.setItem(key(uid),JSON.stringify(next));set(next)}
@@ -102,6 +105,7 @@ export function Workspace({uid}:{uid:string}){
   const known=catalog.find(x=>x.id===binding)??rows.find(x=>x.id===binding)
   const profile=register(current,known?.name??name,exe,prior)
   const id=known?.id??identify(catalog,name,current.launchers)??rows.find(r=>normalize(r.name)===normalize(name))?.id??profile.id
+  profile.libraryGameId=id
   const settings=await studio.updateSettings({rigGameProfiles:[...prior,profile]})
   if(!settings.rigGameProfiles.some(p=>p.id===profile.id))throw Error()
   update({...fresh,settings})
@@ -130,7 +134,7 @@ export function Workspace({uid}:{uid:string}){
  <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-accent-soft">APX · Collection</p><h1 className="text-3xl font-semibold">Game Library</h1></div>
  <div className="flex flex-wrap gap-2">{['Collections','Customize','Add'].map(m=><button key={m} className={m==='Add'?primary:btn} aria-expanded={panel===m} onClick={()=>show(panel===m?'':m)}>{m==='Add'?'Add Game':m}</button>)}
  {desktop.isAvailable&&<button disabled={!!busy||blocked} className={btn} onClick={action('Quick')}>Scan for Games</button>}</div></header>
- {error&&<p role="alert">{error}</p>}<div role="status">{busy} {message} {blocked&&'Discovery paused by resource policy.'}</div>
+ {launches.error&&<p role="alert">{launches.error}</p>}{error&&<p role="alert">{error}</p>}<div role="status">{busy} {message} {blocked&&'Discovery paused by resource policy.'}</div>
  {busy==='Deep'&&<button className={btn} onClick={()=>void studio.cancelRigGameDeepScan()}>Cancel scan</button>}
  {panel==='Add'&&<section className={box}><h2>Add to library</h2>
  <select aria-label="Catalog game" className={field} value="" onChange={e=>{const g=catalog.find(x=>x.id===e.target.value);if(g){change(g,{hidden:false});open(g.id)}}}><option value="">Choose a game without registering an installation</option>{catalog.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</select>
@@ -161,6 +165,7 @@ export function Workspace({uid}:{uid:string}){
  <button disabled={!i} className={btn} onClick={()=>{const groups=[...prefs.groups];groups.splice(i,1);groups.splice(i-1,0,g);save({...prefs,groups})}}>Move up</button>
  <button className={btn} onClick={()=>{save({...prefs,groups:prefs.groups.filter(x=>x!==g)});limit('All')}}>Delete collection</button></div>)}</section>}
  {hero&&<section className={box+' overflow-hidden border-l-4 border-l-accent'}>{(artwork(hero)||info(hero)?.coverImage)&&<img alt="" loading="lazy" className="float-right ml-4 hidden h-40 w-28 rounded-xl object-cover sm:block" src={artwork(hero)||info(hero)?.coverImage}/>}<p className="text-xs uppercase tracking-widest text-accent-soft">{hero.id===v.featured?'Featured':'Selected game'}</p><h2 className="text-2xl font-semibold">{hero.name}</h2>
+ <Play key={hero.id} row={hero} uid={uid} service={launches} details checked={scan?.registered} rediscover={action('Quick')}/>
  <p>{status(hero)} · {hero.profiles.length} Rig profiles {selected.includes(hero.id)&&' · On your profile'} {info(hero)?.publisher&&' · '+info(hero)?.publisher}</p>
  <div className="flex flex-wrap gap-2"><button className={btn} onClick={()=>view({featured:hero.id})}>Feature game</button>
  <button className={btn} onClick={()=>{change(hero,{hidden:!item(hero).hidden});open('')}}>{item(hero).hidden?'Unhide':'Hide'}</button>
@@ -185,7 +190,7 @@ export function Workspace({uid}:{uid:string}){
  {!filtered.length&&<p className={box}>{rows.length?'No matching games. Try another filter.':'Your library is empty. Add a game or scan a selected location.'}</p>}
  <div className={'grid '+(v.layout==='Grid'?'grid-cols-[repeat(auto-fit,minmax(min(100%,210px),1fr))] ':'')+(v.density==='Dense'?'gap-2':'gap-5')}>
  {filtered.slice(page*32,page*32+32).map(r=>{
- return <GameTile key={r.id} row={r} view={v} art={artwork(r)} status={status(r)} favorite={!!item(r).favorite} toggle={()=>change(r,{favorite:!item(r).favorite})} open={()=>open(r.id)}/>
+ return <GameTile key={r.id} row={r} view={v} art={artwork(r)} status={status(r)} favorite={!!item(r).favorite} toggle={()=>change(r,{favorite:!item(r).favorite})} open={()=>open(r.id)}><Play row={r} uid={uid} service={launches} checked={scan?.registered}/></GameTile>
  })}</div>
  {page>0&&<button className={btn} onClick={()=>go(page-1)}>Previous</button>} {filtered.length>(page+1)*32&&<button className={btn} onClick={()=>go(page+1)}>Next</button>}
  </main>

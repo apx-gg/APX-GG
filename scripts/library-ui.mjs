@@ -11,7 +11,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:`
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[]})
  let settings={rigGameProfiles:[]}
- export const desktopBridge={isAvailable:true,studio:{getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
+ export const desktopBridge={isAvailable:true,studio:{onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
  pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async()=>({registered:{},games:[],adapters:[]})}}`}))
  }}],stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -41,6 +41,8 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await click('Add Game');await click('Choose executable');await click('Confirm identity and register in My Rig')
  check(find('Favorite Test'),'manual registration')
  await click('Scan for Games')
+ await click('Play Test')
+ check(window.played&&document.body.innerText.includes('Awaiting game')&&find('Play Test').disabled,'pending launch')
  root.unmount();check(window.cleaned,'cleanup')
  document.title='PASS library interactions'
  }

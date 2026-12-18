@@ -77,6 +77,12 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   }),
   studio: Object.freeze({
     getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    launchGame: (command:import('../src/library/launch.ts').LaunchRequest)=>ipcRenderer.invoke('library:request',command),
+    onGameActivity: (cb:(history:import('../src/library/launch.ts').Activity[])=>void)=>{
+      const listener=(_event:Electron.IpcRendererEvent,history:import('../src/library/launch.ts').Activity[])=>cb(history)
+      ipcRenderer.on('library:activity',listener)
+      return ()=>ipcRenderer.removeListener('library:activity',listener)
+    },
     getRigInstalledGames: () => ipcRenderer.invoke('studio:rig-installed-games') as Promise<import('../src/rig/installedGames.js').RigGameDiscoveryResult>,
     deepScanRigGameFolder: () => ipcRenderer.invoke('studio:rig-game-deep-scan') as Promise<import('../src/rig/installedGames.js').InstalledRigGame[]>,
     cancelRigGameDeepScan: () => ipcRenderer.invoke('studio:rig-game-deep-scan-cancel') as Promise<void>,

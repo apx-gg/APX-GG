@@ -4,7 +4,7 @@ import type {InstalledRigGame} from '../rig/installedGames.ts'
 import type {StudioRecordingFile} from '../studio/types.ts'
 export type Title={id:string;name:string;shortName?:string;coverImage?:string;genre?:string}
 const extra:Title[]=[{id:'marvel_rivals',name:'Marvel Rivals'},{id:'battlefield',name:'Battlefield'},{id:'minecraft',name:'Minecraft'}]
-const steam:Record<string,string>={siege:'359550',cs2:'730',call_of_duty:'1938090',apex:'1172470',overwatch2:'2357570',marvel_rivals:'2767030',dota2:'570',pubg:'578080'}
+export const steam:Record<string,string>={siege:'359550',cs2:'730',call_of_duty:'1938090',apex:'1172470',overwatch2:'2357570',marvel_rivals:'2767030',dota2:'570',pubg:'578080'}
 const details:Record<string,string[]>={
  siege:['Ubisoft','Ubisoft Montreal','Rainbow Six Siege','R6 Siege',"Tom Clancy's Rainbow Six Siege","Tom Clancy's Rainbow Six Siege X"],
  cs2:['Valve','Valve','CS2'],dota2:['Valve','Valve','Dota 2'],valorant:['Riot Games','Riot Games'],league_of_legends:['Riot Games','Riot Games','LoL'],
@@ -45,7 +45,6 @@ export const defaults={layout:'Grid',size:'Standard',density:'Roomy',sort:'Title
 export type Preferences={items:Record<string,Entry>;groups:Group[];view:typeof defaults}
 export type Device={bindings:Record<string,string>;media:Record<string,string>;verified:Record<string,number>;methods:Record<string,string>}
 export type Sync={owner:string;preferences:Preferences}
-export type FutureLaunch={kind:'launcher'|'windows-app'|'standalone';installationId:string;enabled:false}
 export const key=(owner:string,device=false)=>'apx.library.v1.'+(device?'device.':'account.')+owner
 const safe=(v:unknown):v is string=>typeof v==='string'&&/^[a-z0-9][a-z0-9_-]{0,100}$/i.test(v)&&!Object.hasOwn(Object.prototype,v)
 export function readPrefs(raw:string|null):Preferences{
@@ -80,7 +79,7 @@ export function library(c:Catalog,profiles:RigGameProfile[],p:Preferences,d:Devi
   const previous=[...rows.values()].find(r=>r.profiles.some(p=>normalize(p.name)===normalize(profile.name)&&!p.launcherAssociations?.length))
   const link=profile.launcherAssociations?.[0]
   const fallback=link?installationIdentity(link.launcher,link.id):previous?.id??profile.id
-  const id=d.bindings[profile.id]??identify(c,profile.name,profile.launcherAssociations)??fallback
+  const id=d.bindings[profile.id]??profile.libraryGameId??identify(c,profile.name,profile.launcherAssociations)??fallback
   const row=add(id,profile.name)
   row.profiles.push(profile)
   for(const s of history)if(s.profileId===profile.id&&s.endedAt&&s.endedAt<=Date.now())row.played=Math.max(row.played,s.endedAt)

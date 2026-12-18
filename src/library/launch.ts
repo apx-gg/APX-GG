@@ -1,0 +1,31 @@
+import type {RigGameProfile} from '../rig/gameProfiles.ts'
+import {locationKey} from './registry.ts'
+export type Phase='Ready'|'Unavailable'|'Validating'|'Launch requested'|'Launcher starting'|'Awaiting game'|'Running'|'Already running'|'Exited'|'Failed'|'Timed out'|'Cancelled'|'Status unknown'
+export type Activity={profile:string;installation:string;game:string;state:Phase;reason:string;requested:number|null;started:number|null;exited:number|null;observed:number}
+export type LaunchRequest={action:'play'|'cancel'|'client';profile:string;installation:string}|{action:'status'}|{action:'observe'}
+export const active=(s:Phase)=>['Validating','Launch requested','Launcher starting','Awaiting game'].includes(s)
+export const running=(s:Phase)=>s==='Running'||s==='Already running'
+export function request(input:unknown):LaunchRequest{
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid request')
+ const {action,profile,installation}=input as Record<string,unknown>
+ if((action==='status'||action==='observe')&&Object.keys(input).length===1)return {action}
+ if(Object.keys(input).length!==3||!['play','cancel','client'].includes(String(action))||typeof action!=='string'||
+ typeof profile!=='string'||!/^[a-z0-9][a-z0-9-]{2,99}$/.test(profile)||
+ typeof installation!=='string'||!/^install-[a-f0-9]{8}-[a-f0-9]{8}$/.test(installation))throw Error('Invalid request')
+ return {action:action as 'play'|'cancel'|'client',profile,installation}
+}
+export function adapter(p:RigGameProfile){
+ const ids=p.launcherAssociations??[]
+ if(!p.primaryExecutablePath||!p.installationDirectory)return 'unavailable'
+ if(!ids.length)return 'standalone'
+ return ids.length===1&&ids[0].launcher==='steam'&&steamUri(ids[0].id)?'steam':'unavailable'
+}
+export function steamUri(id:string){
+ return typeof id==='string'&&/^[1-9]\d{0,9}$/.test(id)&&Number(id)<4294967295?'steam://run/'+id:null
+}
+export function preferred(profiles:RigGameProfile[],id?:string){
+ return id?profiles.find(p=>locationKey(p)===id):profiles.length===1?profiles[0]:undefined
+}
+export function activityFor(events:Activity[],p:RigGameProfile){
+ return events.find(e=>e.profile===p.id&&e.installation===locationKey(p))
+}

@@ -69,6 +69,8 @@ type DesktopWindow = Window & {
     }
     studio: {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      launchGame:(command:import('../library/launch.ts').LaunchRequest)=>Promise<import('../library/launch.ts').Activity[]>
+      onGameActivity:(cb:(history:import('../library/launch.ts').Activity[])=>void)=>()=>void
       getRigInstalledGames: () => Promise<import('../rig/installedGames.ts').RigGameDiscoveryResult>
       deepScanRigGameFolder: () => Promise<import('../rig/installedGames.ts').InstalledRigGame[]>
       cancelRigGameDeepScan: () => Promise<void>
@@ -259,6 +261,8 @@ export const desktopBridge = {
       pendingRig=task
       return task
     },
+    launchGame(command:import('../library/launch.ts').LaunchRequest){return requireStudioDesktop().launchGame(command)},
+    onGameActivity(cb:(history:import('../library/launch.ts').Activity[])=>void){return requireStudioDesktop().onGameActivity(cb)},
     getRigInstalledGames() { return requireStudioDesktop().getRigInstalledGames() },
     deepScanRigGameFolder() { return requireStudioDesktop().deepScanRigGameFolder() },
     cancelRigGameDeepScan() { return requireStudioDesktop().cancelRigGameDeepScan() },

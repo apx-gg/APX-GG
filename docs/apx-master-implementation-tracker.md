@@ -442,3 +442,7 @@ Saved locally on 2026-12-17. Added opt-in job orchestration, source health, staf
 ## APX-LIB-001 · Unified Game Library and Discovery
 
 Local checkpoint based on 20f7e74. Added Game Library under Discover using Rig discovery and preserved profile IDs. 408/408 tests, desktop and handler checks, frontend and Electron builds and interactive fixture checks passed. A physical scan found three Steam folders. Wider launcher coverage and live workload checks remain open. [Library tracker](apx-game-library-implementation-tracker.md) · [Validation report](apx-game-library-foundation.md). No launch or release.
+
+## APX-LIB-002 · Game launching and execution
+
+Implemented locally with Steam and confirmed standalone Windows adapters, native confirmation, installation choice, bounded Rig lifecycle monitoring and local activity history. 417/417 tests, both type-checks, both builds and isolated UI tests passed. Read-only Windows preflight verified the running Steam client and protocol registration. No real game launched. Physical gameplay, client transitions and protected-workload validation remain outstanding. [Report and supervised procedure](apx-game-library-launching.md). LIB-003 has not started.

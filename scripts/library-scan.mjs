@@ -1,7 +1,7 @@
 import {build} from 'esbuild'
 const bundle=await build({entryPoints:['electron/studio/RigGameDiscovery.ts'],platform:'node',format:'esm',bundle:true,write:false})
 export const {RigGameDiscovery}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
-if(process.argv.includes('--physical')){
+if(process.argv[1]?.endsWith('library-scan.mjs')&&process.argv.includes('--physical')){
  const start=performance.now(),cpu=process.cpuUsage(),rss=process.memoryUsage().rss
  const r=await new RigGameDiscovery().quickScan()
  const interval=process.cpuUsage(cpu)

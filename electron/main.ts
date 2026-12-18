@@ -1,3 +1,6 @@
+import {GameLaunch} from './GameLaunch.ts'
+import {validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
+import {rename} from 'node:fs/promises'
 import {readRigArtwork} from './studio/RigArtwork.ts'
 import {RigDrivers} from './studio/RigDrivers.ts'
 import {eligibleMemory} from '../src/rig/drivers.ts'
@@ -62,6 +65,53 @@ const studioManager = new StudioManager(() => mainWindow)
 const studioNativeRecording = new StudioNativeRecording()
 const rigProcessMonitor = new RigProcessMonitor()
 const rigGameDiscovery = new RigGameDiscovery()
+const launchLog=path.join(app.getPath('userData'),'library-activity-v1.json')
+let auditTail=Promise.resolve()
+async function steamHandler(){
+ try{return (await app.getApplicationInfoForProtocol('steam://')).path}
+ catch{throw new LaunchError('Steam handler missing. Install or repair Steam.')}
+}
+const launchService=new GameLaunch({
+ monitor:rigProcessMonitor,now:Date.now,
+ visible:()=>!!mainWindow?.isFocused()&&!mainWindow.isMinimized(),
+ validate:p=>validateGame(p,async()=>{
+  const settings=await studioManager.deviceSettings()
+  if(!settings.rigGameDiscovery.enabledLaunchers.includes('steam'))throw new LaunchError('Enable Steam discovery in My Rig before launching.')
+  return (await rigGameDiscovery.quickScan(process.platform,process.env,['steam'])).games
+ },steamHandler),
+ openSteam:async()=>{
+  const win=mainWindow
+  if(!win?.isFocused())return
+  const answer=await dialog.showMessageBox(win,{message:'Open the Steam client without launching a game?',buttons:['Cancel','Open Steam'],defaultId:0,cancelId:0})
+  if(answer.response!==1)return
+  const file=await steamHandler()
+  await steamClient(file)
+  if(!win.isDestroyed()&&win.isFocused())await invokeGame({file,hash:'',uri:null})
+ },
+ confirm:async(p,plan)=>{
+  const win=mainWindow
+  if(!win||!win.isFocused())return false
+  if(!plan.uri){
+   const pick=await dialog.showOpenDialog(win,{title:'Confirm standalone game file · select the registered executable again',defaultPath:path.dirname(plan.file),properties:['openFile'],filters:[{name:'Game executable',extensions:['exe']}]})
+   if(pick.canceled)return false
+   if(!same(pick.filePaths[0]??'',plan.file))throw new LaunchError('Selected file differs from registration. Update the profile in My Rig.')
+  }
+  if(win.isDestroyed())return false
+  const result=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel','Play'],defaultId:0,cancelId:0,
+   message:plan.uri?'Request game startup through Steam?':'Start this trusted standalone executable?',
+   detail:plan.uri?plan.uri+'\n'+p.primaryExecutablePath+'\nSteam controls updates, sign-in and ownership.':plan.file+'\nSHA-256 '+plan.hash+'\nOnly confirm a standalone game you trust. No arguments will be supplied.'})
+  return result.response===1
+ },
+ invoke:invokeGame,
+ publish:history=>{
+  if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('library:activity',history)
+  auditTail=auditTail.then(async()=>{
+   const tmp=launchLog+'.tmp'
+   await writeFile(tmp,JSON.stringify(history),{mode:0o600})
+   await rename(tmp,launchLog)
+  }).catch(()=>console.warn('Library activity could not be saved.'))
+ }
+})
 const rigOptimizationService = new RigOptimizationService(app.getPath('userData'), () => studioManager.scanSystemConfiguration(), process.platform)
 import {RigCenter} from './studio/RigCenter.ts'
 import {RigTuning} from './studio/RigTuning.ts'
@@ -922,6 +972,11 @@ function registerStudioIpc() {
     if (typeof profileId !== 'string' || profileId.length > 120) throw new TypeError('Invalid game profile.')
     return rigGameBoost.stop(profileId)
   })
+  ipcMain.handle('library:request',(event,...args:unknown[])=>{
+    requireMain(event)
+    if(args.length!==1)throw Error('Invalid library request')
+    return launchService.handle(args[0])
+  })
   ipcMain.handle('studio:rig-installed-games', async event => {
     requireMain(event)
     const settings=await studioManager.deviceSettings()
@@ -1165,6 +1220,7 @@ function registerStudioIpc() {
       throw new Error('Stop the native recording before changing native recording settings.')
     }
     const settings = await studioManager.updateSettings(value)
+    if(value&&typeof value==='object'&&'rigGameProfiles' in value)launchService.configure(settings.rigGameProfiles)
     if (value && typeof value === 'object' && ['rigGameProfiles','rigGuard','rigPerformanceTarget','rigPerformanceDisplayId'].some(key => key in value)) rigGameBoost.setProfiles(settings.rigGameProfiles,settings.rigPerformanceTarget,settings.rigPerformanceDisplayId,settings.rigGuard)
     return settings
   })
@@ -1310,6 +1366,7 @@ function createWindow() {
 
   void overlayManager.initialize(mainWindow)
   mainWindow.on('closed', () => {
+    launchService.suspend()
     rigProcessMonitor.stop()
     studioNativeRecording.cancelCalibration()
     compatibilityHighlightAvailable = false
@@ -1377,6 +1434,8 @@ app.whenReady().then(async () => {
   const rigSnapshot={settings:await studioManager.deviceSettings()}
   recovery=false
   resources.stage('Recovery','Dormant')
+  launchService.configure(rigSnapshot.settings.rigGameProfiles)
+  try{if((await lstat(launchLog)).size<250000)launchService.restore(JSON.parse(await readFile(launchLog,'utf8')))}catch{/* First use or unreadable local history */}
   rigGameBoost.setProfiles(rigSnapshot.settings.rigGameProfiles,rigSnapshot.settings.rigPerformanceTarget,rigSnapshot.settings.rigPerformanceDisplayId,rigSnapshot.settings.rigGuard)
   await createSplash()
   createWindow()
@@ -1390,12 +1449,13 @@ app.whenReady().then(async () => {
 
 let completingQuit = false
 app.on('before-quit', event => {
+  launchService.dispose()
   if (!completingQuit) {
     event.preventDefault()
     completingQuit = true
     recovery=true
     clearInterval(ticker)
-    void Promise.all([stability.stop(),rigLab.cancel()]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
+    void Promise.all([stability.stop(),rigLab.cancel(),auditTail]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
     return
   }
   updateService.stop()

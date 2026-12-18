@@ -6,6 +6,7 @@ import type { RigProcessInfo } from './processes.ts'
 export type RigGamePreset = 'competitive' | 'balanced' | 'quality' | 'creator' | 'custom'
 export type RigGameProfile = {
   id: string
+  libraryGameId?: string
   name: string
   executableNames: string[]
   installationDirectory?: string
@@ -53,7 +54,7 @@ export function normalizeRigGameProfiles(value: unknown): RigGameProfile[] {
     const artworkDataUrl=typeof raw.artworkDataUrl==='string'&&raw.artworkDataUrl.length<=3_000_000&&/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(raw.artworkDataUrl)?raw.artworkDataUrl:undefined
     seen.add(raw.id)
     const snapshot = conditions(raw.conditions)
-    profiles.push({ ...(validLimits(raw.guard)?{guard:raw.guard}:{}), ...(validTarget(raw.target)?{target:raw.target}:{}), ...(typeof raw.displayId==='string'&&raw.displayId.length<=200?{displayId:raw.displayId}:{}), ...(installationDirectory?{installationDirectory}:{}),...(primaryExecutablePath?{primaryExecutablePath}:{}),...(associatedExecutablePaths.length?{associatedExecutablePaths}:{}),...(launcherAssociations.length?{launcherAssociations}:{}),...(artworkDataUrl?{artworkDataUrl}:{}), ...(snapshot ? {conditions:snapshot} : {}), id: raw.id, name: raw.name.trim(), executableNames, preset: raw.preset as RigGamePreset,
+    profiles.push({ ...(typeof raw.libraryGameId==='string'&&/^[a-z0-9][a-z0-9_-]{0,100}$/.test(raw.libraryGameId)?{libraryGameId:raw.libraryGameId}:{}), ...(validLimits(raw.guard)?{guard:raw.guard}:{}), ...(validTarget(raw.target)?{target:raw.target}:{}), ...(typeof raw.displayId==='string'&&raw.displayId.length<=200?{displayId:raw.displayId}:{}), ...(installationDirectory?{installationDirectory}:{}),...(primaryExecutablePath?{primaryExecutablePath}:{}),...(associatedExecutablePaths.length?{associatedExecutablePaths}:{}),...(launcherAssociations.length?{launcherAssociations}:{}),...(artworkDataUrl?{artworkDataUrl}:{}), ...(snapshot ? {conditions:snapshot} : {}), id: raw.id, name: raw.name.trim(), executableNames, preset: raw.preset as RigGamePreset,
       performanceGoal: raw.performanceGoal as RigGameProfile['performanceGoal'], ...(raw.allowPlan === false ? { allowPlan: false } : {}), ...(raw.collectFrames === true ? { collectFrames: true } : {}), autoBoostApproved: raw.autoBoostApproved })
   }
   return profiles
