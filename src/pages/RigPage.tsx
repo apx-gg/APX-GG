@@ -1298,7 +1298,7 @@ function RigSettingsDialog({ draft, setDraft, displays, saving, onCancel, onAppl
       if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}
       if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}
     }} className="apx-rig-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="rig-settings-title">
-      <header><div><h2 id="rig-settings-title">My Rig settings</h2><p>Display and monitoring preferences are saved on this device.</p></div><button type="button" className={secondaryButton} onClick={onCancel} aria-label="Close settings">×</button></header>
+      <header><div><h2 id="rig-settings-title">My Rig settings</h2><p>Display and monitoring preferences are saved on this device.</p><Link to="/library">Launch profiles · choose a game and open Game Hub Settings</Link></div><button type="button" className={secondaryButton} onClick={onCancel} aria-label="Close settings">×</button></header>
       <div className="apx-rig-settings-fields">
         <label>Default interface<select className={field} value={draft.rigInterfaceMode} onChange={event => change('rigInterfaceMode', event.target.value as RigInterfaceMode)}><option value="simple">Simple</option><option value="advanced">Advanced</option></select></label>
         <label>Default Advanced layout<select className={field} value={draft.rigAdvancedLayout} onChange={event => change('rigAdvancedLayout', event.target.value as RigAdvancedLayout)}><option value="dashboard">Dashboard</option><option value="live-graphs">Live graphs</option><option value="hybrid">Hybrid</option></select></label>

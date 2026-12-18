@@ -2,7 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir,mkdtemp,writeFile,rm} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
-import {RigGameDiscovery} from '../scripts/library-scan.mjs'
+import {windows,RigGameDiscovery} from './discovery-fixture.mjs'
+import {tmpdir} from 'node:os'
 import {registry,identify,locationKey,installationState,library,readPrefs,readDevice,key,register,candidate,validExe,mediaGame} from '../src/library/registry.ts'
 const c=registry([{id:'siege',name:'Rainbow Six Siege X'},{id:'cs2',name:'Counter-Strike 2'}])
 const file={name:'Game',path:'C:\\Games\\Siege\\Game.exe'}
@@ -47,20 +48,20 @@ test('Library · ambiguous Studio events withheld, explicit association preserve
  d.media.record='cs2'
  assert.equal(mediaGame(f,d),'cs2')
 })
-test('Library · synthetic selected roots, distinct candidates, pause, cancellation and lock cleanup',{skip:process.platform!=='win32'},async t=>{
+test('Library · synthetic selected roots, distinct candidates, pause, cancellation and lock cleanup',async t=>{
  await mkdir('build',{recursive:true})
- const root=await mkdtemp(resolve('build/lib-check-'))
+ const root=await mkdtemp(resolve(tmpdir(),'apx-lib-check-'))
  t.after(()=>rm(root,{recursive:true,force:true}))
  for(const name of ['One','Two']){
   await mkdir(join(root,name))
   for(const file of ['UnityPlayer.dll','Example.exe'])await writeFile(join(root,name,file),'fixture')
  }
  const s=new RigGameDiscovery()
- const task=s.deepScan(root,p=>{if(p.paused)s.cancelDeepScan()},{shouldPause:()=>true})
+ const task=s.deepScan(windows(root),p=>{if(p.paused)s.cancelDeepScan()},{shouldPause:()=>true})
  await assert.rejects(s.quickScan())
  assert.deepEqual(await task,[])
  assert.equal(s.scanning,false)
- const hits=await s.deepScan(root)
+ const hits=await s.deepScan(windows(root))
  assert.equal(hits.length,2);assert.notEqual(hits[0].id,hits[1].id)
  assert.ok(hits.every(g=>g.requiresConfirmation))
  assert.equal(s.scanning,false)
@@ -72,13 +73,13 @@ test('Library · missing and moved files never inherit present status',()=>{
  assert.equal(installationState(profile,d,{[profile.id]:false}),'missing')
  assert.equal(installationState({...profile,primaryExecutablePath:'D:\\New.exe'},d),'unknown')
 })
-test('Library · synthetic Steam metadata validates manifest, folder and app id',{skip:process.platform!=='win32'},async t=>{
- const root=await mkdtemp(resolve('build/lib-steam-'))
+test('Library · synthetic Steam metadata validates manifest, folder and app id',async t=>{
+ const root=await mkdtemp(resolve(tmpdir(),'apx-lib-steam-'))
  t.after(()=>rm(root,{recursive:true,force:true}))
  const apps=join(root,'Steam','steamapps')
  await mkdir(join(apps,'common','Example'),{recursive:true})
  for(const id of [730,731])await writeFile(join(apps,'appmanifest_'+id+'.acf'),'"appid" "730" "name" "Example" "installdir" "Example"')
- const r=await new RigGameDiscovery().quickScan('win32',{ProgramFiles:root},['steam'])
+ const r=await new RigGameDiscovery().quickScan('win32',{ProgramFiles:windows(root)},['steam'])
  assert.equal(r.games.length,1)
  assert.equal(r.games[0].installVerified,true)
  assert.equal(identify(c,r.games[0].name,r.games[0].launchers),'cs2')

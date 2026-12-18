@@ -134,7 +134,9 @@ test('eligibility hysteresis resets on missing data and bounded state transition
   assert.equal(history.length,48)
 })
 
-test('main service journals consent, refuses overlapping writes, verifies, restores and revokes across modes',async()=>{
+test('main service journals consent, refuses overlapping writes, verifies, restores and revokes across modes',async t=>{
+  // Keep synthetic telemetry fresh across real asynchronous journal writes.
+  t.mock.timers.enable({apis:['Date'],now:Date.now()})
   const {build}=await import('esbuild')
   const {mkdtemp,rm}=await import('node:fs/promises')
   const {join}=await import('node:path')

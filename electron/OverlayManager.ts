@@ -25,6 +25,8 @@ const BASE_WINDOW_HEIGHT = 320
 const shortcutIds = Object.keys(DEFAULT_OVERLAY_SETTINGS.shortcuts) as OverlayShortcutId[]
 
 export class OverlayManager {
+  sessionQuiet=false
+  onPolicyChange?:()=>void
   private mainWindow: BrowserWindow | null = null
   private overlayWindow: BrowserWindow | null = null
   private settings: OverlaySettings = structuredClone(DEFAULT_OVERLAY_SETTINGS)
@@ -143,6 +145,7 @@ export class OverlayManager {
   }
 
   shouldInterrupt(category: OverlayCategory, severity?: OverlayEvent['severity']) {
+    if(this.sessionQuiet&&severity!=='critical'&&['message','friend','community','team'].includes(category))return false
     return !interruptionSuppressed(this.settings.policy, category, { now: Date.now(), recording: this.recording,
       gaming: Boolean(this.game && !this.settings.policy.gamingExceptions?.includes(this.game)), severity })
   }
@@ -307,6 +310,7 @@ export class OverlayManager {
     try { await this.persistSettings(next) }
     catch (error) { shortcutUpdate.rollback(); throw error }
     this.settings = next
+    if(patch.policy)this.onPolicyChange?.()
     for (const key of ['opacity', 'scale', 'positionX', 'positionY'] as const) {
       if (patch[key] === this.layoutDraft[key]) delete this.layoutDraft[key]
     }

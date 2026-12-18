@@ -449,4 +449,8 @@ Implemented locally with Steam and confirmed standalone Windows adapters, native
 
 ## APX-LIB-003 · Individual Game Hubs
 
-Local implementation on 2026-12-18. Eight destinations, shared game-specific reads, contextual return links, reusable cards and four presentation presets. Final 423/423 tests passed after an intermittent existing Rig fixture failure. Desktop and server checks, both builds and isolated interaction tests passed. [Report and physical checklist](apx-game-library-hubs.md). No real games launched. Supervised gameplay, authenticated integrations and protected-workload continuity remain pending. LIB-004 has not started.
+Local implementation on 2026-12-18. Eight destinations, shared game-specific reads, contextual return links, reusable cards and four presentation presets. Final 423/423 tests passed after an intermittent existing Rig fixture failure. Desktop and server checks, both builds and isolated interaction tests passed. [Report and physical checklist](apx-game-library-hubs.md). No real games launched. Supervised gameplay, authenticated integrations and protected-workload continuity remain pending.
+
+## APX-LIB-004 · Personalized launch profiles and session orchestration
+
+Partial local implementation based on 8822017. Named profiles, preview, one-time native authorization, process-confirmed telemetry, overlay and resource leases, supervised Studio capture and recovery indicators. [Scope, evidence and Windows procedure](apx-game-library-launch-profiles.md). Linux regression passed 439/440 with no skips, including all 17 additions. The original Rig archive is missing. The adaptive clock fixture passed 12 repeated runs. Desktop and handler checks, both builds and simulated Electron interactions passed. SSD reconciliation, scoped recurring permissions, remaining integrations and Windows validation remain open. No validation checkpoint or release. LIB-005 has not started.

@@ -122,3 +122,70 @@ test('Launch · client-only action restricted to registered Steam installations 
  await assert.rejects(f.service.handle(client))
  assert.equal(opened,1)
 })
+
+const options={monitor:true,quiet:true,mode:'Balanced',capture:'Off'}
+function controlled(t,extra={}){
+ const values={monitor:'false',quiet:'false',mode:'Unchanged'},journal=[]
+ const controls={read:key=>values[key],set:(key,value)=>values[key]=value,journal:rows=>journal.push(rows)}
+ return {...setup(t,{controls,...extra}),values,journal}
+}
+test('Orchestration · profile consent, exact process, journal before action, two-sample exit',async t=>{
+ const {service,values,sample,journal}=controlled(t)
+ const [a]=await service.handle({...command,options})
+ assert.equal(a.session.stage,'Awaiting game process')
+ assert.equal(values.monitor,'false')
+ sample([{...processRow,startedAt:'2026-01-01T00:01:01Z'}])
+ assert.equal(service.snapshot()[0].session.stage,'Active session')
+ assert.equal(values.monitor,'true')
+ assert.equal(journal[0][0].session.changes[0].verified,undefined)
+ sample([])
+ assert.equal(values.monitor,'true')
+ sample([])
+ assert.equal(values.monitor,'false')
+ assert.equal(service.snapshot()[0].session.stage,'Completed')
+})
+test('Orchestration · declined confirmation, startup timeout and prior processes grant nothing',async t=>{
+ const denied=controlled(t,{confirm:async()=>false})
+ await denied.service.handle({...command,options})
+ assert.equal(denied.count(),0)
+ assert.equal(denied.values.quiet,'false')
+ const old=controlled(t)
+ await old.service.handle({...command,options})
+ old.sample([processRow])
+ assert.equal(old.values.monitor,'false')
+ const late=controlled(t)
+ await late.service.handle({...command,options})
+ late.advance(91000)
+ assert.equal(late.service.snapshot()[0].session.stage,'Failed')
+ assert.equal(late.values.monitor,'false')
+})
+test('Orchestration · external activation requires exact live session, confirmation and matching executable',async t=>{
+ let allow=false
+ const {service,sample,advance,values}=controlled(t,{confirmSession:async()=>allow})
+ await service.handle({action:'status'})
+ sample([processRow])
+ const sessionId=service.snapshot()[0].session.id
+ assert.equal(values.mode,'Unchanged')
+ const activate={...command,action:'activate',sessionId,options}
+ await assert.rejects(service.handle({...activate,sessionId:crypto.randomUUID()}))
+ await service.handle(activate)
+ assert.equal(values.mode,'Unchanged')
+ advance(1200);allow=true
+ await service.handle(activate)
+ assert.equal(values.mode,'Balanced')
+ advance(1200)
+ await service.handle({...command,action:'release',sessionId})
+ assert.equal(values.mode,'Unchanged')
+})
+test('Orchestration · restart strips grants, untrusted stop handles and unknown installations',async t=>{
+ const {service,values}=controlled(t)
+ const interrupted={...command,state:'Running',requested:null,started:null,exited:null,observed:1,
+  session:{id:crypto.randomUUID(),approved:1,capture:{id:'manual',status:'Recording'},changes:[{key:'power'}]}}
+ service.restore([interrupted,{...interrupted,installation:'invalid'}])
+ const rows=service.snapshot()
+ assert.equal(rows.length,1)
+ assert.equal(rows[0].session.stage,'Recovery required')
+ assert.equal(rows[0].session.capture,undefined)
+ assert.equal(rows[0].session.approved,undefined)
+ assert.equal(values.mode,'Unchanged')
+})

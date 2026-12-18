@@ -115,6 +115,7 @@ export class StudioManager {
     this.hardware.systemInfo()
     return this.hardware.history(125)
   }
+  monitoring(owner:string){return this.telemetryOwners.has(owner)}
   monitor(owner:string,on:boolean){this.telemetryOwners.set(owner,on)}
   private rigRelease?:ReturnType<typeof setTimeout>
   shutdownMonitoring(){

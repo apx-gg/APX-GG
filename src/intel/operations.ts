@@ -4,6 +4,10 @@ export class RevisionCache{
  hits=0;misses=0;ttl=60000
  private max:number
  constructor(max=16){this.max=max}
+ cached(scope:string,key:string){
+  const slot=this.slots.get(JSON.stringify([scope,key]))
+  return slot?.ready&&slot.until>Date.now()?slot.promise:undefined
+ }
  get size(){return this.slots.size}
  clear(){
   for(const s of this.slots.values())s.controller.abort()

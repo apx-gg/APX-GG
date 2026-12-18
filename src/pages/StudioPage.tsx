@@ -1,3 +1,4 @@
+import {Link} from "react-router-dom"
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, ShieldAlert } from 'lucide-react'
 import { desktopBridge } from '../platform/desktop.ts'
@@ -186,6 +187,7 @@ function DesktopStudioPage({ active }: { active: boolean }) {
       }}>
         <h2 ref={onboardingHeadingRef} id="studio-onboarding-title" tabIndex={-1} className="text-2xl font-semibold text-ink">Set up APX Studio</h2>
         <p className="text-sm text-muted">APX recommends recording settings for this PC. Your setup is saved for this Windows user.</p>
+        <Link className="text-sm underline" to="/library">Launch profiles · choose a game and open Game Hub Settings</Link>
         <p className="rounded-md border border-line bg-background p-3 text-sm text-ink">
           {snapshot.system.cpuModel} ? {snapshot.system.logicalCores ?? 'Unknown'} logical cores ? {Math.round((snapshot.system.memoryTotalBytes ?? 0) / 1024 ** 3)} GB RAM
         </p>

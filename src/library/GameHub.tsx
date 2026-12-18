@@ -1,3 +1,4 @@
+import {LaunchEditor} from './LaunchEditor.tsx'
 import {useEffect,useState,type ReactNode} from 'react'
 import {Link,useSearchParams} from 'react-router-dom'
 import {Star,Settings2} from 'lucide-react'
@@ -161,6 +162,7 @@ export default function GameHub({uid,row,rig,status,image,checked,service,device
  <button disabled={!i} className={btn} onClick={()=>{const cards=[...layout.cards];cards.splice(i,1);cards.splice(i-1,0,w);customize({cards})}}>Move up</button></div>)}
  <h3>Quick actions</h3><div className={flex}>{tabs.slice(1).map(t=><label key={t}><input type="checkbox" checked={layout.actions.includes(t)} onChange={()=>customize({actions:layout.actions.includes(t)?layout.actions.filter(v=>v!==t):[...layout.actions,t]})}/> {t}</label>)}</div>
  <button className={btn} onClick={reset}>Restore hub defaults</button></section>
+ <LaunchEditor key={JSON.stringify([uid,row.id])} uid={uid} game={row.id} name={row.name}/>
  <section className={card}><h3>Game preferences</h3><div className={flex}>{desktop.isAvailable&&<><button className={btn} onClick={()=>art(false)}>Choose artwork</button><button className={btn} onClick={()=>art(true)}>Restore artwork</button></>}{link('Player identity','/profile')}{g?.intel&&link('Intel preferences','/intel',{librarySection:'Settings'})}{desktop.isAvailable&&link('Global Studio preferences','/studio',{capture:true})}{link('Global notifications','/settings')}</div>
  {target()}{advanced}<h3>Library collections</h3>
  {prefs.groups.map(group=><label className="block" key={group.name}><input type="checkbox" checked={group.ids.includes(id)} onChange={()=>save({...prefs,groups:prefs.groups.map(h=>h===group?{...h,ids:h.ids.includes(id)?h.ids.filter(v=>v!==id):[...h.ids,id]}:h)})}/> {group.name}</label>)}

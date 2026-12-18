@@ -35,10 +35,12 @@ export class LeasePool{
    this.owners.add(owner)
   }else if(!on&&this.owners.delete(owner)&&!this.owners.size)this.stop()
  }
+ has(owner:string){return this.owners.has(owner)}
  get count(){return this.owners.size}
  clear(){for(const k of this.owners)this.set(k,false)}
 }
 export class Coordinator{
+ sessionMode?:Profile
  prefs=preferences(null)
  states=Object.fromEntries(modules.map(m=>[m,'Uninitialized'])) as Record<Module,Stage>
  events:Transition[]=[]
@@ -60,8 +62,8 @@ export class Coordinator{
   const high=(i.cpu??0)>=85||i.ram>=90||(i.gpu??0)>=95
   if(high)this.pressured=true
   else if((i.cpu??0)<70&&i.ram<80&&(i.gpu??0)<80)this.pressured=false
-  const target=!p.automatic?p.preferred:i.game&&p.gaming?'Gaming Priority':i.battery?'Battery Saver':
-   hidden||this.pressured?'Low Resource':!i.focused?'Balanced':p.preferred
+  const target=this.sessionMode??(!p.automatic?p.preferred:i.game&&p.gaming?'Gaming Priority':i.battery?'Battery Saver':
+   hidden||this.pressured?'Low Resource':!i.focused?'Balanced':p.preferred)
   if(target!==this.pending){this.pending=target;this.since=now}
   if(target!==this.profile&&(override||!p.automatic||now-this.since>=5000&&now-this.last>=15000)){
    this.profile=target;this.last=now;this.log('Profile',target,now)

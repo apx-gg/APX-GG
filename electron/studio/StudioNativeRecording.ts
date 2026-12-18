@@ -493,10 +493,22 @@ export class StudioNativeRecording {
     this.recordings.push(record)
   }
 
+  async startForLaunch(window:BrowserWindow,config:NonNullable<Parameters<StudioNativeRecording['start']>[1]>,request:import('../LaunchCapture.ts').CaptureRequest,source:string){
+    if(!request.valid()||source!==this.selection?.id||this.calibrating||this.settingsLocked)throw Error('Capture unavailable')
+    let owned:RecordingSession|undefined
+    await this.start(window,config,{...request,attach:session=>{owned=session}})
+    const session=owned as RecordingSession|undefined
+    if(!session)throw Error('No recording')
+    return {id:session.id,completed:session.completed,stop:async()=>{
+      if(this.session!==session||session.stopping||session.exited)return session.completed
+      return this.stop()
+    }}
+  }
+
   async start(window: BrowserWindow, configuration?: {
     audio: StudioNativeAudio; directory: string | null; remux?: boolean; replaySeconds?: number; useConfiguredFolder?: boolean
     inputDevice?: string | null; outputDevice?: string | null
-  }) {
+  },launch?:import('../LaunchCapture.ts').CaptureRequest & {attach:(session:RecordingSession)=>void}) {
     const worker = this.worker
     if (!worker || !this.available()) throw new Error('The native recording preview is unavailable.')
     if (this.session || this.choosing) throw new Error('A native recording is already starting or active.')
@@ -565,6 +577,7 @@ export class StudioNativeRecording {
         : destination
       const replayDirectory = pending.replay && tools ? replayPath(destination, id) : null
       if (replayDirectory) await mkdir(replayDirectory)
+      launch?.reserve(id,Boolean(replayDirectory))
       const child = spawn(worker, [configuration && chosen?.kind === 'display' ? '--record-display' : '--record-window',
         target, input, stopFile, configuration ? '21610' : '3600'], {
         windowsHide: true,
@@ -592,6 +605,7 @@ export class StudioNativeRecording {
             if (state in captureHealth) this.health = captureHealth[state]
             if (state === 'capture_state=recording' && !session.started) {
               session.started = true
+              launch?.started()
               this.onHighlightAvailabilityChanged?.()
               if (configuration) this.onEvent?.({ key: `${id}:start`, title: 'Recording started', category: 'recording', severity: 'info' })
             }
@@ -721,6 +735,7 @@ export class StudioNativeRecording {
         telemetry: { submitted: 0, captureFps: null, encodedFps: null, repeatedFrames: 0, poolDrops: 0, rateLimited: 0,
           queueBytes: 0, outputBytes: 0, encodedSamples: 0, audioTracks: 0, hardware: 'unknown' } }
       this.session = session
+      launch?.attach(session)
       if (replay && !this.managedReplayShortcut) {
         try {
           session.shortcut = globalShortcut.register(replayShortcut, () => {

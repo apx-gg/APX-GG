@@ -1,3 +1,6 @@
+import {interruptedSession} from '../src/library/session.ts'
+import {LaunchSessions,type Controls} from './LaunchSessions.ts'
+import {plain,type Actions} from '../src/library/profiles.ts'
 import {active,adapter,request,running,type Activity,type Phase} from '../src/library/launch.ts'
 import {locationKey,steam} from '../src/library/registry.ts'
 import {gamePath,LaunchError,same,type validateGame} from './gameAdapters.ts'
@@ -8,7 +11,9 @@ type Plan=Awaited<ReturnType<typeof validateGame>>
 type Ports={
  monitor:Pick<RigProcessMonitor,'snapshot'|'subscribe'|'setActive'>
  validate:(p:Profile)=>Promise<Plan>
- confirm:(p:Profile,plan:Plan)=>Promise<boolean>
+ confirmSession?:(p:Profile,action:string,options?:Actions)=>Promise<boolean>
+ controls?:Omit<Controls,"journal"> & {journal:(rows:Activity[])=>void}
+ confirm:(p:Profile,plan:Plan,options:Actions)=>Promise<boolean>
  openSteam:()=>Promise<void>
  invoke:(plan:Plan)=>Promise<void>
  visible:()=>boolean
@@ -40,11 +45,13 @@ export class GameLaunch {
   for(const r of rows.slice(0,100)){
    if(!r||!['Ready','Unavailable','Validating','Launch requested','Launcher starting','Awaiting game','Running','Already running','Exited','Failed','Timed out','Cancelled','Status unknown'].includes(r.state))continue
    const p=this.profiles.find(x=>x.id===r.profile&&locationKey(x)===r.installation)
-   if(!p||![r.requested,r.started,r.exited,r.observed].every(n=>n===null||Number.isSafeInteger(n)&&n>0&&n<=this.ports.now()))continue
+   if(!p||!Number.isSafeInteger(r.observed)||![r.requested,r.started,r.exited,r.observed].every(n=>n===null||Number.isSafeInteger(n)&&n>0&&n<=this.ports.now()))continue
    const interrupted=running(r.state)||active(r.state)
-   this.history.push({profile:p.id,game:canonical(p),installation:r.installation,requested:r.requested,started:r.started,exited:r.exited,observed:r.observed,state:interrupted?'Status unknown':r.state,reason:interrupted?'Previous monitoring interrupted.':typeof r.reason==='string'?r.reason.slice(0,180):''})
+   const session=interrupted||['Finalizing','Restoring','Recovery required'].includes(r.session?.stage)?interruptedSession(r.session):undefined
+   this.history.push({session,profile:p.id,game:canonical(p),installation:r.installation,requested:r.requested,started:r.started,exited:r.exited,observed:r.observed,state:interrupted?'Status unknown':r.state,reason:interrupted?'Previous monitoring interrupted. Process-local session leases expired. Check APX settings.':typeof r.reason==='string'?r.reason.slice(0,180):''})
   }
  }
+ private sessions?:LaunchSessions
  private ports:Ports
  private profiles:Profile[]=[]
  private history:Activity[]=[]
@@ -61,6 +68,16 @@ export class GameLaunch {
  private stopped=false
  constructor(ports:Ports){
   this.ports=ports
+  if(ports.controls)this.sessions=new LaunchSessions({...ports.controls,
+   notify:()=>ports.publish(this.snapshot()),
+   eligible:a=>{
+    if(this.stopped||this.observed.size!==1||this.observed.get(a.profile)!==a)return false
+    const sample=ports.monitor.snapshot()
+    return this.profiles.every(p=>{
+     const status=evidence(p,sample,this.profiles)
+     return p.id===a.profile?typeof status==='object':status==='absent'
+    })
+   },journal:()=>ports.controls!.journal(this.snapshot())})
   this.unsubscribe=ports.monitor.subscribe(s=>this.sample(s))
  }
  configure(profiles:Profile[]){
@@ -70,7 +87,11 @@ export class GameLaunch {
    this.observed.delete(id)
   }
  }
- snapshot(){return this.history.map(a=>({...a}))}
+ snapshot(){return structuredClone(this.history)}
+ manual(key:'quiet'|'mode'){
+  this.sessions?.manual(key)
+  this.ports.publish(this.snapshot())
+ }
  private create(p:Profile,requested:number|null){
   const a:Activity={state:'Ready',game:canonical(p),profile:p.id,installation:locationKey(p),requested,started:null,exited:null,observed:this.ports.now(),reason:''}
   this.history.unshift(a)
@@ -80,6 +101,8 @@ export class GameLaunch {
  private mark(a:Activity,state:Phase,reason=''){
   a.state=state;a.reason=reason;a.observed=this.ports.now()
   if(this.pending===a&&!active(state))this.pending=undefined
+  this.sessions?.update(a)
+  if(a.session&&running(state)&&this.observed.size===1)a.session.primary=true
   this.ports.publish(this.snapshot())
  }
  private watch(ms:number){
@@ -155,6 +178,26 @@ export class GameLaunch {
   }
   const p=this.profiles.find(x=>x.id===cmd.profile&&locationKey(x)===cmd.installation)
   if(!p)throw Error('Refresh your registration')
+  if(cmd.action==='release'||cmd.action==='primary'||cmd.action==='activate'){
+   const row=this.history.find(x=>x.session?.id===cmd.sessionId&&x.profile===p.id&&x.installation===cmd.installation)
+   if(!row?.session||!this.ports.visible()||!this.sessions||this.dispatching||this.pending||now-this.last<1000)throw Error('Session unavailable')
+   const current=()=>this.observed.get(p.id)===row&&this.ports.visible()&&!this.stopped
+   this.dispatching=true
+   this.last=now
+   try{
+    if(cmd.action==='primary'&&current()){
+     for(const other of this.observed.values())if(other.session)other.session.primary=other===row
+    }else if(cmd.action==='release'){
+     if(await this.ports.confirmSession?.(p,'release')&&(current()||row.session.stage==='Recovery required'&&row.session.changes.length))this.sessions.stop(row)
+    }else if(cmd.action==='activate'&&cmd.options&&current()&&row.requested===null&&!row.session.approved){
+     if(await this.ports.confirmSession?.(p,'activate',cmd.options)&&current()&&typeof evidence(p,this.ports.monitor.snapshot(),this.profiles)==='object'){
+      this.sessions.activate(row,cmd.options)
+     }
+    }
+    this.ports.publish(this.snapshot())
+    return this.snapshot()
+   }finally{this.dispatching=false}
+  }
   if(cmd.action==='cancel'){
    if(this.pending?.profile===p.id&&this.pending.state==='Validating')this.mark(this.pending,'Cancelled')
    return this.snapshot()
@@ -167,7 +210,7 @@ export class GameLaunch {
    try{await this.ports.openSteam()}finally{this.dispatching=false}
    return this.snapshot()
   }
-  if(this.observed.has(p.id))return this.snapshot()
+  if(this.observed.has(p.id)||[...this.observed.values()].some(row=>row.game===canonical(p)))return this.snapshot()
   const a=this.create(p,now)
   this.pending=a
   this.mark(a,'Validating')
@@ -178,7 +221,9 @@ export class GameLaunch {
    this.watch(90000)
    const plan=await this.ports.validate(p)
    if(!valid())return this.snapshot()
-   if(!await this.ports.confirm(p,plan)){
+   if(a.session){a.session.stage='Awaiting confirmation';this.ports.publish(this.snapshot())}
+   const options=cmd.options??plain
+   if(!await this.ports.confirm(p,plan,options)){
     if(valid())this.mark(a,'Cancelled')
    }else if(valid()){
     const final=await this.ports.validate(p)
@@ -209,6 +254,7 @@ export class GameLaunch {
       return this.snapshot()
      }
     }
+    this.sessions?.authorize(a,options)
     this.mark(a,'Launch requested')
     if(plan.uri)this.mark(a,'Launcher starting')
     await this.ports.invoke(final)
@@ -232,6 +278,7 @@ export class GameLaunch {
   for(const a of this.observed.values())this.mark(a,'Status unknown','APX stopped observing this game.')
   this.observed.clear();this.missing.clear();this.release()
  }
+ drain(){return this.sessions?.drain()}
  dispose(){
   this.stopped=true;this.unsubscribe()
   this.suspend()

@@ -1,6 +1,8 @@
 import {GameLaunch} from './GameLaunch.ts'
 import {validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
-import {rename} from 'node:fs/promises'
+import {writeFileSync,renameSync} from 'node:fs'
+import {sequence} from '../src/library/profiles.ts'
+import {profiles as resourceModes} from '../src/rig/resources.ts'
 import {readRigArtwork} from './studio/RigArtwork.ts'
 import {RigDrivers} from './studio/RigDrivers.ts'
 import {eligibleMemory} from '../src/rig/drivers.ts'
@@ -66,7 +68,13 @@ const studioNativeRecording = new StudioNativeRecording()
 const rigProcessMonitor = new RigProcessMonitor()
 const rigGameDiscovery = new RigGameDiscovery()
 const launchLog=path.join(app.getPath('userData'),'library-activity-v1.json')
-let auditTail=Promise.resolve()
+function journal(history:import('../src/library/launch.ts').Activity[]){
+ const tmp=launchLog+'.'+crypto.randomUUID()
+ const data=JSON.stringify(history)
+ if(Buffer.byteLength(data)>500000)throw Error('Activity log full')
+ writeFileSync(tmp,data,{mode:0o600,flag:'wx',flush:true})
+ renameSync(tmp,launchLog)
+}
 async function steamHandler(){
  try{return (await app.getApplicationInfoForProtocol('steam://')).path}
  catch{throw new LaunchError('Steam handler missing. Install or repair Steam.')}
@@ -88,7 +96,59 @@ const launchService=new GameLaunch({
   await steamClient(file)
   if(!win.isDestroyed()&&win.isFocused())await invokeGame({file,hash:'',uri:null})
  },
- confirm:async(p,plan)=>{
+ controls:{
+  capture:async(request,record)=>{
+   const win=mainWindow
+   const [state,settings]=await Promise.all([studioNativeRecording.snapshot(false),studioManager.deviceSettings()])
+   const directory=settings.recordingsDirectory
+   const replay=settings.capturePreference==='both'
+   const blocked=()=>!request.valid()||!win||win.isDestroyed()||studioNativeRecording.calibrating||
+    !!compatibility||overlayManager.isRecording||recovery||tuning.pending||rigLab.busy||rigStorageBenchmark
+   if(!win||blocked()||state.phase!=='idle'||!state.available||!state.sourceId||!directory||
+      settings.recordingBackend!=='native'||(!replay&&settings.capturePreference!=='full-session'))throw Error('Studio unavailable')
+   const disk=await statfs(directory)
+   if(disk.bavail*disk.bsize<128*1024**2||blocked())throw Error('Studio storage unavailable')
+   if(!record)return null
+   const answer=await dialog.showMessageBox(win,{
+    type:'question',message:'Record this selected Studio source now?',
+    detail:[state.sourceLabel,state.sourceId,'Audio: '+settings.nativeAudio,'Destination: '+directory,
+     replay?'Full recording with replay':'Full recording only',
+     'This source may include other apps. Capture stops on game exit, observation loss or manual stop.'].join('\n'),
+    buttons:['Skip recording','Record once'],defaultId:0,cancelId:0
+   })
+   if(answer.response!==1||blocked()||JSON.stringify(await studioManager.deviceSettings())!==JSON.stringify(settings))throw Error('Capture cancelled or settings changed')
+   return studioNativeRecording.startForLaunch(win,{
+    audio:settings.nativeAudio,inputDevice:settings.nativeInputDevice,outputDevice:settings.nativeOutputDevice,
+    directory,remux:settings.nativeRemux,useConfiguredFolder:true,replaySeconds:replay?settings.replayDurationSeconds:undefined
+   },{...request,valid:()=>!blocked(),reserve:(id,buffer)=>{
+    if(blocked())throw Error('Session changed')
+    request.reserve(id,buffer)
+   }},state.sourceId)
+  },
+  journal,
+  read:key=>key==='mode'?resources.sessionMode??'Unchanged':String(key==='monitor'?studioManager.monitoring('Launch session'):overlayManager.sessionQuiet),
+  set:(key,value)=>{
+   if(key==='monitor')studioManager.monitor('Launch session',value==='true')
+   if(key==='quiet')overlayManager.sessionQuiet=value==='true'
+   if(key==='mode'){
+    const mode=resourceModes.find(x=>x===value)
+    if(mode==='Battery Saver'&&!powerMonitor.isOnBatteryPower())throw Error('Battery required')
+    resources.sessionMode=mode
+    const result=evaluateResources(true)
+    if(mode&&result.policy.profile!==mode)throw Error('Mode unavailable')
+   }
+  }
+ },
+ confirmSession:async(p,action,options)=>{
+  const win=mainWindow
+  if(!win?.isFocused())return false
+  const release=action==='release'
+  const result=await dialog.showMessageBox(win,{buttons:['Cancel',release?'Restore':'Allow once'],defaultId:0,cancelId:0,
+   message:release?'Release session overrides and finalize its owned recording?':'Allow actions for this running game until exit or observation loss?',
+   detail:[p.primaryExecutablePath,...options?sequence(options):[]].join('\n')})
+  return result.response===1
+ },
+ confirm:async(p,plan,options)=>{
   const win=mainWindow
   if(!win||!win.isFocused())return false
   if(!plan.uri){
@@ -99,19 +159,16 @@ const launchService=new GameLaunch({
   if(win.isDestroyed())return false
   const result=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel','Play'],defaultId:0,cancelId:0,
    message:plan.uri?'Request game startup through Steam?':'Start this trusted standalone executable?',
-   detail:plan.uri?plan.uri+'\n'+p.primaryExecutablePath+'\nSteam controls updates, sign-in and ownership.':plan.file+'\nSHA-256 '+plan.hash+'\nOnly confirm a standalone game you trust. No arguments will be supplied.'})
+   detail:'After confirmed start, allow once until exit or observation loss: '+(sequence(options).join(', ')||'No automation')+'\nProtected workloads: '+(protectedWorkloads().join(', ')||'none reported')+'\n'+(plan.uri?plan.uri+'\n'+p.primaryExecutablePath+'\nSteam controls updates, sign-in and ownership.':plan.file+'\nSHA-256 '+plan.hash+'\nOnly confirm a standalone game you trust. No arguments will be supplied.')})
   return result.response===1
  },
  invoke:invokeGame,
  publish:history=>{
-  if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('library:activity',history)
-  auditTail=auditTail.then(async()=>{
-   const tmp=launchLog+'.tmp'
-   await writeFile(tmp,JSON.stringify(history),{mode:0o600})
-   await rename(tmp,launchLog)
-  }).catch(()=>console.warn('Library activity could not be saved.'))
+  if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed())mainWindow.webContents.send('library:activity',history)
+  try{journal(history)}catch{console.warn('Library activity could not be saved.')}
  }
 })
+overlayManager.onPolicyChange=()=>launchService.manual('quiet')
 const rigOptimizationService = new RigOptimizationService(app.getPath('userData'), () => studioManager.scanSystemConfiguration(), process.platform)
 import {RigCenter} from './studio/RigCenter.ts'
 import {RigTuning} from './studio/RigTuning.ts'
@@ -246,6 +303,7 @@ function registerResources(){
     const next=preferences(patch)
     await writeResources(resourceFile,next)
     resources.prefs=next
+    launchService.manual('mode')
    }finally{writing=false}
   }
   if(patch===undefined){
@@ -1435,7 +1493,10 @@ app.whenReady().then(async () => {
   recovery=false
   resources.stage('Recovery','Dormant')
   launchService.configure(rigSnapshot.settings.rigGameProfiles)
-  try{if((await lstat(launchLog)).size<250000)launchService.restore(JSON.parse(await readFile(launchLog,'utf8')))}catch{/* First use or unreadable local history */}
+  try{
+   const info=await lstat(launchLog)
+   if(info.isFile()&&!info.isSymbolicLink()&&info.size<=500000)launchService.restore(JSON.parse(await readFile(launchLog,'utf8')))
+  }catch{/* First use or unreadable local history */}
   rigGameBoost.setProfiles(rigSnapshot.settings.rigGameProfiles,rigSnapshot.settings.rigPerformanceTarget,rigSnapshot.settings.rigPerformanceDisplayId,rigSnapshot.settings.rigGuard)
   await createSplash()
   createWindow()
@@ -1455,7 +1516,7 @@ app.on('before-quit', event => {
     completingQuit = true
     recovery=true
     clearInterval(ticker)
-    void Promise.all([stability.stop(),rigLab.cancel(),auditTail]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
+    void Promise.allSettled([stability.stop(),rigLab.cancel(),launchService.drain()]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
     return
   }
   updateService.stop()
