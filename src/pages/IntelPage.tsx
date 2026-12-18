@@ -41,11 +41,13 @@ function Workspace({uid}:{uid:string}){
  const [articles,setArticles]=useState<Article[]>([])
  const location=useLocation()
  const seed=location.state?.ask as Seed|undefined
- const [tab,choose]=useState(seed?'Ask Intel':tabs[0])
+ const libraryGame=typeof location.state?.libraryGame==='string'&&/^[a-z0-9_]{1,48}$/.test(location.state.libraryGame)?String(location.state.libraryGame):''
+ const section=String(location.state?.librarySection??'')
+ const [tab,choose]=useState(seed?'Ask Intel':libraryGame&&['Patch Notes','For You','Competitive','Meta Watch'].includes(section)?section:libraryGame?'All Intel':tabs[0])
  useEffect(()=>{if(seed)choose('Ask Intel')},[location.key,seed])
  const asking=tab==='Ask Intel'
  const [askAdmin,manageAsk]=useState(false)
- const [game,filter]=useState('')
+ const [game,filter]=useState(libraryGame)
  const [category,tag]=useState('')
  const [search,query]=useState('')
  const [page,go]=useState(0)
@@ -220,8 +222,8 @@ function Workspace({uid}:{uid:string}){
   {catalog?.staff&&operations&&<Suspense fallback="Loading operations…"><Operations/></Suspense>}
   {catalog&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">This workspace is restricted in this build. Published Intel remains available under All Intel.</p>}
   {catalog&&asking&&available('ask')&&<Suspense fallback="Loading Ask Intel…"><Ask key={uid+':'+location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
-  {catalog&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
-  {catalog&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
+  {catalog&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive initialGame={libraryGame} uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
+  {catalog&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch initialGame={libraryGame} games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
   {catalog&&!setup&&!meta&&!competitive&&<>
    <div className="flex flex-wrap gap-2">
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>

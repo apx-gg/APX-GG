@@ -925,7 +925,15 @@ function registerStudioIpc() {
   ipcMain.handle('studio:rig-installed-games', async event => {
     requireMain(event)
     const settings=await studioManager.deviceSettings()
-    return rigGameDiscovery.quickScan(process.platform,process.env,settings.rigGameDiscovery.enabledLaunchers)
+    if(activeGameplay||overlayManager.foregroundGame||compatibility||protectedWorkloads().length)throw Error('Discovery paused during protected work')
+    const result=await rigGameDiscovery.quickScan(process.platform,process.env,settings.rigGameDiscovery.enabledLaunchers)
+    const registered:Record<string,boolean>={}
+    for(const profile of settings.rigGameProfiles){
+      const file=profile.primaryExecutablePath
+      if(!file||!/^[a-z]:\\[^:]+\.exe$/i.test(file)||file.includes('..'))continue
+      registered[profile.id]=await lstat(file).then(info=>info.isFile()&&!info.isSymbolicLink(),()=>false)
+    }
+    return {...result,registered}
   })
   ipcMain.handle('studio:rig-game-deep-scan', async event => {
     requireMain(event)
@@ -935,7 +943,7 @@ function registerStudioIpc() {
     if(result.canceled||!result.filePaths.length)return []
     const settings=await studioManager.deviceSettings()
     const limits=settings.rigGameDiscovery
-    return rigGameDiscovery.deepScan(result.filePaths,progress=>{if(!owner.isDestroyed())owner.webContents.send('studio:rig-game-scan-progress',progress)},{...limits,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||studioNativeRecording.activeCapture||studioNativeRecording.activeReplay||overlayManager.isRecording)})
+    return rigGameDiscovery.deepScan(result.filePaths,progress=>{if(!owner.isDestroyed())owner.webContents.send('studio:rig-game-scan-progress',progress)},{...limits,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||protectedWorkloads().length)})
   })
   ipcMain.handle('studio:rig-game-deep-scan-cancel',event=>{requireMain(event);rigGameDiscovery.cancelDeepScan()})
   ipcMain.handle('studio:rig-game-deep-scan-pause',event=>{requireMain(event);rigGameDiscovery.pauseDeepScan()})
@@ -945,7 +953,7 @@ function registerStudioIpc() {
     const settings=await studioManager.deviceSettings(),locations=settings.rigGameDiscovery.libraryLocations
     if(!locations.length)return []
     return rigGameDiscovery.deepScan(locations,progress=>{if(!owner.isDestroyed())owner.webContents.send('studio:rig-game-scan-progress',progress)},
-      {...settings.rigGameDiscovery,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||studioNativeRecording.activeCapture||studioNativeRecording.activeReplay||overlayManager.isRecording)})
+      {...settings.rigGameDiscovery,shouldPause:()=>!mainWindow?.isVisible()||mainWindow.isMinimized()||activeGameplay||Boolean(overlayManager.foregroundGame||compatibility||protectedWorkloads().length)})
   })
   ipcMain.handle('studio:rig-game-pick-executables',async event=>{
     requireMain(event);const owner=mainWindow;if(!owner||owner.isDestroyed())return []

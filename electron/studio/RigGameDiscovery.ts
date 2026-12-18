@@ -1,7 +1,13 @@
-import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { access, lstat, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { installationIdentity, mergeInstalledGames, parseEpicManifest, parseSteamAppManifest, parseSteamInstallDir, parseSteamLibraryFolders, type InstalledRigGame, type RigGameLauncher, type RigGameDiscoveryAdapter, type RigGameDiscoveryResult } from '../../src/rig/installedGames.js'
 
+function originalLocal(value:string){return /^[a-z]:\\/i.test(value)&&!value.slice(2).includes(':')&&!value.includes('..')}
+async function manifest(file:string){
+ const info=await lstat(file)
+ if(!info.isFile()||info.isSymbolicLink()||info.size>2_097_152)throw Error('Invalid launcher metadata')
+ return readFile(file,'utf8')
+}
 const launchers:RigGameLauncher[]=['steam','epic','ubisoft','ea','battlenet','riot','xbox','gog','rockstar','minecraft']
 const unverifiedReasons:Partial<Record<RigGameLauncher,string>>={
   ubisoft:'Partial: scans Ubisoft’s documented default games folder and requires executable review; custom libraries need manual folder selection.',
@@ -33,7 +39,7 @@ export class RigGameDiscovery {
     if(!selectedRoots.length)return []
     const maximum=Math.max(100,Math.min(10000,Math.floor(limits.maximumDirectories??3000)))
     const maximumDepth=Math.max(1,Math.min(8,Math.floor(limits.maximumDepth??5)))
-    const skipped=new Set(['windows','windowsapps','system volume information','$recycle.bin','programdata','recovery','config.msi','documents','desktop','downloads','pictures','videos','music','contacts','favorites','onedrive'])
+    const skipped=new Set(['users','appdata','windows','windowsapps','system volume information','$recycle.bin','programdata','recovery','config.msi','documents','desktop','downloads','pictures','videos','music','contacts','favorites','onedrive'])
     const queue:[string,number][]=selectedRoots.map(root=>[root,0]),games:InstalledRigGame[]=[]
     const excluded=(limits.excludedDirectories??[]).filter(value=>path.isAbsolute(value)).map(value=>path.resolve(value).toLowerCase())
     let directories=0
@@ -44,16 +50,16 @@ export class RigGameDiscovery {
       if(excluded.some(value=>folder.toLowerCase()===value||folder.toLowerCase().startsWith(value+path.sep.toLowerCase())))continue
       progress?.({directories,maximum,candidates:games.length,current:folder,paused:false})
       let entries
-      try{entries=await readdir(folder,{withFileTypes:true})}catch{continue}
+      try{if((await lstat(folder)).isSymbolicLink())continue;entries=await readdir(folder,{withFileTypes:true})}catch{continue}
       const names=entries.filter(entry=>!entry.isSymbolicLink()).map(entry=>entry.name),lower=names.map(name=>name.toLowerCase())
       const exes=entries.filter(entry=>entry.isFile()&&/\.exe$/i.test(entry.name)&&!excludedExecutables.test(path.basename(entry.name,'.exe'))).slice(0,40)
       const corroborated=lower.includes('steam_appid.txt')||lower.includes('unityplayer.dll')||lower.includes('gameassembly.dll')||lower.includes('.egstore')||lower.some(name=>name.endsWith('.pak'))||entries.some(entry=>entry.isDirectory()&&/^binaries$/i.test(entry.name))
       if(corroborated&&exes.length){
         const installationId=`install-${installationIdentity('deep-scan',folder).replace(/^install-/,'')}`
-        games.push({id:`local-${installationId.slice(-8)}`,installationId,name:path.basename(folder)||folder,launcher:'manual',launchers:[],installPath:folder,installVerified:true,
+        games.push({id:`local-${installationId.slice(8,16)}`,installationId,name:path.basename(folder)||folder,launcher:'manual',launchers:[],installPath:folder,installVerified:true,
           executableCandidates:exes.map(entry=>({name:path.basename(entry.name,'.exe'),path:path.join(folder,entry.name),certainty:'user-review' as const})),source:'deep-scan',confidence:'medium',requiresConfirmation:true})
       }
-      if(depth<maximumDepth){for(const entry of entries){if(entry.isDirectory()&&!entry.isSymbolicLink()&&!skipped.has(entry.name.toLowerCase()))queue.push([path.join(folder,entry.name),depth+1])}}
+      if(depth<maximumDepth){for(const entry of entries){if(queue.length+directories<maximum&&entry.isDirectory()&&!entry.isSymbolicLink()&&!skipped.has(entry.name.toLowerCase()))queue.push([path.join(folder,entry.name),depth+1])}}
       await new Promise<void>(resolve=>setImmediate(resolve))
     }
     progress?.({directories,maximum,candidates:games.length,current:this.deepScanCancelled?'Cancelled':queue.length?'Directory limit reached':'Complete',paused:false})
@@ -71,8 +77,12 @@ export class RigGameDiscovery {
   }
 
   async quickScan(platform=process.platform,env:NodeJS.ProcessEnv=process.env,enabled:readonly RigGameLauncher[]=launchers):Promise<RigGameDiscoveryResult>{
+    if(this.scanning)throw Error('Discovery already active')
+    this.scanning=true
+    try{
     const [steam,epic,ubisoft,riot,adapters]=await Promise.all([enabled.includes('steam')?this.scanSteam(platform,env):Promise.resolve([]),enabled.includes('epic')?this.scanEpic(platform,env):Promise.resolve([]),enabled.includes('ubisoft')?this.scanUbisoft(platform,env):Promise.resolve([]),enabled.includes('riot')?this.scanRiot(platform,env):Promise.resolve([]),this.adapterStatus(platform,env)])
     return {games:mergeInstalledGames([...steam,...epic,...ubisoft,...riot]),adapters,scannedAt:Date.now()}
+    }finally{this.scanning=false}
   }
 
   async scanUbisoft(platform=process.platform,env:NodeJS.ProcessEnv=process.env):Promise<InstalledRigGame[]>{
@@ -117,17 +127,19 @@ export class RigGameDiscovery {
     const roots=this.steamRoots(env),games:InstalledRigGame[]=[]
     for(const root of roots){
       let libraries=[root]
-      try{libraries=parseSteamLibraryFolders(await readFile(path.join(root,'steamapps','libraryfolders.vdf'),'utf8'),root)}catch{/* library list may not exist yet */}
+      try{libraries=parseSteamLibraryFolders(await manifest(path.join(root,'steamapps','libraryfolders.vdf')),root)}catch{/* library list may not exist yet */}
       for(const library of libraries.slice(0,32)){
+        if(!/^[a-z]:\\/i.test(library)||library.includes('..'))continue
         const appsPath=path.join(library,'steamapps')
         let entries
         try{entries=await readdir(appsPath,{withFileTypes:true})}catch{continue}
-        for(const entry of entries){
+        for(const entry of entries.slice(0,5000)){
+          if(games.length>=2000)break
           const match=entry.name.match(/^appmanifest_(\d{1,12})\.acf$/i)
           if(!entry.isFile()||!match)continue
           try{
-            const text=await readFile(path.join(appsPath,entry.name),'utf8'),installDir=parseSteamInstallDir(text)
-            if(!installDir||installDir==='.'||installDir.includes('..')||/[\\/]/.test(installDir))continue
+            const text=await manifest(path.join(appsPath,entry.name)),installDir=parseSteamInstallDir(text)
+            if(!installDir||installDir.includes(':')||installDir==='.'||installDir.includes('..')||/[\\/]/.test(installDir))continue
             const installPath=path.join(library,'steamapps','common',installDir),game=parseSteamAppManifest(text,installPath)
             if(game&&game.id===`steam-${match[1]}`)games.push(await this.verifyInstallation(game))
           }catch{/* Ignore malformed metadata and inaccessible installations. */}
@@ -144,11 +156,12 @@ export class RigGameDiscovery {
     let entries
     try{entries=await readdir(root,{withFileTypes:true})}catch{return []}
     const games:InstalledRigGame[]=[]
-    for(const entry of entries){
+    for(const entry of entries.slice(0,5000)){
+      if(games.length>=2000)break
       if(!entry.isFile()||!entry.name.toLowerCase().endsWith('.item'))continue
       try{
-        const parsed=parseEpicManifest(await readFile(path.join(root,entry.name),'utf8'))
-        if(!parsed)continue
+        const parsed=parseEpicManifest(await manifest(path.join(root,entry.name)))
+        if(!parsed||!originalLocal(parsed.installPath))continue
         const verified=await this.verifyInstallation(parsed)
         games.push(verified)
       }catch{/* Ignore malformed, incomplete or inaccessible manifests. */}
@@ -158,7 +171,7 @@ export class RigGameDiscovery {
 
   private async verifyInstallation(game:InstalledRigGame):Promise<InstalledRigGame>{
     try{if(!(await stat(game.installPath)).isDirectory())return game}catch{return game}
-    let candidates=game.executableCandidates.filter(candidate=>path.isAbsolute(candidate.path)&&candidate.path.toLowerCase().startsWith(path.resolve(game.installPath).toLowerCase()+path.sep.toLowerCase()))
+    let candidates=game.executableCandidates.filter(candidate=>originalLocal(candidate.path)&&path.isAbsolute(candidate.path)&&candidate.path.toLowerCase().startsWith(path.resolve(game.installPath).toLowerCase()+path.sep.toLowerCase()))
     candidates=await Promise.all(candidates.map(async candidate=>{try{return await stat(candidate.path).then(info=>info.isFile()?candidate:null)}catch{return null}})).then(values=>values.filter((v):v is NonNullable<typeof v>=>v!==null))
     if(!candidates.length){
       try{const children=await readdir(game.installPath,{withFileTypes:true});candidates=await Promise.all(children.filter(item=>item.isFile()&&item.name.toLowerCase().endsWith('.exe')&&!excludedExecutables.test(path.basename(item.name,'.exe'))).slice(0,20).map(async item=>{

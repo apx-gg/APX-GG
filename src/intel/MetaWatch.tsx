@@ -203,8 +203,8 @@ function Explore({data,p,defaults,game,following,current}:{data:Model;p:Settings
   </>}
  </>
 }
-export function MetaWatch({games,p,defaults,following,admin=false}:{games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
- const [game,select]=useState(following.find(id=>p.games[id]?.tier==='Primary')??following[0]??games[0]?.id??'')
+export function MetaWatch({games,p,defaults,following,admin=false,initialGame}:{initialGame?:string;games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
+ const [game,select]=useState(games.find(g=>g.id===initialGame)?.id??following.find(id=>p.games[id]?.tier==='Primary')??following[0]??games[0]?.id??'')
  const [page,go]=useState(0),[refresh,bump]=useState(0)
  const {model,failed}=useDataset(game,page,admin,refresh,games)
  return <section className="space-y-4">

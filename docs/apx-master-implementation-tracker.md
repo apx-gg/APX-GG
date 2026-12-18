@@ -438,3 +438,7 @@ Saved locally on 2026-12-17. Added opt-in job orchestration, source health, staf
 ## APX-INT-009 · Production readiness, security and release validation
 
 2026-12-17 · Local validation passed, public release held. 400/400 tests including the 395-test baseline. Desktop and handler checks, production frontend and Electron builds, disposable upgrade, interactive fixtures and synthetic validation passed. Signed-out desktop measurements recorded. Hosted security and recovery, permissions, provider accuracy and billing, signed-in workloads and gaming validation remain blocked or untested. [Release decision and runbook](apx-intel-production-readiness.md) · [Source matrix](apx-intel-source-audit.md). No activation or publication.
+
+## APX-LIB-001 · Unified Game Library and Discovery
+
+Local checkpoint based on 20f7e74. Added Game Library under Discover using Rig discovery and preserved profile IDs. 408/408 tests, desktop and handler checks, frontend and Electron builds and interactive fixture checks passed. A physical scan found three Steam folders. Wider launcher coverage and live workload checks remain open. [Library tracker](apx-game-library-implementation-tracker.md) · [Validation report](apx-game-library-foundation.md). No launch or release.

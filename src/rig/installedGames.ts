@@ -16,7 +16,7 @@ export type InstalledRigGame={
   requiresConfirmation:boolean
 }
 export type RigGameDiscoveryAdapter={launcher:RigGameLauncher;support:'supported'|'partial'|'unavailable';available:boolean;reason:string}
-export type RigGameDiscoveryResult={games:InstalledRigGame[];adapters:RigGameDiscoveryAdapter[];scannedAt:number}
+export type RigGameDiscoveryResult={registered?:Record<string,boolean>;games:InstalledRigGame[];adapters:RigGameDiscoveryAdapter[];scannedAt:number}
 
 function normalizedPath(value:string){return value.replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase()}
 function shortHash(value:string){let hash=2166136261;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619);return (hash>>>0).toString(16).padStart(8,'0')}

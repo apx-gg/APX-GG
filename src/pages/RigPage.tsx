@@ -2,6 +2,7 @@ import {hardwareCard} from '../intel/deviceEvidence.ts'
 import {AttachEvidence} from '../intel/AttachEvidence.tsx'
 import {label} from '../intel/ecosystem.ts'
 import '../rig/workspace.css'
+import {quickScan} from '../library/shared.ts'
 import {useResourcePolicy} from '../resourcePolicy.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {AdaptiveWorkspace} from '../rig/AdaptiveWorkspace.tsx'
@@ -314,7 +315,7 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
   }
   async function scanInstalledGames() {
     setGameScanBusy(true); setError('')
-    try { const result = await desktopBridge.studio.getRigInstalledGames(); setInstalledGames(result.games); setGameAdapters(result.adapters) }
+    try { const result = await quickScan(); setInstalledGames(result.games); setGameAdapters(result.adapters) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Installed games could not be scanned.') }
     finally { setGameScanBusy(false) }
   }

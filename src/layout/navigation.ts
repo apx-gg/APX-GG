@@ -42,6 +42,7 @@ export const navigation: NavEntry[] = [
   ...desktopBridge.isAvailable ? [{ label: 'My Rig', to: '/my-rig', icon: Cpu, section: 'Performance' as const }] : [],
   { label: 'My Clips', to: '/clips', icon: Video, section: 'Performance' },
   { label: 'Analysis History', to: '/history', icon: History, section: 'Performance' },
+  { label: 'Game Library', to: '/library', icon: Bookmark, section: 'Discover' },
   { label: 'APX Intel', to: '/intel', icon: Newspaper, section: 'Discover' },
   { label: 'Store', to: '/store', icon: ShoppingBag, section: 'Discover' },
   { label: 'Progression', to: '/progression', icon: TrendingUp, section: 'Discover' },

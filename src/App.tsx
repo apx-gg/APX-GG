@@ -17,6 +17,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage.tsx'
 import { UpdatePasswordPage } from './pages/auth/UpdatePasswordPage.tsx'
 import { GuestOnly, RequireAuth } from './components/auth/RouteGuards.tsx'
 
+const LibraryPage = lazy(()=>import('./pages/LibraryPage.tsx'))
 const IntelPage = lazy(() => import('./pages/IntelPage.tsx').then(m=>({default:m.IntelPage})))
 const RigPage = lazy(() => import('./pages/RigPage.tsx').then(m=>({default:m.RigPage})))
 const SettingsWorkspace = lazy(() => import('./pages/SettingsWorkspace.tsx').then(m=>({default:m.SettingsWorkspace})))
@@ -122,6 +123,8 @@ function App() {
                               ? <MessagesPage />
                           : item.to === '/studio'
                             ? null
+                            : item.to === '/library'
+                              ? <Suspense fallback={<p role="status">Loading library…</p>}><LibraryPage /></Suspense>
                             : item.to === '/intel'
                               ? <Suspense fallback={<p role="status">Loading Intel…</p>}><IntelPage /></Suspense>
                             : item.to === '/my-rig'

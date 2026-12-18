@@ -40,8 +40,8 @@ async function load(game:string,page:number,admin:boolean,focus:string,signal:Ab
  }
  return {sources,rows,log,stats,prefs} as Model
 }
-export default function Competitive({games,p,defaults,following,admin=false,uid}:{uid?:string;games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
- const [game,select]=useState(following[0]??games[0]?.id??''),[section,tab]=useState('Overview'),[page,go]=useState(0),[rev,bump]=useState(0)
+export default function Competitive({games,p,defaults,following,admin=false,uid,initialGame}:{initialGame?:string;uid?:string;games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
+ const [game,select]=useState(games.find(g=>g.id===initialGame)?.id??following[0]??games[0]?.id??''),[section,tab]=useState('Overview'),[page,go]=useState(0),[rev,bump]=useState(0)
  const [model,set]=useState<Model>(),[error,fail]=useState(''),[busy,lock]=useState(false),[note,write]=useState('')
  const [focus,inspect]=useState(''),[search,query]=useState(''),[region,area]=useState(''),[event,tournament]=useState(''),[only,toggle]=useState(false)
  const [visible,show]=useState(!document.hidden),[messages,say]=useState<string[]>([])

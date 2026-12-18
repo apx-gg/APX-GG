@@ -1,3 +1,4 @@
+import {readPrefs,key as libraryKey} from '../library/registry.ts'
 import {supabase} from '../lib/supabase.ts'
 import {safeLink,type Game} from './feed.ts'
 import {effective,type Settings,type Defaults} from './personal.ts'
@@ -17,7 +18,8 @@ export function readers(c:Catalog,q:Selection):Partial<Record<Module,Reader>>{
  'Game Library':async()=>{
   const p=game&&c.settings&&c.defaults?effective(c.settings,c.defaults,game.id):undefined
   if(!game)return []
-  return [{module:'Game Library',kind:'Intel catalog',at:Date.now(),text:game.title+' · '+(c.following.includes(game.id)?'Followed':'Not followed')+
+  const entry=readPrefs(localStorage.getItem(libraryKey(c.uid))).items[game.id]
+  return [{module:'Game Library',kind:'Intel catalog',at:Date.now(),text:game.title+(entry&&!entry.hidden?(entry.favorite?' · Library favorite':' · Saved to library'):'')+' · '+(c.following.includes(game.id)?'Followed':'Not followed')+
    (p?' · '+[...p.styles,...p.platforms,...p.roles,...p.favorites].slice(0,12).map(label).join(' · '):''),limit:registry['Game Library'].limit+' · cached preferences at review time.'}]
  },
  Teams:async signal=>{
