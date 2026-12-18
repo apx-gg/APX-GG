@@ -1,3 +1,4 @@
+import {available} from './release.ts'
 import {useEffect,useRef,useState} from 'react'
 import {Link,useInRouterContext} from 'react-router-dom'
 import {useResourcePolicy} from '../resourcePolicy.ts'
@@ -14,6 +15,7 @@ function Jump({source}:{source:Module}){
  return routed?<Link to={registry[source].route} className="text-accent-soft underline">{next[source]}</Link>:<span>{next[source]}</span>
 }
 export function EcosystemWidget({rows,kind,question='',size='standard'}:{rows:Evidence[];kind:string;question?:string;size?:'compact'|'standard'|'expanded'}){
+ if(!available('ecosystem'))return null
  const selectedRows=rows.slice(0,{compact:1,standard:4,expanded:84}[size])
  return <section className={box}>
  <h3 className="text-lg font-semibold">{kind}</h3>

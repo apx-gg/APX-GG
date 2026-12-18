@@ -1,3 +1,4 @@
+import {available} from '../intel/release.ts'
 import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useEffect,useMemo,useState} from 'react'
 import {supabase} from '../lib/supabase.ts'
@@ -140,7 +141,7 @@ function Explore({data,p,defaults,game,following,current}:{data:Model;p:Settings
  const snapshot={game,series,links:data.links,favorites:profile.favorites,coverage}
  const quiet=suspended(policy)||!visible
  useEffect(()=>{
-  if(!windowOpen(p)||!current||quiet||!notificationsEnabled||!p.metaAlerts.length||!following.includes(game)||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
+  if(!available('notifications')||!windowOpen(p)||!current||quiet||!notificationsEnabled||!p.metaAlerts.length||!following.includes(game)||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
   const c=new AbortController()
   void (async()=>{
    const {policy:overlay}=await desktopBridge.overlay.getSettings()

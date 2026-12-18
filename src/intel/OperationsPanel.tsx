@@ -1,3 +1,4 @@
+import {gates,stage} from '../intel/release.ts'
 import {useEffect,useState,useSyncExternalStore} from 'react'
 import {supabase} from '../lib/supabase.ts'
 import {useResourcePolicy} from '../resourcePolicy.ts'
@@ -53,7 +54,9 @@ export default function OperationsPanel(){
  }
  const jobs=data?.jobs??[],r=data?.report,cfg=data?.cfg
  const counts=Array.from({length:7},(_,i)=>jobs.filter(j=>j.finished&&Math.floor((Date.now()-Date.parse(j.finished))/86400000)===6-i&&j.state==='completed').length)
- return <div className="space-y-3"><header className={block}><h2 className="text-xl">Intel Operations</h2>
+ return <div className="space-y-3"><details className={block}><summary>Release readiness · {stage}</summary>
+ <p>INT-009 audit snapshot · independent of live service status. Production approval pending.</p>
+ <dl>{gates.map(([label,value])=><div key={label}><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}</dl></details><header className={block}><h2 className="text-xl">Intel Operations</h2>
  <p>{import.meta.env.DEV?'Development renderer':'Packaged renderer'} · Database {new URL(import.meta.env.VITE_SUPABASE_URL).hostname} · Ask simulation only. Dispatcher state does not establish scheduler availability.</p>
  <button className={button} onClick={()=>bump(x=>x+1)}>Refresh</button> <span role="status">{paused?'Monitoring paused during protected activity.':message}</span></header>
  {!paused&&data&&r&&cfg&&<>

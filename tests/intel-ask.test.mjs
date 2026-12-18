@@ -123,7 +123,8 @@ test('Ask · isolated persistence, rename, removal, allowances, concurrency, shu
  let handler
  const original=globalThis.fetch
  t.after(()=>{globalThis.fetch=original;delete globalThis.Deno})
- globalThis.Deno={env:{get:k=>k==='SUPABASE_URL'?'https://fixture.test':k},serve:fn=>handler=fn}
+ let askGate
+ globalThis.Deno={env:{get:k=>k==='INTEL_ASK'?askGate:k==='SUPABASE_URL'?'https://fixture.test':k},serve:fn=>handler=fn}
  globalThis.fetch=async(url,options)=>{
   const path=new URL(url).pathname.split('/').at(-1)
   if(path==='user')return Response.json({id:actor})
@@ -140,6 +141,8 @@ test('Ask · isolated persistence, rename, removal, allowances, concurrency, shu
  }
  await import('../supabase/functions/ask-intel/index.ts')
  assert.equal((await handler(new Request('https://fixture.test',{method:'POST'}))).status,401)
+ assert.equal((await handler(new Request('https://fixture.test',{method:'POST',headers:{authorization:'Bearer fixture'}}))).status,503)
+ askGate='enabled'
  const response=await handler(new Request('https://fixture.test',{method:'POST',headers:{authorization:'Bearer fixture'},body:JSON.stringify({...base,question:'Example',temporary:true})}))
  assert.equal(response.status,200)
  assert.match(await response.text(),/Example update/)

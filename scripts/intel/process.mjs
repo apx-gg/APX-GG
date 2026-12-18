@@ -8,6 +8,7 @@ if(process.argv.includes('--estimate')){
  const costs=['generating','verifying'].map(s=>estimate(config[s]))
  console.log({maximumUsdPerAttempt:costs[0]+costs[1],stageUsd:costs})
 }else{
+ if(env.INTEL_INGESTION!=='enabled')throw Error('Processing locked')
  if(!env.SUPABASE_URL?.startsWith('https://')||!env.SUPABASE_SERVICE_ROLE_KEY)throw Error('Missing server configuration')
  const db=createClient(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,{
   auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},

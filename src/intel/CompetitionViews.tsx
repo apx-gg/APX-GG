@@ -1,3 +1,4 @@
+import {available} from './release.ts'
 import {AskEntry} from './AskEntry.tsx'
 import {useState} from 'react'
 import {chronological,followed,hiddenResult,localTime,professional,widgetNames,type Entry,type Pref} from './competitive.ts'
@@ -36,6 +37,7 @@ export function Professional({snapshot:s,active=true}:{snapshot:CompetitiveSnaps
  <CharacterIntelligence rows={h} links={[]} active={active}/></div>
 }
 export function CompetitiveWidget({snapshot:s,kind,size='standard'}:{snapshot:CompetitiveSnapshot;kind:string;size?:'compact'|'standard'|'expanded'}){
+ if(!available('competitive'))return null
  const index=widgetNames.indexOf(kind)
  const rows=s.entries.filter(d=>[d.kind==='Match'&&d.status==='Confirmed'&&Date.parse(d.start??'')>Date.now(),d.kind==='Team'&&followed(d,s.preferences),
  d.kind==='Tournament'||d.kind==='Stage',['Announcement','Rule','Roster'].includes(d.kind),d.kind==='Match'&&d.status==='Completed'][index])

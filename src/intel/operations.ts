@@ -75,7 +75,7 @@ export function health(s:Health,now=Date.now()){
 }
 export const fields=['daily active %','conversations per active user','tokens per conversation','research %','research token multiplier','price per million tokens','shared articles per day','tokens per article','cache hit %','infrastructure per month','external services per month'] as const
 export function project(users:number,v:string[]){
- if(v.length!==fields.length||v.some((x,i)=>!x.trim()||!Number.isFinite(+x)||+x<0||([0,3,8].includes(i)&&+x>100)))return null
+ if(!Number.isSafeInteger(users)||users<=0||v.length!==fields.length||v.some((x,i)=>!x.trim()||!Number.isFinite(+x)||+x<0||([0,3,8].includes(i)&&+x>100)))return null
  const [active,average,tokens,research,mult,price,articles,shared,hits,infra,services]=v.map(Number)
  const dau=users*active/100,chats=dau*average,processed=articles*(1-hits/100)
  const daily=(infra+services)/30+(processed*shared+chats*tokens*(1+research/100*(mult-1)))*price/1e6

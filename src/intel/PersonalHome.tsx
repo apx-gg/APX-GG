@@ -1,3 +1,4 @@
+import {available} from '../intel/release.ts'
 import {AskEntry} from './AskEntry.tsx'
 import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useEffect,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react'
@@ -50,7 +51,7 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
  const digest=useMemo(()=>briefing(rows,last,now,p.frequency),[rows,last,now,p.frequency])
  const filtered=!!(game||category||search)
  const protectedWork=activity.length>0||recording!=='idle'
- const quiet=protectedWork||suspended(policy)||!windowOpen(p)||!notificationsEnabled
+ const quiet=!available('notifications')||protectedWork||suspended(policy)||!windowOpen(p)||!notificationsEnabled
  useEffect(()=>{
   const cutoffKey='apx.intel.suppress.'+user?.id
   if(policy.game&&!p.queue&&p.mode!=='Disabled'&&p.delivery==='In Intel with reminder'){

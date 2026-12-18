@@ -1,3 +1,4 @@
+import {available} from '../intel/release.ts'
 import {intelligence,suspended,windowOpen} from './operations.ts'
 import {useState,useEffect} from 'react'
 import {supabase} from '../lib/supabase.ts'
@@ -61,7 +62,7 @@ export default function Competitive({games,p,defaults,following,admin=false,uid}
   try{checkEntry(r.doc,model!.sources.find(s=>s.id===r.source)!);return true}catch{return false}
  }
  useEffect(()=>{
-  if(!windowOpen(p)||!model||admin||focus||page||paused||!notificationsEnabled||!prefs.alerts.length||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
+  if(!available('notifications')||!windowOpen(p)||!model||admin||focus||page||paused||!notificationsEnabled||!prefs.alerts.length||p.delivery!=='In Intel with reminder'||!['All followed game updates','Competitive announcements'].includes(p.mode))return
   const c=new AbortController()
   void (async()=>{
    const {policy:o}=await desktopBridge.overlay.getSettings()

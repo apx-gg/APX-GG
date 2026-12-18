@@ -52,7 +52,7 @@ export async function answer(input:RequestData,plan:Plan,games:Game[],pool:Pool,
  let rejected=0,spoilers=false
  const add=(f:Fact,tags='',focus=false,extra=false)=>{
   if(!safeLink(f.url)||!f.source||!f.text||!f.quote||!f.location||!Number.isFinite(Date.parse(f.retrieved))||unsafe.test(f.text+' '+f.quote)||f.text.length>900){rejected++;return}
-  if(platform&&!has(f.platform,platform)||version&&!has(f.version??'',version))return
+  if(platform&&!has(f.platform,platform)||version&&f.version?.toLowerCase()!==version.toLowerCase())return
   const text=f.text+' '+tags
   if(!focus&&terms.length>1&&!terms.some(t=>has(text,t)&&!/^(update|changed|movement|adjusted|balance|patch|change|information)$/.test(t)))return
   if(!focus&&terms.includes('scope')&&!has(text,'scope'))return
@@ -65,6 +65,7 @@ export async function answer(input:RequestData,plan:Plan,games:Game[],pool:Pool,
  if(!stats&&!competition)for(const a of pool.articles){
   if(/test server|testing|test build/i.test(q)&&a.scope.status!=='testing'&&!/test server|test build/i.test(a.title))continue
   const auth=a.authority
+  if(!['announced','scheduled','testing','proposed','confirmed live'].includes(a.scope.status)||!a.published||!Number.isFinite(Date.parse(a.published))||Date.parse(a.published)>Date.parse(a.retrieved)+300000||Date.parse(a.retrieved)>Date.now()+300000){rejected++;continue}
   if(a.game_id!==input.game||auth?.game!==input.game||auth.id!==a.source_id||!/^https:\/\/(store\.steampowered\.com|steamstore-a\.akamaihd\.net)\/news\/externalpost\/steam_community_announcements\/\d+$/.test(a.url)){rejected++;continue}
   const base={source:auth.name,url:a.url,published:a.published,retrieved:a.retrieved,version:a.scope.gameVersion,platform:a.scope.platforms.join(', '),status:a.scope.status,kind:'Official'}
   const focus=input.focus===a.id

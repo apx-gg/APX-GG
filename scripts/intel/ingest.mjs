@@ -2,6 +2,7 @@
 import {createClient} from '@supabase/supabase-js'
 import {runBatch} from './provider.mjs'
 const {SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY}=process.env
+if(process.env.INTEL_INGESTION!=='enabled')throw Error('Ingestion locked')
 if(!SUPABASE_URL?.startsWith('https://')||!SUPABASE_SERVICE_ROLE_KEY) throw Error('Missing server configuration')
 const db=createClient(SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,{
  auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},

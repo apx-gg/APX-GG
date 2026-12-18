@@ -103,3 +103,7 @@ Added a private, deterministic Ask Intel workspace with scoped permissions, expl
 ## APX-INT-008 · Automation, efficiency and operational intelligence
 
 Saved locally on 2026-12-17. Added opt-in job orchestration, source health, staff Operations, caching, briefing windows, budget controls and offline validation. 395/395 tests passed including the 390-test baseline. Desktop and handler checks, frontend and Electron builds, isolated UI and synthetic exercises passed. Hosted concurrency, provider billing and full-app workload validation remain open. [Report and staging prerequisites](apx-intel-automation-efficiency.md). No hosted activation or release.
+
+## APX-INT-009 · Production readiness, security and release validation
+
+2026-12-17 · Local validation passed, public release held. 400/400 tests including the 395-test baseline. Desktop and handler checks, production frontend and Electron builds, disposable upgrade, interactive fixtures and synthetic validation passed. Signed-out desktop measurements recorded. Hosted security and recovery, permissions, provider accuracy and billing, signed-in workloads and gaming validation remain blocked or untested. [Release decision and runbook](apx-intel-production-readiness.md) · [Source matrix](apx-intel-source-audit.md). No activation or publication.

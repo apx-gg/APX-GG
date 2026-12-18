@@ -1,3 +1,4 @@
+import {available} from '../intel/release.ts'
 import {Ecosystem} from './Ecosystem.tsx'
 import type {Settings} from './personal.ts'
 import {useEffect,useRef,useState} from 'react'
@@ -79,8 +80,9 @@ function Controls(){
 export default function AskIntel(props:{uid:string;games:Game[];following:string[];seed?:Seed;defaults?:Defaults;settings?:Settings;admin?:boolean}){
  const [local,view]=useState(false)
  if(props.admin)return <Controls/>
- return <div className="space-y-3"><div className="flex gap-3"><button className={button} aria-pressed={!local} onClick={()=>view(false)}>Intel chat</button><button className={button} aria-pressed={local} onClick={()=>view(true)}>Private context</button></div>
- {local?<Ecosystem catalog={props}/>:<Chat {...props}/>}</div>
+ return <div className="space-y-3"><div className="flex gap-3"><button className={button} aria-pressed={!local} onClick={()=>view(false)}>Intel chat</button><button disabled={!available('ecosystem')} className={button} aria-pressed={local} onClick={()=>view(true)}>Private context</button></div>
+ <p>Private context reads approved records locally. Chat sends questions to the APX service. Avoid private details. Temporary chats skip saved history. Usage records may remain. External AI is unavailable.</p>
+ {local&&available('ecosystem')?<Ecosystem catalog={props}/>:<Chat {...props}/>}</div>
 }
 function Chat({games,following,seed,uid,defaults}:{defaults?:Defaults;uid:string;games:Game[];following:string[];seed?:Seed}){
  const [game,select]=useState(seed?.game??''),[mode,choose]=useState('Quick'),[question,type]=useState(seed?.question??'')

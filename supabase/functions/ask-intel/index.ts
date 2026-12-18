@@ -26,6 +26,7 @@ Deno.serve(async(req:Request)=>{
  try{
   const user=await api<{id:string}>('/auth/v1/user').catch(()=>null)
   if(!user?.id)return fail(401)
+  if(Deno.env.get('INTEL_ASK')!=='enabled')return fail(503)
   const reader=req.body?.getReader()
   if(!reader)return fail(400)
   const decoder=new TextDecoder('utf-8',{fatal:true})

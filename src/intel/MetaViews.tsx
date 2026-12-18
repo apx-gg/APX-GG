@@ -1,3 +1,4 @@
+import {available} from './release.ts'
 import {AskEntry} from './AskEntry.tsx'
 import {differences,impact,level,recent,period,plot,same,scale,trend,units,value,type Observation,type Patch} from './meta.ts'
 import {safeLink} from './feed.ts'
@@ -77,6 +78,7 @@ export function CharacterIntelligence({rows,links,active=true}:{rows:Observation
 export const metaWidgets=['Trending in your games','Recent balance changes','Favorite character trends','Patch impact','Statistical coverage'] as const
 export type MetaSnapshot={game:string;series:Observation[][];links:Patch[];favorites:string[];coverage:string}
 export function MetaWidget({snapshot:s,kind,size='standard'}:{snapshot:MetaSnapshot;kind:typeof metaWidgets[number];size?:'compact'|'standard'|'expanded'}){
+ if(!available('meta'))return null
  const limit=size==='compact'?1:size==='standard'?3:6
  const rows=s.series.filter(h=>h.at(-1)?.game===s.game)
  const links=s.links.filter(l=>l.game===s.game&&(kind!=='Recent balance changes'||recent(l.date))).slice(0,limit)

@@ -1,3 +1,4 @@
+import {available} from '../intel/release.ts'
 import {onboardingStyles} from '../intel/experience.ts'
 import '../intel/edition.css'
 import {PersonalHome} from '../intel/PersonalHome.tsx'
@@ -194,7 +195,7 @@ function Workspace({uid}:{uid:string}){
       <h2 className="mt-2 break-words text-lg font-semibold">{a.title}</h2></div>
       <button className={button} disabled={writing} aria-pressed={saved} onClick={()=>change(saved?db.from('intel_saved').delete().eq('user_id',uid).eq('article_id',a.id):db.from('intel_saved').insert({user_id:uid,article_id:a.id}))}><Bookmark size={14}/>{saved?'Unsave':'Save for later'}</button>
      </div>
-     <p className="text-sm text-ink">Official source · {a.scope.correction?'Correction · ':''}{a.scope.status==='confirmed live'?'Announced · Check analysis for live confirmation':a.scope.status} · Version {a.scope.gameVersion??'unspecified'} · {a.scope.platforms?.length?'Platforms mentioned: '+a.scope.platforms.join(', '):'Platform unspecified'}</p>
+     <p className="text-sm text-ink">Official source · {a.scope.reverted?'Reverted · withheld from live conclusions · ':a.scope.correction?'Correction · ':''}{a.scope.status==='confirmed live'?'Announced · Check analysis for live confirmation':a.scope.status} · Version {a.scope.gameVersion??'unspecified'} · {a.scope.platforms?.length?'Platforms mentioned: '+a.scope.platforms.join(', '):'Platform unspecified'}</p>
      <p className="text-xs text-muted">Published {date(a.published)} · Retrieved {date(a.retrieved)} · Revision {a.revision}</p>
      {source&&<div className="flex flex-wrap items-center gap-3"><SourceLink url={a.url} label={source.name}/><span className="text-xs text-muted">{availability(source)}</span></div>}
      <PatchPanel key={a.id+':'+a.revision} article={a} preference={g} track={()=>{if(!p.history)return;void db.from('intel_feedback').upsert({user_id:uid,article_id:a.id,opened:new Date().toISOString()}).then(({error})=>{if(error)fail('Reading history unavailable.')})}}/>
@@ -217,9 +218,10 @@ function Workspace({uid}:{uid:string}){
   <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last checked '+updated:''}</p>
   {error&&<p role="alert" className="text-sm text-accent-soft">{error}</p>}
   {catalog?.staff&&operations&&<Suspense fallback="Loading operations…"><Operations/></Suspense>}
-  {catalog&&asking&&<Suspense fallback="Loading Ask Intel…"><Ask key={location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
-  {catalog&&competitive&&<Suspense fallback="Loading competitions…"><Competitive uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
-  {catalog&&meta&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
+  {catalog&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">This workspace is restricted in this build. Published Intel remains available under All Intel.</p>}
+  {catalog&&asking&&available('ask')&&<Suspense fallback="Loading Ask Intel…"><Ask key={uid+':'+location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
+  {catalog&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
+  {catalog&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
   {catalog&&!setup&&!meta&&!competitive&&<>
    <div className="flex flex-wrap gap-2">
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>

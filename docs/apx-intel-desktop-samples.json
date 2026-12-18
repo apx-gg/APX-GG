@@ -1,0 +1,58 @@
+[
+  {
+    "phase": "inactive",
+    "processes": 5,
+    "cpu": 2.98,
+    "MiB": 429.4,
+    "blocked": 0
+  },
+  {
+    "phase": "inactive",
+    "processes": 5,
+    "cpu": 2.943,
+    "MiB": 429.2,
+    "blocked": 0
+  },
+  {
+    "phase": "inactive",
+    "processes": 5,
+    "cpu": 2.918,
+    "MiB": 429.3,
+    "blocked": 0
+  },
+  {
+    "phase": "inactive",
+    "processes": 5,
+    "cpu": 2.821,
+    "MiB": 425.7,
+    "blocked": 0
+  },
+  {
+    "phase": "minimized",
+    "processes": 4,
+    "cpu": 0.01,
+    "MiB": 358,
+    "blocked": 0
+  },
+  {
+    "phase": "minimized",
+    "processes": 4,
+    "cpu": 0.006,
+    "MiB": 358,
+    "blocked": 0
+  },
+  {
+    "phase": "minimized",
+    "processes": 4,
+    "cpu": 0.005,
+    "MiB": 357.2,
+    "blocked": 0
+  },
+  {
+    "phase": "minimized",
+    "processes": 4,
+    "cpu": 0.008,
+    "MiB": 357.3,
+    "blocked": 0
+  }
+]

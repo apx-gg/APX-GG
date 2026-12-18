@@ -68,6 +68,7 @@ export async function runOnce(rpc,{request=fetch,manifest={},read=loadExport}={}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const {SUPABASE_URL:url,SUPABASE_SERVICE_ROLE_KEY:key,INTEL_EXPORT_MAP}=process.env
+ if(process.env.INTEL_INGESTION!=='enabled'||process.env.INTEL_SCHEDULING!=='enabled')throw Error('Dispatch locked')
  if(!url?.startsWith('https://')||!key||process.argv[2]!=='--once')throw Error('Explicit trusted server configuration required')
  const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
  global:{fetch:(url,init)=>fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(12000)})}})
