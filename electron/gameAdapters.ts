@@ -63,8 +63,9 @@ export async function validateGame(p:RigGameProfile,steam:()=>Promise<InstalledR
   const uri=steamMatch(p,await steam())
   const exe=await client()
   await steamClient(exe)
-  if(!(await lstat(file)).isFile()||!same(await realpath(file),file))throw new LaunchError('Game executable missing. Verify files in Steam.')
-  return {file:exe,uri,hash:''}
+  const info=await lstat(file,{bigint:true})
+  if(!info.isFile()||!same(await realpath(file),file))throw new LaunchError('Game executable missing. Verify files in Steam.')
+  return {file:exe,uri,hash:'',installationStamp:[info.dev,info.ino,info.size,info.mtimeNs].join('-')}
  }
  if(/\\(?:steamapps|epic games|riot games|ubisoft game launcher|xboxgames|ea games|battle\.net)\\/i.test(file))throw new LaunchError('Use this game’s official launcher. Direct execution is disabled here.')
  return {file,uri:null,hash:await fingerprint(file,folder)}

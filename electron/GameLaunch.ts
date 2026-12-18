@@ -1,3 +1,5 @@
+import {rigObservation} from './LaunchRig.ts'
+import type {RigGameSession} from '../src/rig/gameBoost.ts'
 import {interruptedSession} from '../src/library/session.ts'
 import {LaunchSessions,type Controls} from './LaunchSessions.ts'
 import {plain,type Actions} from '../src/library/profiles.ts'
@@ -11,6 +13,11 @@ type Plan=Awaited<ReturnType<typeof validateGame>>
 type Ports={
  monitor:Pick<RigProcessMonitor,'snapshot'|'subscribe'|'setActive'>
  validate:(p:Profile)=>Promise<Plan>
+ manage?:(stop:()=>void)=>Promise<void>
+ revision?:()=>number
+ disabled?:()=>boolean
+ rig?:()=>RigGameSession[]
+ approve?:(p:Profile,plan:Plan,options:Actions,named?:string)=>Promise<boolean>
  confirmSession?:(p:Profile,action:string,options?:Actions)=>Promise<boolean>
  controls?:Omit<Controls,"journal"> & {journal:(rows:Activity[])=>void}
  confirm:(p:Profile,plan:Plan,options:Actions)=>Promise<boolean>
@@ -65,7 +72,32 @@ export class GameLaunch {
  private unsubscribe:()=>void
  private pending?:Activity
  private dispatching=false
+ private exactPid=new WeakMap<Activity,number>()
+ private revisions=new WeakMap<Activity,number|undefined>()
+ private refreshRig(a:Activity){
+  try{this.rigChanged(this.ports.rig?.()??[])}
+  catch{a.session?.issues.push('My Rig status unavailable')}
+ }
+ rigChanged(rows:RigGameSession[]){
+  if(this.stopped)return
+  let changed=false
+  for(const a of this.history){
+   if(!a.session?.plan?.monitor||(!running(a.state)&&(!a.session.rig||a.session.rig.ended&&a.session.rig.restoration!=='pending')))continue
+   const next=rigObservation(a,rows,this.exactPid.get(a))
+   if(next&&JSON.stringify(next)!==JSON.stringify(a.session.rig)){a.session.rig=next;changed=true}
+  }
+  if(changed)this.ports.publish(this.snapshot())
+ }
+ private managing=false
  private stopped=false
+ private emergency(){
+  for(const a of this.history){
+   if(!a.session||!(active(a.state)||running(a.state)||a.session.stage==='Recovery required'))continue
+   this.sessions?.stop(a)
+   a.session.issues.push('Automation disabled')
+  }
+  this.ports.publish(this.snapshot())
+ }
  constructor(ports:Ports){
   this.ports=ports
   if(ports.controls)this.sessions=new LaunchSessions({...ports.controls,
@@ -89,6 +121,10 @@ export class GameLaunch {
  }
  snapshot(){return structuredClone(this.history)}
  manual(key:'quiet'|'mode'){
+  if(this.pending?.session?.approved){
+   this.sessions?.stop(this.pending)
+   this.pending.session.issues.push('Preferences changed. Pending automation cancelled.')
+  }
   this.sessions?.manual(key)
   this.ports.publish(this.snapshot())
  }
@@ -101,6 +137,10 @@ export class GameLaunch {
  private mark(a:Activity,state:Phase,reason=''){
   a.state=state;a.reason=reason;a.observed=this.ports.now()
   if(this.pending===a&&!active(state))this.pending=undefined
+  if(state==='Running'&&this.revisions.has(a)&&(this.ports.disabled?.()||this.revisions.get(a)!==this.ports.revision?.())){
+   this.sessions?.stop(a)
+   a.session?.issues.push('Authorization changed before process confirmation')
+  }
   this.sessions?.update(a)
   if(a.session&&running(state)&&this.observed.size===1)a.session.primary=true
   this.ports.publish(this.snapshot())
@@ -136,12 +176,21 @@ export class GameLaunch {
  }
  private detect(p:Profile,start:number|null){
   this.missing.delete(p.id)
-  if(this.observed.has(p.id))return
+  const previous=this.observed.get(p.id)
+  if(previous){
+   if(!previous.started||!start||previous.started===start)return
+   this.observed.delete(p.id)
+   this.mark(previous,'Status unknown','Process identity changed. Automation released.')
+  }
   const a=this.pending?.profile===p.id?this.pending:this.create(p,null)
   a.started=start
   this.observed.set(p.id,a)
   const already=a.state==='Validating'||(start!==null&&a.requested!==null&&start<a.requested)
+  const files=paths(p)
+  const exact=this.ports.monitor.snapshot().processes.filter(r=>r.executablePath&&files.some(f=>same(f,r.executablePath!)))
+  if(exact.length===1)this.exactPid.set(a,exact[0].pid)
   this.mark(a,already?'Already running':'Running')
+  if(a.session?.plan?.monitor&&this.ports.rig)this.refreshRig(a)
   this.watch(4*60*60*1000)
  }
  private sample(s:Snapshot){
@@ -169,6 +218,15 @@ export class GameLaunch {
  async handle(raw:unknown){
   const cmd=request(raw),now=this.ports.now()
   if(this.stopped)throw Error('Service closed')
+  if(cmd.action==='permissions'){
+   if(!this.managing&&this.ports.visible()&&this.ports.manage){
+    this.managing=true
+    try{await this.ports.manage(()=>this.emergency())}finally{this.managing=false}
+   }
+   return this.snapshot()
+  }
+  const revision=this.ports.revision?.()
+  const allowed=()=>!this.ports.disabled?.()&&revision===this.ports.revision?.()
   if(cmd.action==='observe')return this.snapshot()
   if(cmd.action==='status'){
    if(now-this.lastRead>=5000&&this.profiles.length&&this.ports.visible()){
@@ -189,9 +247,10 @@ export class GameLaunch {
      for(const other of this.observed.values())if(other.session)other.session.primary=other===row
     }else if(cmd.action==='release'){
      if(await this.ports.confirmSession?.(p,'release')&&(current()||row.session.stage==='Recovery required'&&row.session.changes.length))this.sessions.stop(row)
-    }else if(cmd.action==='activate'&&cmd.options&&current()&&row.requested===null&&!row.session.approved){
-     if(await this.ports.confirmSession?.(p,'activate',cmd.options)&&current()&&typeof evidence(p,this.ports.monitor.snapshot(),this.profiles)==='object'){
+    }else if(cmd.action==='activate'&&allowed()&&cmd.options&&current()&&row.requested===null&&!row.session.approved){
+     if(await this.ports.confirmSession?.(p,'activate',cmd.options)&&allowed()&&current()&&typeof evidence(p,this.ports.monitor.snapshot(),this.profiles)==='object'){
       this.sessions.activate(row,cmd.options)
+      if(cmd.options.monitor&&this.ports.rig)this.refreshRig(row)
      }
     }
     this.ports.publish(this.snapshot())
@@ -226,6 +285,12 @@ export class GameLaunch {
    if(!await this.ports.confirm(p,plan,options)){
     if(valid())this.mark(a,'Cancelled')
    }else if(valid()){
+    let automate=allowed()
+    if(automate&&this.ports.approve){
+     try{automate=await this.ports.approve(p,plan,options,cmd.named)}
+     catch{automate=false;a.session?.issues.push('Approval unavailable. Continuing without automation.')}
+    }
+    if(!valid())return this.snapshot()
     const final=await this.ports.validate(p)
     if(JSON.stringify(plan)!==JSON.stringify(final))throw new LaunchError('Executable changed. Review the new file before retrying.')
     if(!valid())return this.snapshot()
@@ -254,7 +319,8 @@ export class GameLaunch {
       return this.snapshot()
      }
     }
-    this.sessions?.authorize(a,options)
+    if(automate&&allowed()){this.sessions?.authorize(a,options);this.revisions.set(a,revision)}
+    else if(options.monitor||options.quiet||options.mode!=='Unchanged'||options.capture!=='Off')a.session?.issues.push('Profile actions skipped')
     this.mark(a,'Launch requested')
     if(plan.uri)this.mark(a,'Launcher starting')
     await this.ports.invoke(final)

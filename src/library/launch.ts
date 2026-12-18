@@ -4,13 +4,13 @@ import type {RigGameProfile} from '../rig/gameProfiles.ts'
 import {locationKey} from './registry.ts'
 export type Phase='Ready'|'Unavailable'|'Validating'|'Launch requested'|'Launcher starting'|'Awaiting game'|'Running'|'Already running'|'Exited'|'Failed'|'Timed out'|'Cancelled'|'Status unknown'
 export type Activity={session?:Session;profile:string;installation:string;game:string;state:Phase;reason:string;requested:number|null;started:number|null;exited:number|null;observed:number}
-export type LaunchRequest={action:'play'|'cancel'|'client'|'release'|'activate'|'primary';sessionId?:string;options?:Actions;profile:string;installation:string}|{action:'status'}|{action:'observe'}
+export type LaunchRequest={action:'play'|'cancel'|'client'|'release'|'activate'|'primary';named?:string;sessionId?:string;options?:Actions;profile:string;installation:string}|{action:'status'}|{action:'observe'}|{action:'permissions'}
 export const active=(s:Phase)=>['Validating','Launch requested','Launcher starting','Awaiting game'].includes(s)
 export const running=(s:Phase)=>s==='Running'||s==='Already running'
 export function request(input:unknown):LaunchRequest{
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid request')
  const {action,profile,installation}=input as Record<string,unknown>
- if((action==='status'||action==='observe')&&Object.keys(input).length===1)return {action}
+ if((action==='status'||action==='observe'||action==='permissions')&&Object.keys(input).length===1)return {action}
  if(typeof profile!=='string'||!/^[a-z0-9][a-z0-9-]{2,99}$/.test(profile)||
  typeof installation!=='string'||!/^install-[a-f0-9]{8}-[a-f0-9]{8}$/.test(installation))throw Error('Invalid request')
  const {sessionId,options}=input as Record<string,unknown>
@@ -18,6 +18,11 @@ export function request(input:unknown):LaunchRequest{
  if(action==='activate'||action==='release'||action==='primary'){
   if(typeof sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(sessionId)||length!==(action==='activate'?5:4))throw Error('Invalid session')
   return {action,profile,installation,sessionId,...action==='activate'&&{options:parseActions(options)}}
+ }
+ if(action==='play'&&length===5&&Object.hasOwn(input,'options')){
+  const {named}=input as Record<string,unknown>
+  if(typeof named!=='string'||!Object.hasOwn(input,'named')||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(named))throw Error('Invalid profile')
+  return {action,profile,installation,options:parseActions(options),named}
  }
  if(action==='play'&&length===4&&Object.hasOwn(input,'options'))return {action,profile,installation,options:parseActions(options)}
  if(length===3&&(action==='play'||action==='client'||action==='cancel'))return {action,profile,installation}

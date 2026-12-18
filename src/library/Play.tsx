@@ -45,12 +45,12 @@ export function useActivity(){
   refresh()
   return ()=>{mounted=false;off();window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh)}
  },[])
- async function submit(p:Row['profiles'][number],action:'play'|'cancel'|'client'|'release'|'activate'|'primary',options?:Actions,sessionId?:string){
+ async function submit(p:Row['profiles'][number],action:'play'|'cancel'|'client'|'release'|'activate'|'primary',options?:Actions,sessionId?:string,named?:string){
   if(busy.current&&action!=='cancel')return
   if(action!=='cancel')busy.current=true
   warn('')
   try{
-   const rows=await studio.launchGame({action,...sessionId&&{sessionId},...options&&{options},profile:p.id,installation:locationKey(p)})
+   const rows=await studio.launchGame({action,...named&&{named},...sessionId&&{sessionId},...options&&{options},profile:p.id,installation:locationKey(p)})
    update(rows)
    return rows.find(x=>x.profile===p.id&&x.installation===locationKey(p))
   }
@@ -106,7 +106,7 @@ export function Play({row,uid,service,checked,details=false,rediscover}:{row:Row
   if(session&&saved?.id===session.id&&typeof saved.name==='string')label=saved.name.slice(0,48)
  }catch{/* Profile labels never authorize actions. */}
  async function start(profile:Row['profiles'][number],automate:boolean,externalId?:string){
-  const result=await submit(profile,externalId?'activate':'play',automate?plan:undefined,externalId)
+  const result=await submit(profile,externalId?'activate':'play',automate?plan:undefined,externalId,automate&&!externalId&&!Object.keys(overrides).length?current?.id:undefined)
   if(!result?.session?.approved||!result.requested&&!externalId)return
   const name=automate?current?.name??'Global':'Play Only'
   try{sessionStorage.setItem(labelKey,JSON.stringify({id:result.session.id,name}));refresh(v=>v+1)}catch{/* Session storage unavailable. */}
@@ -153,6 +153,12 @@ export function Play({row,uid,service,checked,details=false,rediscover}:{row:Row
  {session.plan&&<p>{sequence(session.plan).join(' · ')||'Play Only'}</p>}
  <details><summary>Session details</summary>
  {target&&live&&running(live.state)&&!session.primary&&<button className={secondaryButton} onClick={()=>void submit(target,'primary',undefined,session.id)}>Make primary</button>}
+ {session.rig&&<div>
+ <p>Game Boost · {session.rig.state} · target {session.rig.target??'unavailable'} · Frame Guard events {session.rig.guard??'unavailable'}</p>
+ <p>My Rig owns {session.rig.transactions} applied actions · restoration {session.rig.restoration}</p>
+ {session.rig.ended&&<Link to={hubUrl(row.id,'Sessions')} className={secondaryButton}>Check matching Performance Receipt</Link>}
+ </div>}
+ {session.deferred!==undefined&&<p>Deferred overlays during this session · {session.deferred}</p>}
  {session.changes.map(c=><p key={c.key}>{c.key} · {c.verified??'unverified'} · {c.outcome}</p>)}
  {session.issues.map(x=><p key={x}>{x}</p>)}
  <p>Studio · {session.capture?.status??"No automated capture"} {session.capture?.replay?"· Replay requested":""}</p>

@@ -1,7 +1,8 @@
+import {validQuiet,describe,type Quiet} from './notifications.ts'
 import {profiles,type Profile} from '../rig/resources.ts'
 
 export const captureModes=['Off','Check Studio','Native session'] as const
-export type Actions={capture:typeof captureModes[number];monitor:boolean;quiet:boolean;mode:Profile|'Unchanged'}
+export type Actions={capture:typeof captureModes[number];monitor:boolean;quiet:Quiet;mode:Profile|'Unchanged'}
 export const plain:Actions={capture:"Off",monitor:false,quiet:false,mode:'Unchanged'}
 export const templates={
  'Play Only':plain,
@@ -19,7 +20,7 @@ export function actions(raw:unknown,partial=false):Partial<Actions>{
  if(Object.keys(value).some(k=>!Object.hasOwn(plain,k))||
    (!partial||'capture'in value)&&!captureModes.includes(value.capture)||
    (!partial||'monitor'in value)&&typeof value.monitor!=='boolean'||
-   (!partial||'quiet'in value)&&typeof value.quiet!=='boolean'||
+   (!partial||'quiet'in value)&&!validQuiet(value.quiet)||
    (!partial||'mode'in value)&&value.mode!=='Unchanged'&&!profiles.includes(value.mode))throw Error('Invalid automation')
  return {...value}
 }
@@ -28,7 +29,7 @@ export function resolve(book:Book,item?:Preset,once:Partial<Actions>={}):Actions
  return {...book.defaults,...item&&templates[item.base],...item?.changes,...actions(once,true)}
 }
 export function sequence(a:Actions){
- return [a.capture==='Native session'?'Native recording using Studio preferences':a.capture==='Check Studio'?'Studio readiness check':'',a.monitor?'My Rig telemetry':'',a.quiet?'Defer routine social overlay alerts':'',a.mode==='Unchanged'?'':'APX resources · '+a.mode].filter(Boolean)
+ return [a.capture==='Native session'?'Native recording using Studio preferences':a.capture==='Check Studio'?'Studio readiness check':'',a.monitor?'My Rig telemetry':'',a.quiet?describe(a.quiet):'',a.mode==='Unchanged'?'':'APX resources · '+a.mode].filter(Boolean)
 }
 export function saveProfile(book:Book,item:Preset,duplicate=false):Book{
  const name=item.name.trim()

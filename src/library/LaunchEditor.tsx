@@ -1,3 +1,5 @@
+import {categories,decode,describe,policy} from './notifications.ts'
+import {desktopBridge} from '../platform/desktop.ts'
 import {useState} from 'react'
 import {Link} from 'react-router-dom'
 import {profiles} from '../rig/resources.ts'
@@ -9,8 +11,25 @@ export function load(uid:string,game:string):Book{
  catch{return {defaults:plain,items:[],preferred:''}}
 }
 export function Options({value,base,set}:{value:Partial<Actions>;base:Actions;set:(v:Partial<Actions>)=>void}){
+ const quiet=decode(value.quiet??base.quiet)
+ function change(patch:Partial<typeof quiet>){set({...value,quiet:policy({...quiet,...patch})})}
  return <>{(['monitor','capture','quiet','mode'] as const).map(k=>{
   const label=k==='capture'?'Recording and replay · use current Studio source and audio':k==='monitor'?'Performance · request shared My Rig monitoring':k==='quiet'?'Notifications · defer routine social overlays, keep calls and critical alerts':'Resource management · temporary APX mode'
+  if(k==='quiet')return <fieldset key={k} className="space-y-2"><legend>{label}</legend>
+   <select aria-label="Launch notifications" className={field} value={value.quiet===undefined?'':!value.quiet?'off':quiet.mode} onChange={e=>{
+    const mode=e.target.value
+    if(!mode){const next={...value};delete next.quiet;set(next)}
+    else if(mode==='off')set({...value,quiet:false})
+    else change({mode})
+   }}>
+    <option value="">Inherit · {base.quiet?describe(base.quiet):'Off'}</option>
+    <option value="off">Off</option><option value="social">Defer social notifications</option><option value="dnd">Overlay Do Not Disturb</option>
+   </select>
+   {(value.quiet??base.quiet)&&<><p>Allow through this filter. Existing delivery preferences still apply. Important alerts, recording, replay and safety stay protected.</p>
+   <div className="flex flex-wrap gap-3">{categories.map((category,i)=>quiet.mode==='social'&&i>=4?null:<label key={category}>
+    <input type="checkbox" checked={!!(quiet.mask&(1<<i))} onChange={()=>change({mask:quiet.mask^(1<<i)})}/> {category}</label>)}</div>
+   <label><input type="checkbox" checked={quiet.summary} onChange={()=>change({summary:!quiet.summary})}/> Show deferred count in session details after release</label></>}
+  </fieldset>
   const format=(x:string|boolean)=>typeof x==='boolean'?x?'On':'Off':x
   return <label key={k} className="grid gap-1">{label}
    <select className={field} value={String(value[k]??'')} onChange={e=>{
@@ -29,7 +48,7 @@ export function Options({value,base,set}:{value:Partial<Actions>;base:Actions;se
 export function Preview({value}:{value:Actions}){
  const list=sequence(value)
  return <ol className="space-y-1 text-xs text-muted">
- <li>1. Check installation, launcher and running processes. Confirm once in APX Desktop. No saved permissions.</li>
+ <li>1. Check installation, launcher and running processes. Confirm Play in APX Desktop. Review recurring permissions in Game Hub Settings.</li>
  <li>2. Launch. After process confirmation · {list.join(' → ')||'No automation'}.</li>
  <li>3. On exit or lost observation · {list.length?'release owned actions, retain shared workloads and manual changes':'end tracking'}.</li>
  <li>Optional failures leave gameplay alone. Windows validation pending. Battery Saver requires battery power.</li>
@@ -54,6 +73,7 @@ export function LaunchEditor({uid,game,name}:{uid:string;game:string;name:string
  const value=resolve(book,draft)
  return <section className="rounded-2xl border border-line p-4 space-y-3 text-sm">
  <h3 className="font-semibold">Launch profiles · {name}</h3>
+  {desktopBridge.isAvailable&&<button className={btn} onClick={()=>void desktopBridge.studio.launchGame({action:'permissions'}).catch(()=>say('Cannot open permissions.'))}>Inspect, revoke or disable automation</button>}
  <p>Game and installation · applies to this title. Choose the device installation above. Presentation settings are independent.</p>
  <select className={field} aria-label="Edit launch profile" value={draft.id} onChange={e=>edit(book.items.find(x=>x.id===e.target.value)??blank)}>
  <option value="">New profile</option>{book.items.map(x=><option key={x.id} value={x.id}>{x.id===book.preferred?'★ ':''}{x.name}</option>)}</select>
@@ -67,7 +87,7 @@ export function LaunchEditor({uid,game,name}:{uid:string;game:string;name:string
  <label className="block"><input type="checkbox" checked={!!draft.brief} onChange={e=>edit({...draft,brief:e.target.checked})}/> Intel · show cached Game Hub headlines before play, when available</label>
  <label className="block"><input type="checkbox" checked={!!draft.ask} onChange={e=>edit({...draft,ask:e.target.checked})}/> Ask in Library before activating this profile for externally launched games</label>
  <p>Session tracking · verified processes only. External games default to observation. Each activation needs approval.</p>
- <p>Post-session behavior · temporary actions release automatically. Review available receipts in My Rig. Game Boost, Frame Guard, tuning and automatic debrief unavailable here.</p>
+ <p>Post-session behavior · temporary actions release automatically. Review available receipts in My Rig. Monitoring shows matched Game Boost, target and Frame Guard data. My Rig retains all optimization permissions and restoration. No tuning or automatic debrief.</p>
  <Preview value={value}/>
  <div className="flex flex-wrap gap-2">
  <button className={primaryButton} onClick={()=>commit(b=>saveProfile(b,draft))}>Save and prefer</button>

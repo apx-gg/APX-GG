@@ -12,7 +12,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  export const loadTeams=async()=>[],listCommunities=async()=>[],loadDirectConversations=async()=>[],supabase={rpc:()=>({abortSignal:()=>({throwOnError:async()=>({data:[]})})})}
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
  let settings={rigGameProfiles:[]}
- export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
+ export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
  pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async()=>({registered:{},games:[],adapters:[]})}}`}))
  }}],stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
@@ -22,7 +22,16 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  const render=id=>root.render(<MemoryRouter><Workspace key={id} uid={id}/></MemoryRouter>)
  const check=(v,m)=>{if(!v)throw Error(m)}
  const find=name=>document.querySelector('[aria-label="'+name+'"]')||[...document.querySelectorAll('button')].find(b=>b.textContent===name)
- const click=async n=>{check(find(n),n);find(n).click();await wait()}
+ const until=async (ready,label)=>{
+  for(let i=0;i<25;i++){if(ready())return;await wait()}
+  throw Error(label+' timed out')
+ }
+ const click=async n=>{
+  await until(()=>find(n),'control '+n)
+  find(n).click()
+  if(n==='Open Game Hub')await until(()=>find('Game Hub'),'Hub navigation')
+  await wait()
+ }
  async function run(){
  render('a');await wait()
  await click('Add Game')
@@ -43,17 +52,27 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await click('Open Game Hub')
  check(find('Play Counter-Strike 2')&&!window.mediaLoads,'hub and lazy sources')
  for(const tab of ['Performance','Intel','Social','Improvement','Sessions','Studio','Settings','Overview']){
-  await click(tab)
-  check(find(tab).getAttribute('aria-current')==='page',tab)
+  const button=()=>[...find('Game Hub').querySelectorAll('button')].find(x=>x.textContent===tab)
+  await until(button,tab+' button')
+  button().click()
+  await until(()=>button()?.getAttribute('aria-current')==='page',tab+' navigation')
+  await wait()
+  check(button().getAttribute('aria-current')==='page',tab)
  }
  check(window.mediaLoads===1,'one media load')
  await click('Settings')
  const profile=find('Launch profile name')
  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(profile,'Scrims')
  profile.dispatchEvent(new Event('input',{bubbles:true}));await wait()
+ await click('Inspect, revoke or disable automation')
+ check(window.permissionReview&&!window.played,'permission review without play')
+ const notifications=find('Launch notifications')
+ notifications.value='dnd';notifications.dispatchEvent(new Event('change',{bubbles:true}));await wait()
+ check(document.body.innerText.includes('Show deferred count'),'notification exceptions')
  await click('Save and prefer')
  check(find('Edit launch profile').selectedOptions[0].textContent.includes('Scrims'),'save launch profile')
  await click('Duplicate')
+ check(find('Launch notifications').value==='dnd','notification policy retained')
  check(find('Launch profile name').value==='Scrims copy','duplicate profile')
  await click('Delete profile')
  check(find('Edit launch profile').options.length===2,'remove profile')

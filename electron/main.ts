@@ -1,3 +1,4 @@
+import {devicePermissions,manage} from './LaunchPermissionDialog.ts'
 import {GameLaunch} from './GameLaunch.ts'
 import {validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
 import {writeFileSync,renameSync} from 'node:fs'
@@ -79,7 +80,23 @@ async function steamHandler(){
  try{return (await app.getApplicationInfoForProtocol('steam://')).path}
  catch{throw new LaunchError('Steam handler missing. Install or repair Steam.')}
 }
+let launchPermissions:ReturnType<typeof devicePermissions>
 const launchService=new GameLaunch({
+ rig:():import('../src/rig/gameBoost.ts').RigGameSession[]=>rigGameBoost.snapshot().sessions,
+ disabled:()=>!launchPermissions||launchPermissions.disabled,
+ revision:()=>launchPermissions?.revision,
+ manage:async stop=>{if(mainWindow)await manage(mainWindow,launchPermissions,stop)},
+ approve:async(p,plan,options,named)=>{
+  const win=mainWindow
+  if(!win?.isFocused())return false
+  return launchPermissions.approve([p,plan],p.name+' · '+p.primaryExecutablePath,options,named,async eligible=>{
+   const result=await dialog.showMessageBox(win,{message:'Allow these actions after game detection?',
+    detail:[p.primaryExecutablePath,...sequence(options),'Active until exit or observation loss. Recording requires separate approval.'].join('\n'),
+    buttons:['Play without automation','Allow once'],defaultId:0,cancelId:0,
+    ...eligible&&{checkboxLabel:'Remember this exact scope for 30 days on this Windows device',checkboxChecked:false}})
+   return result.response!==1?'skip':result.checkboxChecked?'remember':'once'
+  })
+ },
  monitor:rigProcessMonitor,now:Date.now,
  visible:()=>!!mainWindow?.isFocused()&&!mainWindow.isMinimized(),
  validate:p=>validateGame(p,async()=>{
@@ -126,10 +143,11 @@ const launchService=new GameLaunch({
    }},state.sourceId)
   },
   journal,
+  count:()=>overlayManager.deferredCount,
   read:key=>key==='mode'?resources.sessionMode??'Unchanged':String(key==='monitor'?studioManager.monitoring('Launch session'):overlayManager.sessionQuiet),
   set:(key,value)=>{
    if(key==='monitor')studioManager.monitor('Launch session',value==='true')
-   if(key==='quiet')overlayManager.sessionQuiet=value==='true'
+   if(key==='quiet')overlayManager.sessionQuiet=value
    if(key==='mode'){
     const mode=resourceModes.find(x=>x===value)
     if(mode==='Battery Saver'&&!powerMonitor.isOnBatteryPower())throw Error('Battery required')
@@ -159,7 +177,7 @@ const launchService=new GameLaunch({
   if(win.isDestroyed())return false
   const result=await dialog.showMessageBox(win,{type:'question',buttons:['Cancel','Play'],defaultId:0,cancelId:0,
    message:plan.uri?'Request game startup through Steam?':'Start this trusted standalone executable?',
-   detail:'After confirmed start, allow once until exit or observation loss: '+(sequence(options).join(', ')||'No automation')+'\nProtected workloads: '+(protectedWorkloads().join(', ')||'none reported')+'\n'+(plan.uri?plan.uri+'\n'+p.primaryExecutablePath+'\nSteam controls updates, sign-in and ownership.':plan.file+'\nSHA-256 '+plan.hash+'\nOnly confirm a standalone game you trust. No arguments will be supplied.')})
+   detail:'Requested actions after process confirmation: '+(sequence(options).join(', ')||'No automation')+'\nProtected workloads: '+(protectedWorkloads().join(', ')||'none reported')+'\n'+(plan.uri?plan.uri+'\n'+p.primaryExecutablePath+'\nSteam controls updates, sign-in and ownership.':plan.file+'\nSHA-256 '+plan.hash+'\nOnly confirm a standalone game you trust. No arguments will be supplied.')})
   return result.response===1
  },
  invoke:invokeGame,
@@ -207,7 +225,7 @@ const adaptive:RigAdaptiveService=new RigAdaptiveService({
 })
 const rigGameBoost = new RigGameBoostService(app.getPath('userData'), rigProcessMonitor, {
   engine:adaptive,
-  receipts:sessions=>rigReceipts.sessions(sessions),
+  receipts:sessions=>{rigReceipts.sessions(sessions);launchService.rigChanged(sessions)},
   workloads:protectedWorkloads,
   notifyGuard:body=>{if(Notification.isSupported())new Notification({title:'APX Frame Guard',body,silent:true}).show()},
   labBusy: ():boolean => stability.busy||tuning.pending||rigLab.busy||center.busy,
@@ -1476,6 +1494,7 @@ app.whenReady().then(async () => {
   registerUpdateIpc()
 
   resources.stage('Recovery','Protected')
+  launchPermissions=devicePermissions()
   await rigReceipts.initialize()
   await tuning.initialize()
   powerMonitor.on('suspend',()=>{

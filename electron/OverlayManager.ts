@@ -1,3 +1,4 @@
+import {deferred} from '../src/library/notifications.ts'
 import { app, BrowserWindow, globalShortcut, Notification, screen, shell, type Display } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -25,7 +26,8 @@ const BASE_WINDOW_HEIGHT = 320
 const shortcutIds = Object.keys(DEFAULT_OVERLAY_SETTINGS.shortcuts) as OverlayShortcutId[]
 
 export class OverlayManager {
-  sessionQuiet=false
+  sessionQuiet='false'
+  deferredCount=0
   onPolicyChange?:()=>void
   private mainWindow: BrowserWindow | null = null
   private overlayWindow: BrowserWindow | null = null
@@ -145,7 +147,7 @@ export class OverlayManager {
   }
 
   shouldInterrupt(category: OverlayCategory, severity?: OverlayEvent['severity']) {
-    if(this.sessionQuiet&&severity!=='critical'&&['message','friend','community','team'].includes(category))return false
+    if(deferred(this.sessionQuiet,category,severity))return false
     return !interruptionSuppressed(this.settings.policy, category, { now: Date.now(), recording: this.recording,
       gaming: Boolean(this.game && !this.settings.policy.gamingExceptions?.includes(this.game)), severity })
   }
@@ -178,6 +180,7 @@ export class OverlayManager {
     const suppressed = !this.shouldInterrupt(event.category, event.severity)
     const overlay = !suppressed && this.settings.enabled && this.visibleRequested && delivery !== 'desktop'
     if (!this.events.add(event, Date.now(), this.settings.durationMs, overlay)) return
+    if(deferred(this.sessionQuiet,event.category,event.severity))this.deferredCount++
     if (event.severity !== 'info' || !['message', 'friend', 'team', 'community', 'call'].includes(event.category)) this.persistHistory()
     if (!suppressed && !overlay && (delivery === 'desktop' || event.severity === 'critical' ||
       event.category === 'highlight' && delivery === undefined || event.category === 'export' && delivery === undefined)) this.desktopNotice(event)

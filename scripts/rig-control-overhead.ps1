@@ -17,7 +17,7 @@ const benchWatch = setInterval(() => {
 setTimeout(() => require('electron').app.quit(), 55000);
 "@
 Set-Content -LiteralPath $entry -Value $code -Encoding utf8
-$blocks=if ($MonitorOnly) {@($FirstBlock)} else {@($FirstBlock,$FirstBlock+1)}
+$blocks=if ($MonitorOnly) {@($FirstBlock)} else {@($FirstBlock,($FirstBlock+1))}
 foreach ($block in $blocks) {
  $modes=@('closed','inactive','monitor')
  if ($MonitorOnly) {$modes=@('monitor')}

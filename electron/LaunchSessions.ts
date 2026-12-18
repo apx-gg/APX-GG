@@ -1,9 +1,11 @@
+import {decode} from '../src/library/notifications.ts'
 import {LaunchCapture,type CapturePort} from './LaunchCapture.ts'
 import type {Activity} from '../src/library/launch.ts'
 import type {Actions} from '../src/library/profiles.ts'
 import type {Change,Effect,Session} from '../src/library/session.ts'
 
 export type Controls={
+ count?:()=>number
  read:(key:Effect)=>string
  set:(key:Effect,value:string)=>void
  capture?:CapturePort
@@ -14,6 +16,12 @@ export type Controls={
 // Only process-local APX overrides. Durable preferences and other owners are never written.
 export class LaunchSessions {
  drain(){return this.media.drain()}
+ private counters=new WeakMap<Session,number>()
+ private summarize(s:Session){
+  const initial=this.counters.get(s)
+  if(initial!==undefined&&this.controls.count)s.deferred=Math.max(0,this.controls.count()-initial)
+  this.counters.delete(s)
+ }
  private media=new LaunchCapture()
  private grants=new WeakMap<Activity,Actions>()
  private leases=new Map<Effect,{owners:Set<Session>;value:string;original:string}>()
@@ -46,6 +54,7 @@ export class LaunchSessions {
    if(!lease)this.controls.set(key,value)
    if(this.controls.read(key)!==value)throw Error()
    change.verified=value
+   if(key==='quiet'&&decode(value).summary&&this.controls.count)this.counters.set(s,this.controls.count())
   }catch{
    s.issues.push(key+' unavailable')
    this.release(s,change)
@@ -55,12 +64,21 @@ export class LaunchSessions {
   const lease=this.leases.get(c.key)
   if(!lease?.owners.has(s))return
   try{
+   if(lease.owners.size===1&&this.controls.read(c.key)!==lease.value){
+    if(this.controls.read(c.key)!==lease.original&&c.verified===undefined)throw Error()
+    lease.owners.delete(s)
+    this.leases.delete(c.key)
+    if(c.key==='quiet')this.summarize(s)
+    c.outcome=c.verified?'manual override':'failed'
+    return
+   }
    if(lease.owners.size===1){
     this.controls.set(c.key,lease.original)
     if(this.controls.read(c.key)!==lease.original)throw Error()
     this.leases.delete(c.key)
    }else if(this.controls.read(c.key)!==lease.value)throw Error()
    lease.owners.delete(s)
+   if(c.key==='quiet')this.summarize(s)
    c.outcome='released'
   }catch{c.outcome='failed';s.stage='Recovery required'}
  }
@@ -70,6 +88,7 @@ export class LaunchSessions {
   this.controls.set(key,lease.original)
   for(const s of lease.owners){
    const c=s.changes.find(x=>x.key===key)
+   if(key==='quiet')this.summarize(s)
    if(c)c.outcome='manual override'
   }
   this.leases.delete(key)
