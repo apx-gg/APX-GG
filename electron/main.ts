@@ -83,6 +83,10 @@ async function steamHandler(){
  catch{throw new LaunchError('Steam handler missing. Install or repair Steam.')}
 }
 let launchPermissions:ReturnType<typeof devicePermissions>
+import {GamingHistory} from './GamingHistory.ts'
+const gamingHistory=new GamingHistory(path.join(app.getPath('userData'),'gaming-history-v1.json'),id=>{
+ if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed())mainWindow.webContents.send('library:history-changed',id)
+})
 const launchService=new GameLaunch({
  rig:():import('../src/rig/gameBoost.ts').RigGameSession[]=>rigGameBoost.snapshot().sessions,
  disabled:()=>!launchPermissions||launchPermissions.disabled,
@@ -185,6 +189,7 @@ const launchService=new GameLaunch({
  },
  invoke:invokeGame,
  publish:history=>{
+  try{gamingHistory.observe(history,launchService.registered())}catch{console.warn('Session history unavailable')}
   if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isDestroyed())mainWindow.webContents.send('library:activity',history)
   try{journal(history)}catch{console.warn('Library activity could not be saved.')}
  }
@@ -1066,6 +1071,11 @@ function registerStudioIpc() {
     observedGames=ids
   })
   app.once('will-quit',stopObserving)
+  ipcMain.handle('library:history',async(event,command:import('../src/library/gaming.ts').Command)=>{
+    requireMain(event)
+    try{return await gamingHistory.command(command)}
+    finally{if(command?.action==='privacy')launchService.track(gamingHistory.tracking,gamingHistory.performance)}
+  })
   ipcMain.handle('library:show-installation',async(event,id:unknown)=>{
     requireMain(event)
     if(typeof id!=='string'||!mainWindow?.isFocused())throw Error('Unavailable')
@@ -1559,11 +1569,12 @@ app.whenReady().then(async () => {
   await rigReceipts.initialize()
   await tuning.initialize()
   powerMonitor.on('suspend',()=>{
+    launchService.suspend()
     void stability.interrupt()
     void rigLab.cancel().catch(console.error)
     rigStorageBenchmark?.abort()
   })
-  powerMonitor.on('resume',refreshDisplays)
+  powerMonitor.on('resume',()=>{refreshDisplays();if(gamingHistory.tracking)launchService.track(true,gamingHistory.performance)})
   await stability.initialize()
   await center.initialize()
   await drivers.initialize()
@@ -1573,6 +1584,7 @@ app.whenReady().then(async () => {
   recovery=false
   resources.stage('Recovery','Dormant')
   launchService.configure(rigSnapshot.settings.rigGameProfiles)
+  if(gamingHistory.tracking)launchService.track(true,gamingHistory.performance)
   try{
    const info=await lstat(launchLog)
    if(info.isFile()&&!info.isSymbolicLink()&&info.size<=500000)launchService.restore(JSON.parse(await readFile(launchLog,'utf8')))
@@ -1596,7 +1608,7 @@ app.on('before-quit', event => {
     completingQuit = true
     recovery=true
     clearInterval(ticker)
-    void Promise.allSettled([stability.stop(),rigLab.cancel(),launchService.drain()]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>rigReceipts.flush()).finally(() => app.quit())
+    void Promise.allSettled([stability.stop(),rigLab.cancel(),launchService.drain()]).catch(console.error).then(()=>{rigLab.dispose();return rigGameBoost.close()}).then(()=>Promise.allSettled([rigReceipts.flush(),gamingHistory.flush()])).finally(() => app.quit())
     return
   }
   updateService.stop()

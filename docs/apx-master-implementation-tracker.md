@@ -1,5 +1,10 @@
 # APX master implementation tracker
 
+## APX-LIB-005 · Unified gaming sessions
+
+[Implementation, evidence and supervised procedure](apx-game-library-session-intelligence.md). Local opt-in tracking reuses confirmed Library process observations. Library and Game Hub Sessions provide private recaps, history, comparisons, widgets and evidence controls. Automated Windows checks passed 468/468, both type-checks, both builds and the Electron fixture. Journal cost is synthetic. Physical overhead, real capture and protected workload continuity remain unverified. LIB-004B acceptance stays open.
+
+
 ## APX-LIB-UI-001 · Game Library visual redesign
 
 Local implementation on top of ba29483. The Library opens on Installed. Select a card to feature it temporarily, or use its menu to pin it. Play uses the existing preferred installation and authorization service. Game Hub settings retain launch profile editing. Right-click, Shift+F10 or the options button opens secondary actions. Manage installations contains paths, defaults, previews, activity, tags and Studio links. Folder reveal accepts a saved profile ID and validates the registered game file in the main process. Discovery and manual registration remain under Manage.

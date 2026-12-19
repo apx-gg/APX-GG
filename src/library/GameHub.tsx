@@ -1,5 +1,5 @@
 import {LaunchEditor} from './LaunchEditor.tsx'
-import {useEffect,useState,type ReactNode} from 'react'
+import {lazy,Suspense,useEffect,useState,type ReactNode} from 'react'
 import {Link,useSearchParams} from 'react-router-dom'
 import {Star,Settings2} from 'lucide-react'
 import {primaryButton,secondaryButton as btn,field} from '../styles/ui.ts'
@@ -13,6 +13,7 @@ import {key,mediaGame,type Device,type Preferences} from './registry.ts'
 import {analysisStatus,canRead,eventsFor,hubUrl,loadLayout,preset,presets,scope,sessionReceipt,sizes,tabs,type Layout,type Row,type Tab,type Widget} from './hub.ts'
 import {useHubData,type Source} from './hubData.ts'
 import {catalog} from './shared.ts'
+const SessionHistory=lazy(()=>import('./SessionHistory.tsx'))
 const card='rounded-2xl border border-line bg-[#19191d] p-4 space-y-3 min-w-0 break-words'
 const flex='flex flex-wrap items-center gap-2'
 const stamp=(t:number|string)=>Number.isFinite(new Date(t).getTime())?new Date(t).toLocaleString():'Date unavailable'
@@ -146,7 +147,7 @@ export default function GameHub({uid,row,rig,status,image,checked,service,device
  case 'Improvement':return <section className={card}><label>Personal objectives, training preferences and notes · local to this account<textarea className={field+' block min-h-40 w-full'} maxLength={2000} value={notes} onChange={e=>edit(e.target.value)}/></label>
  <button className={primaryButton} onClick={()=>{try{localStorage.setItem(local+'.notes',notes);say('Notes saved locally.')}catch{say('Could not save notes.')}}}>Save notes</button>
  <p>{analysisStatus}</p><button className={btn} onClick={()=>go('Performance')}>Review performance observations</button></section>
- case 'Sessions':return <><section className={card}><h3>Launch activity · requests and process observations</h3>{activity(100)}</section>
+ case 'Sessions':return <>{desktop.isAvailable&&<Suspense fallback={<p>Loading sessions…</p>}><SessionHistory uid={uid} game={id} preset={layout.preset} blocked={blocked} receipts={history?.items} art={image}/></Suspense>}<section className={card}><h3>Launch activity · requests and process observations</h3>{activity(100)}</section>
  <section className={card}><h3>Rig sessions</h3>{!sessions.length&&<p>No matching Rig sessions available.</p>}
  {sessions.map(s=>{
  const receipt=sessionReceipt(history?.items??[],s.id,s.profileId)

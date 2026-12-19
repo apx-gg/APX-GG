@@ -79,7 +79,7 @@ export class LaunchSessions {
    }else if(this.controls.read(c.key)!==lease.value)throw Error()
    lease.owners.delete(s)
    if(c.key==='quiet')this.summarize(s)
-   c.outcome='released'
+   c.finishedAt=Date.now();c.outcome='released'
   }catch{c.outcome='failed';s.stage='Recovery required'}
  }
  manual(key:Effect){
@@ -89,7 +89,7 @@ export class LaunchSessions {
   for(const s of lease.owners){
    const c=s.changes.find(x=>x.key===key)
    if(key==='quiet')this.summarize(s)
-   if(c)c.outcome='manual override'
+   if(c){c.finishedAt=Date.now();c.outcome='manual override'}
   }
   this.leases.delete(key)
  }

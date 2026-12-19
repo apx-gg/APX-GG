@@ -33,7 +33,7 @@ export class LaunchCapture{
      Object.assign(state,{id,replay,status:'Starting'})
      save()
     },
-    started:()=>{if(token.live&&state.status==='Starting'){state.status='Recording';notify()}}
+    started:()=>{if(token.live&&state.status==='Starting'){state.status='Recording';state.startedAt=Date.now();notify()}}
    },record)
    if(!handle){
     if(record)throw Error('Unavailable')
@@ -49,6 +49,7 @@ export class LaunchCapture{
    notify()
    const result=await handle.completed.finally(()=>this.finalizers.delete(handle.completed))
    state.status=result.interrupted?'Review Studio':'Finalized'
+   if(!result.interrupted)state.finalizedAt=Date.now()
   }catch{
    state.status=state.id?'Review Studio':'Unavailable'
    s.issues.push('Check Studio source, storage, capture preferences and protected workloads.')

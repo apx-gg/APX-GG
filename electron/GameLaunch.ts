@@ -61,6 +61,22 @@ export class GameLaunch {
  private sessions?:LaunchSessions
  private ports:Ports
  private profiles:Profile[]=[]
+ private tracking=false
+ private linkPerformance=false
+ registered(){return this.profiles}
+ track(enabled:boolean,performance=false){
+  this.linkPerformance=enabled&&performance
+  if(!enabled&&this.tracking){
+   for(const [key,a] of this.observed){
+    if(a.requested!==null||a.session?.approved)continue
+    this.observed.delete(key);this.missing.delete(key)
+    this.mark(a,'Status unknown','Automatic observation disabled.')
+   }
+  }
+  this.tracking=enabled
+  if(enabled&&this.profiles.length&&!this.stopped)this.watch(12000)
+  else if(!this.observed.size&&!this.pending)this.release()
+ }
  private history:Activity[]=[]
  private observed=new Map<string,Activity>()
  private missing=new Map<string,number>()
@@ -82,7 +98,7 @@ export class GameLaunch {
   if(this.stopped)return
   let changed=false
   for(const a of this.history){
-   if(!a.session?.plan?.monitor||(!running(a.state)&&(!a.session.rig||a.session.rig.ended&&a.session.rig.restoration!=='pending')))continue
+   if(!a.session||(!a.session.plan?.monitor&&!this.linkPerformance)||(!running(a.state)&&(!a.session.rig||a.session.rig.ended&&a.session.rig.restoration!=='pending')))continue
    const next=rigObservation(a,rows,this.exactPid.get(a))
    if(next&&JSON.stringify(next)!==JSON.stringify(a.session.rig)){a.session.rig=next;changed=true}
   }
@@ -118,6 +134,7 @@ export class GameLaunch {
    this.mark(a,'Status unknown','Registration changed. Review the installation.')
    this.observed.delete(id)
   }
+  if(this.tracking)this.track(true,this.linkPerformance)
  }
  snapshot(){return structuredClone(this.history)}
  manual(key:'quiet'|'mode'){
@@ -169,6 +186,7 @@ export class GameLaunch {
    for(const a of this.observed.values())this.mark(a,'Status unknown','Process data became stale.')
    this.observed.clear()
   }
+  if(this.tracking&&this.profiles.length)this.watch(12000)
   if(now>=this.until){
    for(const a of this.observed.values())this.mark(a,'Status unknown','Observation ended. Refresh status to check again.')
    this.observed.clear();this.missing.clear();this.release()
@@ -190,7 +208,7 @@ export class GameLaunch {
   const exact=this.ports.monitor.snapshot().processes.filter(r=>r.executablePath&&files.some(f=>same(f,r.executablePath!)))
   if(exact.length===1)this.exactPid.set(a,exact[0].pid)
   this.mark(a,already?'Already running':'Running')
-  if(a.session?.plan?.monitor&&this.ports.rig)this.refreshRig(a)
+  if((a.session?.plan?.monitor||this.linkPerformance)&&this.ports.rig)this.refreshRig(a)
   this.watch(4*60*60*1000)
  }
  private sample(s:Snapshot){
@@ -273,6 +291,7 @@ export class GameLaunch {
   const a=this.create(p,now)
   this.pending=a
   this.mark(a,'Validating')
+  if(a.session&&cmd.named)a.session.named=cmd.named
   this.dispatching=true
   const valid=()=>this.pending===a&&!this.stopped&&this.profiles.some(x=>JSON.stringify(x)===JSON.stringify(p))
   try{
@@ -335,7 +354,7 @@ export class GameLaunch {
   }finally{
    this.dispatching=false
    if(this.pending===a&&!valid())this.mark(a,'Cancelled','Registration changed.')
-   if(!this.observed.size&&!this.pending)this.release()
+   if(!this.tracking&&!this.observed.size&&!this.pending)this.release()
   }
   return this.snapshot()
  }

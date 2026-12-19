@@ -1,10 +1,10 @@
 import type {Actions} from './profiles.ts'
 export type Stage='Idle'|'Preparing'|'Awaiting confirmation'|'Launching'|'Awaiting game process'|'Active session'|'Degraded session'|'Finalizing'|'Restoring'|'Completed'|'Failed'|'Recovery required'
 export type Effect=Exclude<keyof Actions,'capture'>
-export type Change={key:Effect;original:string;requested:string;verified?:string;at:number;outcome:'pending'|'released'|'manual override'|'failed'}
-export type Capture={status:'Checking'|'Ready'|'Starting'|'Recording'|'Finalizing'|'Finalized'|'Unavailable'|'Review Studio';id?:string;replay:boolean;at:number}
+export type Change={finishedAt?:number;key:Effect;original:string;requested:string;verified?:string;at:number;outcome:'pending'|'released'|'manual override'|'failed'}
+export type Capture={startedAt?:number;finalizedAt?:number;status:'Checking'|'Ready'|'Starting'|'Recording'|'Finalizing'|'Finalized'|'Unavailable'|'Review Studio';id?:string;replay:boolean;at:number}
 export type RigObservation={id:string;state:string;target?:string|number;guard?:number;transactions:number;restoration:string;ended:boolean}
-export type Session={rig?:RigObservation;deferred?:number;plan?:Actions;primary?:boolean;capture?:Capture;id:string;stage:Stage;confirmed?:number;approved?:number;changes:Change[];issues:string[]}
+export type Session={named?:string;rig?:RigObservation;deferred?:number;plan?:Actions;primary?:boolean;capture?:Capture;id:string;stage:Stage;confirmed?:number;approved?:number;changes:Change[];issues:string[]}
 
 // Never deserialize a grant or a capture stop handle from history.
 export function interruptedSession(raw:unknown):Session|undefined{

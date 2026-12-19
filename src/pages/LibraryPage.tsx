@@ -18,6 +18,7 @@ import {catalog,quickScan} from '../library/shared.ts'
 import {candidate,defaults,identify,installationState,key,label,library,locationKey,mediaGame,normalize,readDevice,readPrefs,register,type Entry,type Preferences} from '../library/registry.ts'
 import type {InstalledRigGame,RigGameDiscoveryResult} from '../rig/installedGames.ts'
 import type {StudioRigSnapshot,StudioRecordingFile} from '../studio/types.ts'
+const SessionHistory=lazy(()=>import('../library/SessionHistory.tsx'))
 const GameHub=lazy(()=>import('../library/GameHub.tsx'))
 type Row=ReturnType<typeof library>[number]
 const box='rounded-2xl border border-white/10 bg-[#19191d] p-4 space-y-3'
@@ -171,6 +172,8 @@ export function Workspace({uid}:{uid:string}){
  const action=(m:string)=>()=>void run(m,()=>discover(m))
  function enter(id:string){open(id);route({game:id})}
  useEffect(()=>{if(page>0&&page*32>=filtered.length)go(0)},[page,filtered.length])
+ const recap=params.get('recap')
+ useEffect(()=>{if(recap&&desktop.isAvailable)show('Sessions')},[recap])
  const requested=params.get('game')
  if(requested!==null){
   const row=rows.find(r=>r.id===requested&&hubUrl(r.id)!=='/library')
@@ -191,7 +194,7 @@ export function Workspace({uid}:{uid:string}){
  }
  const options=[...catalog,...rows.filter(r=>!info(r))]
  const count=visible.filter(installed).length
- const close=()=>{show('');say('')}
+ const close=()=>{show('');say('');if(recap)route({},{replace:true})}
  const favorite=(r:Row)=><button className="gl-icon" title="Favorite" aria-label={'Favorite '+r.name} aria-pressed={!!item(r).favorite} onClick={()=>change(r,{favorite:!item(r).favorite})}><Star size={17} fill={item(r).favorite?'currentColor':'none'}/></button>
  const context=(r:Row,x:number,y:number)=>{open(r.id);anchor({x,y});show('Menu')}
  const more=(r:Row)=><button className="gl-icon" aria-label={'Options for '+r.name} aria-haspopup="dialog" onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();context(r,rect.left,rect.bottom+4)}}><Ellipsis size={19}/></button>
@@ -232,6 +235,7 @@ export function Workspace({uid}:{uid:string}){
  {desktop.isAvailable&&<span role="status">{blocked?'Checks paused':statusText(auto)}</span>}
  {!!queue.length&&<button onClick={()=>{choose(queue);show('Add')}}>{queue.length} to review</button>}</div></div>
  <label className="gl-search"><Search size={16}/><input placeholder="Search games and tags" aria-label="Search games" value={query} onChange={e=>{search(e.target.value);go(0)}}/></label>
+ {desktop.isAvailable&&<button className="gl-tool" onClick={()=>show('Sessions')}>Sessions</button>}
  <button className="gl-tool" title="Manage collections" onClick={()=>show('Collections')}><FolderPlus size={16}/>Collections</button>
  <button className="gl-tool" aria-label="Customize" title="View options" onClick={()=>show('Customize')}><SlidersHorizontal size={16}/>View</button>
  <button className="gl-icon" aria-label="Manage" title="Manage library" onClick={()=>show('Add')}><Ellipsis size={20}/></button>
@@ -270,6 +274,7 @@ export function Workspace({uid}:{uid:string}){
  </Sheet>}
  {panel&&panel!=='Menu'&&<Sheet key={panel} title={panel==='Install'?hero?.name+' · Manage installations':panel==='Add'?'Manage library':panel==='Customize'?'View options':panel} close={close}>
  {alerts}
+ {panel==='Sessions'&&<Suspense fallback={<p>Loading sessions…</p>}><SessionHistory uid={uid} blocked={blocked} initial={recap??''} leave={close}/></Suspense>}
  {busy==='Deep'&&<button className={btn} onClick={()=>void studio.cancelRigGameDeepScan()}>Cancel scan</button>}
  {panel==='Add'&&<section className={box}>
  {desktop.isAvailable&&<div className="my-3 flex flex-wrap items-center gap-3">

@@ -14,7 +14,12 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
  export const fixtureProfiles=profiles=>settings.rigGameProfiles=profiles
  let settings={rigGameProfiles:[],rigGameDiscovery:{automaticQuickScan:false,enabledLaunchers:['steam','epic']}}
- export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings={...settings,...s},onDiscoveryBatch:cb=>{window.batch=cb;return ()=>window.batch=null},onDiscoveryHint:()=>()=>window.hintClean=true,discoverySettings:async()=>settings.rigGameDiscovery,onRigGameScanProgress:()=>()=>window.cleaned=true,
+ export const desktopBridge={isAvailable:true,studio:{onGamingHistory:()=>()=>{},gamingHistory:async cmd=>{
+ const state=window.fixtureSessions??={prefs:{tracking:false,media:false,performance:false,notify:false,days:90},rows:[
+ {id:'fixture-session',name:'Fixture game',game:'fixture',installation:'fixture-install',source:'External',start:Date.now()-60000,end:Date.now(),launch:'Play Only',note:'',state:'Completed',events:[],omit:[],favorite:false}]}
+ if(cmd.action==='edit')Object.assign(state.rows[0],cmd)
+ return structuredClone(state)
+ },receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings={...settings,...s},onDiscoveryBatch:cb=>{window.batch=cb;return ()=>window.batch=null},onDiscoveryHint:()=>()=>window.hintClean=true,discoverySettings:async()=>settings.rigGameDiscovery,onRigGameScanProgress:()=>()=>window.cleaned=true,
  pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async provider=>{
  if(window.fixtureWaiting)await new Promise(()=>{})
  if(window.fixtureEmpty||window.fixtureActive)return {registered:Object.fromEntries(settings.rigGameProfiles.map(p=>[p.id,true])),games:[],adapters:[]}
@@ -48,6 +53,16 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  }
  async function run(){
  render('a');await wait()
+ await click('Sessions')
+ await until(()=>document.body.innerText.includes('Track games on this PC'),'private sessions')
+ check(find('Private session note')&&!window.played&&!window.mediaLoads,'recap with no playback or unsolicited media read')
+ await click('☆ Favorite session')
+ check(find('★ Favorited')&&window.fixtureSessions.rows[0].favorite,'session favorite')
+ const note=find('Private session note')
+ note.value='fixture note';note.dispatchEvent(new FocusEvent('focusout',{bubbles:true}));await wait()
+ check(window.fixtureSessions.rows[0].note==='fixture note','private note persisted')
+ window.fixtureSessions.rows=[]
+ await click('Close')
  await click('Manage')
  const select=find('Catalog game');select.value='cs2';select.dispatchEvent(new Event('change',{bubbles:true}));await wait()
  await click('Close')

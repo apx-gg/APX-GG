@@ -132,6 +132,28 @@ test('Launch · client-only action restricted to registered Steam installations 
  assert.equal(opened,1)
 })
 
+test('Session tracking · passive tracking can be stopped without launch or authorization',async t=>{
+ const f=controlled(t)
+ f.service.track(true)
+ f.sample([processRow])
+ assert.equal(f.service.snapshot()[0].session.stage,'Active session')
+ assert.equal(f.count(),0)
+ f.service.track(false)
+ assert.equal(f.watching(),false)
+ assert.equal(f.service.snapshot()[0].state,'Status unknown')
+})
+test('Session tracking · disabling passive tracking preserves approved workload until verified exit',async t=>{
+ const f=controlled(t)
+ f.service.track(true)
+ await f.service.handle({...command,options:{...plain,monitor:true}})
+ f.sample([{...processRow,startedAt:'2026-01-01T00:01:01Z'}])
+ assert.equal(f.values.monitor,'true')
+ f.service.track(false)
+ assert.equal(f.values.monitor,'true')
+ f.sample([]);f.sample([])
+ assert.equal(f.values.monitor,'false')
+ assert.equal(f.service.snapshot()[0].session.changes[0].outcome,'released')
+})
 const options={monitor:true,quiet:true,mode:'Balanced',capture:'Off'}
 function controlled(t,extra={}){
  const values={monitor:'false',quiet:'false',mode:'Unchanged'},journal=[]
