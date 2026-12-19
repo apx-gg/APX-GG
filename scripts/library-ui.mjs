@@ -1,9 +1,10 @@
-import {mkdtemp,writeFile,mkdir} from 'node:fs/promises'
+import {mkdtemp,writeFile,mkdir,readFile,copyFile} from 'node:fs/promises'
 import {resolve,join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {build} from 'esbuild'
 import electron from 'electron'
 await mkdir('build/rig-validation',{recursive:true})
+const capture=process.argv.includes('--screenshots')
 const dir=await mkdtemp(resolve('build/rig-validation/library-'))
 await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','import.meta.env.DEV':'true'},outfile:join(dir,'ui.js'),
  plugins:[{name:'isolated',setup(b){
@@ -11,9 +12,12 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:`
  export const loadTeams=async()=>[],listCommunities=async()=>[],loadDirectConversations=async()=>[],supabase={rpc:()=>({abortSignal:()=>({throwOnError:async()=>({data:[]})})})}
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
+ export const fixtureProfiles=profiles=>settings.rigGameProfiles=profiles
  let settings={rigGameProfiles:[],rigGameDiscovery:{automaticQuickScan:false,enabledLaunchers:['steam','epic']}}
  export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings={...settings,...s},onDiscoveryBatch:cb=>{window.batch=cb;return ()=>window.batch=null},onDiscoveryHint:()=>()=>window.hintClean=true,discoverySettings:async()=>settings.rigGameDiscovery,onRigGameScanProgress:()=>()=>window.cleaned=true,
  pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async provider=>{
+ if(window.fixtureWaiting)await new Promise(()=>{})
+ if(window.fixtureEmpty||window.fixtureActive)return {registered:Object.fromEntries(settings.rigGameProfiles.map(p=>[p.id,true])),games:[],adapters:[]}
  if(!provider)return {registered:{},games:[],adapters:[]}
  window.providers=(window.providers||[]).concat(provider)
  if(provider==='epic')await new Promise(r=>window.resumeDiscovery=r)
@@ -23,6 +27,9 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  }}],stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {MemoryRouter} from 'react-router-dom'
+ import {fixtureProfiles} from '../platform/desktop.ts'
+ import {catalog} from './src/library/shared.ts'
+ import {key,locationKey} from './src/library/registry.ts'
  import {Workspace} from './src/pages/LibraryPage.tsx'
  import {DiscoveryLifecycle,DiscoveryPrompt,consent} from './src/library/AutomaticDiscovery.tsx'
  const root=createRoot(document.querySelector('#root')),wait=()=>new Promise(r=>setTimeout(r,90))
@@ -31,7 +38,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  const find=name=>document.querySelector('[aria-label="'+name+'"]')||[...document.querySelectorAll('button')].find(b=>b.textContent===name)
  const until=async (ready,label)=>{
   for(let i=0;i<25;i++){if(ready())return;await wait()}
-  throw Error(label+' timed out')
+  throw Error(label+' timed out '+document.body.innerText.slice(0,320))
  }
  const click=async n=>{
   await until(()=>find(n),'control '+n)
@@ -43,14 +50,21 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  render('a');await wait()
  await click('Manage')
  const select=find('Catalog game');select.value='cs2';select.dispatchEvent(new Event('change',{bubbles:true}));await wait()
+ await click('Close')
  await click('Favorite Counter-Strike 2')
  await click('List view')
+ await click('Customize')
+ const visibility=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Show featured banner')).querySelector('input')
+ visibility.click();await wait()
+ check(!document.querySelector('.gl-banner'),'hide featured')
+ visibility.click();await wait();await click('Close')
+ check(document.querySelector('.gl-banner')&&document.querySelector('.gl[data-layout=List]'),'restore banner and list')
  await click('Collections')
  const input=find('Collection name')
  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Practice')
  input.dispatchEvent(new Event('input',{bubbles:true}));await wait()
  await click('Create collection');await click('Add Counter-Strike 2')
- await click('Delete collection')
+ await click('Delete collection');await click('Close')
  render('b');await wait()
  check(!find('Favorite Counter-Strike 2'),'owner isolation')
  render('a');await wait()
@@ -92,12 +106,15 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await click('← Game Library')
  await click('Manage');await click('Choose executable');await click('Confirm identity and register in My Rig')
  check(find('Favorite Test'),'manual registration')
- await click('Scan for Games')
+ await click('Scan for Games');await click('Close')
+ check(!document.body.innerText.includes('Test.exe'),'default library hides technical paths')
+ await click('Options for Test');await click('Manage installations')
+ check(document.body.innerText.includes('Test.exe'),'installation details')
  await click('Preview')
  check(document.body.innerText.includes('Only this launch'),'profile preview')
- await click('Cancel')
+ await click('Cancel');await click('Close')
  await click('Play Test')
- check(window.played&&document.body.innerText.includes('Awaiting game')&&find('Play Test').disabled,'pending launch')
+ check(window.played&&find('Launching… Test')?.disabled,'pending launch')
  root.render(<MemoryRouter><DiscoveryLifecycle/><DiscoveryPrompt/><Workspace key="fresh" uid="fresh"/></MemoryRouter>)
  await until(()=>find('Allow automatic discovery'),'onboarding consent')
  check(!window.providers&&!find('Choose executable'),'private before consent')
@@ -109,30 +126,56 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await until(()=>window.resumeDiscovery&&find('Favorite Counter-Strike 2'),'progressive listing')
  check(!find('Favorite Uncertain'),'no speculative listings')
  window.resumeDiscovery()
- await until(()=>find('1 installation needs review'),'review queue')
+ await until(()=>find('1 to review'),'review queue')
  check(window.providers.join(',')==='steam,epic'&&!find('Favorite Uncertain'),'single discovery cycle')
  await consent(false)
  root.unmount();check(window.cleaned&&window.hintClean&&!window.batch,'cleanup')
  document.title='PASS library interactions'
  }
- run().catch(e=>document.title='FAIL '+e.message)
+ if(${capture}){
+  window.fixture=async phase=>{
+   const uid='preview'+phase
+   const profiles=phase==='library'||phase==='fallback'?(phase==='fallback'?[{id:'aimlabs',name:'Aimlabs',steam:'714010'}]:catalog.filter(g=>g.coverImage)).map((g,i)=>({
+    libraryGameId:g.id,id:'game-'+i,name:g.name,primaryExecutablePath:'C:'+String.fromCharCode(92)+'Games'+String.fromCharCode(92)+g.id+String.fromCharCode(92)+'game.exe',installationDirectory:'C:'+String.fromCharCode(92)+'Games'+String.fromCharCode(92)+g.id,
+    launcherAssociations:[{launcher:'steam',id:g.steam||String(100+i)}],executableNames:['game']})):[]
+   window.fixtureActive=true;fixtureProfiles(profiles)
+   localStorage.setItem(key(uid,true),JSON.stringify({verified:Object.fromEntries(profiles.map(p=>[locationKey(p),Date.now()]))}))
+   localStorage.setItem(key(uid),JSON.stringify({items:phase==='library'?{cs2:{name:'Counter-Strike 2',added:1,favorite:true}}:{},view:{featured:'siege'}}))
+   root.render(<MemoryRouter key={uid}><DiscoveryLifecycle/><Workspace uid={uid}/></MemoryRouter>)
+   await wait()
+   if(phase==='empty'){window.fixtureEmpty=true;await consent(true)}
+   if(phase==='loading'){window.fixtureWaiting=true;void consent(true)}
+   if(profiles.length)await consent(true)
+   await wait()
+  }
+  window.hit=click
+  document.title='ready to capture'
+ }else run().catch(e=>document.title='FAIL '+e.message)
  `}})
-await writeFile(join(dir,'index.html'),'<div id="root"></div><script src="ui.js"></script>')
+if(capture){
+ const css=(await readFile('dist/index.html','utf8')).match(/href="\/(assets\/[^"]+\.css)"/)?.[1]
+ if(!css)throw Error('Build frontend before capturing')
+ await copyFile(join('dist',css),join(dir,'library.css'))
+}
+await writeFile(join(dir,'index.html'),(capture?'<link rel="stylesheet" href="library.css"><style>body{background:#0b0b0d;color:white;padding:24px}#root{max-width:2080px;margin:auto}</style>':'')+'<div id="root"></div><script src="ui.js"></script>')
 await writeFile(join(dir,'main.cjs'),`
 const {app,BrowserWindow}=require('electron')
+app.commandLine.appendSwitch('force-device-scale-factor','1')
 app.setPath('userData',require('path').join(__dirname,'profile'))
 app.whenReady().then(()=>{
- const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}})
+ const w=new BrowserWindow({show:false,frame:false,webPreferences:{backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}})
+ w.webContents.on('console-message',d=>{if(d.level==='error')console.error(d.message)})
  w.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}))
  app.getAppMetrics()
  w.on('page-title-updated',(_,t)=>{
+ if(t==='ready to capture')require(${JSON.stringify(resolve('scripts/library-captures.cjs'))})(w).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)})
   if(t.startsWith('sample ')){
    const m=app.getAppMetrics()
    console.log(t,{processes:m.length,workingSetMiB:m.reduce((sum,r)=>sum+r.memory.workingSetSize,0)/1024,cpu:m.some(r=>!(r.cpu.percentCPUUsage>=0))?null:m.reduce((sum,r)=>sum+r.cpu.percentCPUUsage,0)})
   }
   if(/^(FAIL|PASS)/.test(t)){console.log(t);app.exit(t.startsWith('PASS')?0:1)}})
  w.loadFile(require('path').join(__dirname,'index.html'))
- setTimeout(()=>app.exit(2),15000)
+ setTimeout(()=>app.exit(2),45000)
 })`)
-const r=spawnSync(electron,[...process.platform==='linux'&&!process.env.DISPLAY?['--ozone-platform=headless','--disable-gpu']:[],join(dir,'main.cjs')],{stdio:'inherit',timeout:22000})
+const r=spawnSync(electron,[...process.platform==='linux'&&!process.env.DISPLAY?['--ozone-platform=headless','--disable-gpu']:[],join(dir,'main.cjs')],{stdio:'inherit',timeout:52000})
 if(r.status!==0)throw Error('Library UI validation failed')

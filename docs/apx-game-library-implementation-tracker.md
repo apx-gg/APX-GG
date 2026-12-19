@@ -1,5 +1,16 @@
 # APX Game Library implementation tracker
 
+## APX-LIB-UI-001 · Game Library visual redesign
+
+Local implementation on top of ba29483. The Library opens on Installed. Select a card to feature it temporarily, or use its menu to pin it. Play uses the existing preferred installation and authorization service. Game Hub settings retain launch profile editing. Right-click, Shift+F10 or the options button opens secondary actions. Manage installations contains paths, defaults, previews, activity, tags and Studio links. Folder reveal accepts a saved profile ID and validates the registered game file in the main process. Discovery and manual registration remain under Manage.
+
+View options include presets, density, sizes, list layout, artwork, banner and section order and visibility. Existing local custom artwork and packaged images are reused. Missing covers use generated initials. The mismatched FragPunk cover is suppressed in the Library. No external artwork source or polling service was added.
+
+Windows validation used isolated Electron fixtures with production CSS and simulated installation data. At 1280×720, 1920×1080 and 2560×1440 the standard grid showed 5, 7 and 8 columns with 220, 278 and 278 px banners respectively. First-row cards were visible at every size. These are Library viewport results. The desktop shell and scaling may change available width. Reproduce after the production build with node scripts/library-ui.mjs --screenshots. Twelve captures are local under build/rig-validation/library-ui-001.
+
+Regression 460/460 with no skips, failures or cancellations. Desktop and frontend type-checks, frontend production build, Electron bundle and interactive Library fixture passed. The existing bundle size warning remains. No physical gameplay, native folder reveal or restoration acceptance is inferred. LIB-004B remains pending.
+
+
 ## APX-LIB-DISC-003 · Automatic discovery UX amendment
 
 The desktop tour offers local discovery permission. Allow starts a background check of enabled providers. Users may continue through the tour, decline without repeated prompts, or change the preference in Game Library → Manage or My Rig. The main Library includes installed and favorite filters, recent activity, featured games and Game Hubs. Manual registration and troubleshooting remain in Manage.

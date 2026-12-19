@@ -1,0 +1,109 @@
+.gl{color:#f6f6f7;--dim:#aaaab4;--red:#e11d48;--gap:18px;--width:218px;font-size:14px;container:library/inline-size;padding-bottom:40px;min-width:0}
+.gl[data-dense=true]{--gap:10px}
+.gl[data-size=Compact]{--width:164px}
+.gl[data-size=Expanded]{--width:302px}
+.gl button:not(:disabled){cursor:pointer}
+.gl :is(button,select,input):focus-visible{outline:2px solid #ff7592;outline-offset:2px}
+.gl :disabled{opacity:.55}
+.gl-top,.gl-status,.gl-tool,.gl-search,.gl-icon,.gl-actions,.gl-hub,.gl-play,.gl-tabs,.gl-tools,.gl-tools label,.gl-line,.gl-sheet header,.gl-corner,.gl-overlay,.gl-eyebrow{display:flex;align-items:center;gap:9px}
+.gl-top{margin-bottom:18px;flex-wrap:wrap}
+.gl-top>div:first-child{margin-right:auto}
+.gl h1{font-size:26px;font-weight:700;letter-spacing:-.8px;line-height:1.2}
+.gl-status{font-size:12px;color:var(--dim);margin-top:5px;gap:12px}
+.gl-status span+span{padding-left:12px;border-left:1px solid #ffffff25}
+.gl-status button,.gl-empty button{color:#ff8098}
+.gl-tool,.gl-icon,.gl-search,.gl-hub,.gl-play,.gl-sheet button{border-radius:9px;justify-content:center;font-size:13px;font-weight:550;padding:0 14px;min-height:37px;background:#ffffff0e}
+.gl-icon{width:36px;padding:0;flex:none}
+.gl-icon[aria-pressed=true]{color:#ff5377}
+.gl-search{background:#15151a;color:var(--dim);border:1px solid #ffffff13;width:clamp(200px,23cqw,350px)}
+.gl-search input{width:100%;min-width:0;background:none;color:white;font:inherit;outline:none!important}
+.gl-search:focus-within{border-color:#db486b}
+.gl-banner,.gl-tile,.gl-art{position:relative;overflow:hidden;background:#19191d;isolation:isolate}
+.gl-banner{border-radius:16px;display:flex;align-items:center;height:clamp(220px,17cqw,278px)}
+.gl-art img,.gl-print{display:block;width:100%;height:100%;object-fit:cover;object-position:center 34%}
+.gl-banner .gl-art{position:absolute;inset:0 0 0 19%;z-index:-2}
+.gl-banner[data-title=siege] .gl-art{left:42%}
+.gl-banner[data-title=siege] img{object-position:50% 21%}
+.gl-banner[data-title=siege]:before{background:linear-gradient(90deg,#101014 42%,#101014a8 52%,transparent 75%),linear-gradient(0deg,#07070b44,transparent 55%)}
+.gl-banner:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#101014 20%,#101014cc 36%,#10101422 74%),linear-gradient(0deg,#07070b55,transparent 55%)}
+.gl-print{position:relative;background-image:repeating-linear-gradient(116deg,transparent 0 22px,#ffffff09 22px 24px),linear-gradient(115deg,#101014 2%,transparent 68%,#0e0d14ad);overflow:hidden}
+.gl-print svg{position:absolute;height:145%;width:auto;right:2%;top:-20%;color:#ffffff42;transform:rotate(27deg)}
+.gl-print b{position:absolute;right:18%;top:50%;transform:translateY(-50%) skew(-12deg);font-size:clamp(48px,7cqw,110px);letter-spacing:-.07em;color:#ffffffbf;font-weight:900}
+.gl-banner .gl-print{background-image:linear-gradient(120deg,#15141b 20%,#253950 55%,#147c91 82%,#142a3b)}
+.gl-banner .gl-print:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(118deg,transparent 0 45px,#fff1 45px 46px),linear-gradient(118deg,transparent 55%,#ffffff12 55% 58%,transparent 58%)}
+.gl-banner .gl-print b{font-size:clamp(80px,12cqw,190px)}
+.gl-copy{padding:0 clamp(22px,3cqw,55px);max-width:85%}
+.gl-eyebrow{font-weight:700;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:#f5ced6}
+.gl-eyebrow i{background:var(--red);height:12px;width:3px}
+.gl-copy h2{font-size:clamp(32px,3.3cqw,56px);font-weight:750;line-height:1.14;letter-spacing:-.04em;margin:10px 0 6px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.gl-copy p{font-size:13px;color:#d6d6da}
+.gl-actions{margin-top:22px}
+.gl-actions>*{min-height:40px}
+.gl-play{background:var(--red);min-width:99px;color:#fff;font-weight:700}
+.gl-play:disabled{background:#44444c;opacity:.85}
+.gl-hub,.gl-actions .gl-icon{background:#ffffff19;backdrop-filter:blur(8px)}
+.gl-tabs{margin:18px 0 22px;border-bottom:1px solid #ffffff14;gap:24px;flex-wrap:wrap;color:var(--dim)}
+.gl-tabs>button{height:44px;position:relative;font-weight:600;font-size:13px}
+.gl-tabs>button[aria-pressed=true]{color:white}
+.gl-tabs>button[aria-pressed=true]:after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:var(--red);border-radius:3px}
+.gl-tools{margin-left:auto;gap:16px;font-size:13px}
+.gl-tools label:first-child{position:relative}
+.gl-tools label:first-child select{position:absolute;inset:0;opacity:0;width:100%}
+.gl-tools label:focus-within{outline:1px solid white}
+.gl-tools select{background:transparent;color:inherit;cursor:pointer}
+.gl-tools option{background:#17171c;color:white}
+.gl-shelf{margin-bottom:calc(10px + var(--gap))}
+.gl-shelf h2{font-size:19px;letter-spacing:-.4px;font-weight:650;margin-bottom:12px}
+.gl-shelf small{color:var(--dim);font-size:12px;font-weight:450;margin-left:5px}
+.gl-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--width)),1fr))}
+.gl-tile{border-radius:12px}
+.gl-select{display:block;width:100%;text-align:left}
+.gl .gl-select:focus-visible{outline-offset:-3px}
+.gl-select .gl-art{aspect-ratio:16/10}
+.gl-caption{display:grid;gap:3px;padding:12px 14px}
+.gl-caption strong{font-size:14px;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.gl-caption small{margin:0}
+.gl-tile[data-selected=true]{box-shadow:0 0 0 2px #e11d48}
+.gl-corner,.gl-overlay{position:absolute;right:8px;top:8px;gap:5px}
+.gl-corner .gl-icon,.gl-overlay .gl-icon{width:30px;min-height:30px;background:#08090ebe}
+.gl-overlay{top:auto;bottom:78px;left:10px;right:auto;opacity:0;pointer-events:none}
+.gl-overlay .gl-play{min-height:32px;min-width:74px}
+.gl-tile:hover .gl-overlay,.gl-tile:focus-within .gl-overlay{opacity:1;pointer-events:auto}
+.gl[data-layout=List] .gl-grid{display:grid;grid-template-columns:1fr;gap:6px}
+.gl[data-layout=List] .gl-select{display:flex;align-items:center;padding-right:210px}
+.gl[data-layout=List] .gl-art{width:112px;flex:none}
+.gl[data-layout=List] .gl-caption{min-width:0}
+.gl[data-layout=List] :is(.gl-corner,.gl-overlay){top:50%;transform:translateY(-50%)}
+.gl[data-layout=List] .gl-overlay{right:84px;left:auto;bottom:auto;opacity:1;pointer-events:auto}
+.gl-sheet{border:1px solid #ffffff19;border-radius:16px;background:#18181d;color:white;margin:auto;width:min(720px,95vw);max-height:88vh;box-shadow:0 25px 85px #0009}
+.gl-sheet::backdrop{background:#0009}
+.gl-sheet>div{padding:20px}
+.gl-sheet header{justify-content:space-between;font-size:18px;font-weight:650;margin-bottom:15px}
+.gl-sheet section{border:0;padding:4px;background:transparent}
+.gl-sheet label{display:flex;align-items:center;gap:8px}
+.gl-sheet :is(select,input:not([type=checkbox])){width:auto;max-width:100%;min-height:36px}
+.gl-sheet :is(button,select,input){border-radius:8px}
+.gl-sheet .gl-line{margin-top:6px}
+.gl-line label{margin-right:auto}
+.gl-menu{position:fixed;margin:0;width:245px;max-height:calc(100vh - 20px);border-radius:12px}
+.gl-menu::backdrop{background:#0003}
+.gl-menu>div{padding:6px}
+.gl-menu button{display:block;width:100%;text-align:left;background:none;min-height:34px}
+.gl-menu hr{border-color:#ffffff1c;margin:5px}
+.gl-empty{text-align:center;padding:32px;color:var(--dim)}
+.gl-loading{height:100px;margin-bottom:18px;border-radius:12px;background:repeating-linear-gradient(90deg,#19191d 0 19%,transparent 19% 20%)}
+.gl button:not(:disabled):hover{color:white}
+.gl :is(.gl-hub,.gl-icon,.gl-tool,.gl-sheet button):not(:disabled):hover{background-color:#ffffff21}
+.gl .gl-play:not(:disabled):hover{background-color:#fc2959}
+@media(prefers-reduced-motion:no-preference){
+.gl[data-motion=true] :is(.gl-tile,.gl-overlay,.gl-art img){transition:transform .18s ease,opacity .16s ease}
+.gl[data-motion=true] .gl-tile:hover{transform:translateY(-2px)}
+.gl[data-motion=true] .gl-tile:hover img{transform:scale(1.035)}
+}
+@media(hover:none){.gl-overlay{opacity:1;pointer-events:auto}}
+@container library (max-width:860px){
+.gl-tabs{gap:12px}.gl-top>div:first-child{width:100%}.gl-search{flex:1}.gl-banner .gl-art{left:0}.gl-banner:before{background:linear-gradient(90deg,#101014eb,#10101444)}
+}
+@container library (max-width:560px){
+.gl-tools{margin-left:0;width:100%;padding-bottom:8px}.gl-status{flex-wrap:wrap}.gl-search{min-width:100%}.gl-copy{max-width:100%;padding:16px}.gl-actions{gap:5px}.gl-hub{padding:0 8px}.gl-play{min-width:70px}.gl[data-layout=List] .gl-art{width:66px}.gl[data-layout=List] .gl-select{padding-right:84px}.gl[data-layout=List] .gl-overlay{position:static;transform:none;padding:6px 10px}
+}

@@ -1,3 +1,4 @@
+import {Play as PlayIcon,Loader,Gamepad2} from 'lucide-react'
 import {intelligence} from '../intel/operations.ts'
 import {safeLink} from '../intel/feed.ts'
 import {Link} from 'react-router-dom'
@@ -120,6 +121,13 @@ export function Play({row,uid,service,checked,details=false,rediscover}:{row:Row
   if(!p)return
   try{localStorage.setItem(storage,locationKey(p));warn('Default saved.');window.dispatchEvent(new Event('library-preference'))}
   catch{warn('Could not save preference.')}
+ }
+ if(!details){
+  const playing=!!live&&running(live.state)
+  const text=playing?'Playing':live?'Launching…':'Play'
+  const Icon=playing?Gamepad2:live?Loader:PlayIcon
+  return <button className="gl-play" title={reason||text} aria-label={text+' '+row.name} disabled={!!reason||pending||!!live}
+   onClick={()=>{if(p)void start(p,true)}}><Icon size={15} fill={live?'none':'currentColor'}/>{text}</button>
  }
  return <div className={'space-y-2 '+(details?'':'p-3 pt-0')}>
  {row.profiles.length>0&&(details||row.profiles.length>1||!p)&&<div className="flex flex-wrap items-center gap-2">

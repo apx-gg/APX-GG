@@ -69,6 +69,7 @@ type DesktopWindow = Window & {
     }
     studio: {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      showInstallation:(id:string)=>Promise<void>
       launchGame:(command:import('../library/launch.ts').LaunchRequest)=>Promise<import('../library/launch.ts').Activity[]>
       onGameActivity:(cb:(history:import('../library/launch.ts').Activity[])=>void)=>()=>void
       onDiscoveryBatch:(callback:(games:import('../rig/installedGames.ts').InstalledRigGame[])=>void)=>()=>void
@@ -264,6 +265,7 @@ export const desktopBridge = {
       pendingRig=task
       return task
     },
+    showInstallation(id:string){return requireStudioDesktop().showInstallation(id)},
     launchGame(command:import('../library/launch.ts').LaunchRequest){return requireStudioDesktop().launchGame(command)},
     onGameActivity(cb:(history:import('../library/launch.ts').Activity[])=>void){return requireStudioDesktop().onGameActivity(cb)},
     onDiscoveryBatch(callback:(games:import('../rig/installedGames.ts').InstalledRigGame[])=>void){return requireStudioDesktop().onDiscoveryBatch(callback)},

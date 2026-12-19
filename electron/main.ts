@@ -1,6 +1,6 @@
 import {devicePermissions,manage} from './LaunchPermissionDialog.ts'
 import {GameLaunch} from './GameLaunch.ts'
-import {validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
+import {gamePath,validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
 import {writeFileSync,renameSync} from 'node:fs'
 import {directSteamPlay} from '../src/library/launch.ts'
 import {sequence} from '../src/library/profiles.ts'
@@ -1066,6 +1066,16 @@ function registerStudioIpc() {
     observedGames=ids
   })
   app.once('will-quit',stopObserving)
+  ipcMain.handle('library:show-installation',async(event,id:unknown)=>{
+    requireMain(event)
+    if(typeof id!=='string'||!mainWindow?.isFocused())throw Error('Unavailable')
+    const profile=(await studioManager.deviceSettings()).rigGameProfiles.find(p=>p.id===id)
+    const file=profile?.primaryExecutablePath
+    if(!file||!profile?.installationDirectory||!gamePath(file,profile.installationDirectory))throw Error('Invalid installation')
+    const entry=await lstat(file)
+    if(!entry.isFile()||entry.isSymbolicLink())throw Error('Unavailable')
+    shell.showItemInFolder(file)
+  })
   ipcMain.handle('studio:discovery-settings',async event=>{
     requireMain(event)
     return (await studioManager.deviceSettings()).rigGameDiscovery

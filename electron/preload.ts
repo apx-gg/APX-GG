@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   }),
   studio: Object.freeze({
     getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    showInstallation:(id:string)=>ipcRenderer.invoke('library:show-installation',id),
     launchGame: (command:import('../src/library/launch.ts').LaunchRequest)=>ipcRenderer.invoke('library:request',command),
     onGameActivity: (cb:(history:import('../src/library/launch.ts').Activity[])=>void)=>{
       const listener=(_event:Electron.IpcRendererEvent,history:import('../src/library/launch.ts').Activity[])=>cb(history)
