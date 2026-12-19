@@ -53,6 +53,10 @@ export function matchRunningGameProfiles(profiles: readonly RigGameProfile[], pr
     if (!owners?.size) continue
     if (owners.size !== 1) { ambiguous.add(key); continue }
     const profileId = [...owners][0]!
+    if(profileId.startsWith('discovered-')){
+      const expected=profiles.find(p=>p.id===profileId)?.primaryExecutablePath
+      if(!expected||expected.toLowerCase()!==process.executablePath?.replaceAll('/','\\').toLowerCase())continue
+    }
     const pids = matches.get(profileId) ?? new Set<number>(); pids.add(process.pid); matches.set(profileId, pids)
   }
   return { matches, ambiguous: [...ambiguous] }

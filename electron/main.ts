@@ -67,6 +67,7 @@ const screenCaptureManager = new ScreenCaptureManager(() => mainWindow, (url) =>
 const studioManager = new StudioManager(() => mainWindow)
 const studioNativeRecording = new StudioNativeRecording()
 const rigProcessMonitor = new RigProcessMonitor()
+import {additions,permitted,excluded,classify as classifyDiscovery} from '../src/library/discovery.ts'
 const rigGameDiscovery = new RigGameDiscovery()
 const launchLog=path.join(app.getPath('userData'),'library-activity-v1.json')
 function journal(history:import('../src/library/launch.ts').Activity[]){
@@ -1053,16 +1054,64 @@ function registerStudioIpc() {
     if(args.length!==1)throw Error('Invalid library request')
     return launchService.handle(args[0])
   })
-  ipcMain.handle('studio:rig-installed-games', async event => {
+  // Recheck launcher metadata on a new observed game, never trust a process name as an install.
+  let observedGames=new Set<number>()
+  const stopObserving=rigProcessMonitor.subscribe(sample=>{
+    if(!sample.available||sample.stale)return
+    const ids=new Set(sample.processes.filter(p=>p.category==='game'&&p.executablePath).map(p=>p.pid))
+    if([...ids].some(id=>!observedGames.has(id))&&mainWindow&&!mainWindow.isDestroyed())
+      mainWindow.webContents.send('studio:discovery-hint')
+    observedGames=ids
+  })
+  app.once('will-quit',stopObserving)
+  ipcMain.handle('studio:discovery-settings',async event=>{
+    requireMain(event)
+    return (await studioManager.deviceSettings()).rigGameDiscovery
+  })
+  ipcMain.handle('studio:rig-installed-games', async (event,provider?:string) => {
     requireMain(event)
     const settings=await studioManager.deviceSettings()
     if(activeGameplay||overlayManager.foregroundGame||compatibility||protectedWorkloads().length)throw Error('Discovery paused during protected work')
-    const result=await rigGameDiscovery.quickScan(process.platform,process.env,settings.rigGameDiscovery.enabledLaunchers)
+    const prefs=settings.rigGameDiscovery
+    const automatic=provider!==undefined
+    const enabled=prefs.enabledLaunchers.filter(p=>!automatic||p===provider)
+    const ready=()=>!!mainWindow?.isVisible()&&!mainWindow.isMinimized()&&!activeGameplay&&!overlayManager.foregroundGame&&!compatibility&&!protectedWorkloads().length&&!centerBlocked()
+    if(automatic&&(!prefs.automaticQuickScan||!enabled.length||!ready()))throw Error('Discovery paused')
+    const batch:import('../src/rig/installedGames.ts').InstalledRigGame[]=[]
+    let sentAt=0
+    const result=await rigGameDiscovery.quickScan(process.platform,process.env,enabled,{
+      found:g=>{
+        if(!automatic||!permitted(g,prefs)||!['listing','profile'].includes(classifyDiscovery(g)))return
+        batch.push(g)
+        if(Date.now()-sentAt<200||!ready()||event.sender.isDestroyed())return
+        sentAt=Date.now()
+        event.sender.send('studio:discovery-batch',batch.splice(0))
+      },
+      allowed:file=>!excluded(file,prefs),running:()=>!automatic||ready()
+    })
+    result.games=result.games.filter(g=>permitted(g,prefs))
     const registered:Record<string,boolean>={}
     for(const profile of settings.rigGameProfiles){
       const file=profile.primaryExecutablePath
-      if(!file||!/^[a-z]:\\[^:]+\.exe$/i.test(file)||file.includes('..'))continue
+      if(!file||excluded(file,prefs)||!/^[a-z]:\\[^:]+\.exe$/i.test(file)||file.includes('..'))continue
       registered[profile.id]=await lstat(file).then(info=>info.isFile()&&!info.isSymbolicLink(),()=>false)
+    }
+    if(automatic){
+      if(!ready())throw Error('Discovery paused')
+      for(const g of result.games){
+        const safe=[]
+        for(const exe of g.executableCandidates){
+          if(await lstat(exe.path).then(f=>f.isFile()&&!f.isSymbolicLink(),()=>false))safe.push(exe)
+        }
+        g.executableCandidates=safe
+      }
+      const profiles=additions(result.games,settings.rigGameProfiles,registered)
+      if(profiles.some((p,i)=>p!==settings.rigGameProfiles[i])){
+        const next=await studioManager.reconcileDiscovered(settings,profiles,ready)
+        launchService.configure(next.rigGameProfiles)
+        rigGameBoost.setProfiles(next.rigGameProfiles,next.rigPerformanceTarget,next.rigPerformanceDisplayId,next.rigGuard)
+        for(const p of next.rigGameProfiles)if(!Object.hasOwn(registered,p.id))registered[p.id]=true
+      }
     }
     return {...result,registered}
   })

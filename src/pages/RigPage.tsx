@@ -2,6 +2,8 @@ import {hardwareCard} from '../intel/deviceEvidence.ts'
 import {AttachEvidence} from '../intel/AttachEvidence.tsx'
 import {label} from '../intel/ecosystem.ts'
 import '../rig/workspace.css'
+import {needsReview} from '../library/discovery.ts'
+import {useDiscovery,syncDiscoverySettings,statusText} from '../library/AutomaticDiscovery.tsx'
 import {quickScan} from '../library/shared.ts'
 import {useResourcePolicy} from '../resourcePolicy.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -138,7 +140,7 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
   const benchmarkOwns = useRef(false)
   const ownsCalibration = useRef(false)
   const startupDiscoveryChecked=useRef(false)
-  const autoDiscoveryOnGamesEntry=useRef(false)
+  const automatic=useDiscovery()
   useEffect(()=>desktopBridge.studio.onRigGameScanProgress(setDeepScanProgress),[])
   useEffect(() => {
     if (mode !== 'system-audit' && mode !== 'configuration' && mode !== 'startup') return
@@ -329,11 +331,29 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
     finally{setGameScanBusy(false);setDeepScanProgress(null)}
   }
   async function scanConfiguredGameLocations(){setGameScanBusy(true);setError('');try{const found=await desktopBridge.studio.scanConfiguredRigGameLocations();setInstalledGames(current=>[...current,...found.filter(game=>!current.some(old=>old.installationId===game.installationId))])}catch(cause){setError(cause instanceof Error?cause.message:'Configured folders could not be scanned.')}finally{setGameScanBusy(false);setDeepScanProgress(null)}}
+  async function removeProfile(profile:RigGameProfile){
+    if(!settings)return
+    const rigGameProfiles=settings.rigGameProfiles.filter(p=>p.id!==profile.id)
+    const prefs=settings.rigGameDiscovery
+    const ids=profile.launcherAssociations?.map(a=>a.id)??[]
+    if(!prefs.automaticQuickScan||!ids.length)return saveGameProfiles(rigGameProfiles)
+    const ignoredGameIds=[...new Set([...prefs.ignoredGameIds,...ids])]
+    if(ignoredGameIds.length>500){setError('Discovery ignore list is full. Disable automatic discovery before removing this profile.');return}
+    await persistChange(async()=>{
+      const saved=await desktopBridge.studio.updateSettings({rigGameProfiles,rigGameDiscovery:{...prefs,ignoredGameIds}})
+      syncDiscoverySettings(saved.rigGameDiscovery)
+      return saved
+    })
+  }
   async function saveGameProfiles(profiles: RigGameProfile[]) {
     try { await save({ rigGameProfiles: profiles }); return true }
     catch { return false }
   }
-  async function saveGameDiscovery(patch:Partial<StudioRigSnapshot['settings']['rigGameDiscovery']>){if(!settings)return;try{await save({rigGameDiscovery:{...settings.rigGameDiscovery,...patch}})}catch(cause){setError(cause instanceof Error?cause.message:'Game discovery settings could not be saved.')}}
+  async function saveGameDiscovery(patch:Partial<StudioRigSnapshot['settings']['rigGameDiscovery']>){if(!settings)return;try{const next={...settings.rigGameDiscovery,...patch};await persistChange(async()=>{
+    const saved=await desktopBridge.studio.updateSettings({rigGameDiscovery:next})
+    syncDiscoverySettings(saved.rigGameDiscovery)
+    return saved
+  })}catch(cause){setError(cause instanceof Error?cause.message:'Game discovery settings could not be saved.')}}
 
   async function addGameProfile() {
     const name = gameNameDraft.trim()
@@ -363,9 +383,9 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
     const p=settings.rigGameProfiles.find(x=>x.id===hubLocation.state?.profile)
     if(p)setGameSearch(p.name)
   },[mode,settings,hubLocation,hubUser])
-  useEffect(()=>{if(!settings||startupDiscoveryChecked.current)return;startupDiscoveryChecked.current=true;if(settings.rigGameDiscovery.startupRefresh)void scanInstalledGames()},[settings?.rigGameDiscovery.startupRefresh])
-  useEffect(()=>{if(mode!=='games'){autoDiscoveryOnGamesEntry.current=false;return}if(settings?.rigGameDiscovery.automaticQuickScan&&!autoDiscoveryOnGamesEntry.current){autoDiscoveryOnGamesEntry.current=true;void scanInstalledGames()}},[mode,settings?.rigGameDiscovery.automaticQuickScan])
+  useEffect(()=>{if(!settings||startupDiscoveryChecked.current)return;startupDiscoveryChecked.current=true;if(!settings.rigGameDiscovery.automaticQuickScan&&settings.rigGameDiscovery.startupRefresh)void scanInstalledGames()},[settings?.rigGameDiscovery.startupRefresh])
   const registeredExecutableNames=new Set(settings?.rigGameProfiles.flatMap(profile=>profile.executableNames.map(name=>name.toLowerCase()))??[])
+  const pendingReview=automatic.review.filter(g=>needsReview(g,settings?.rigGameProfiles??[]))
   const discoveredProcessCandidates=(snapshot?.processMonitor?.processes??[]).filter(process=>process.category==='game'&&!registeredExecutableNames.has(process.name.replace(/\.exe$/i,'').toLowerCase())&&!settings?.rigGameDiscovery.ignoredGameIds.includes(process.name.toLowerCase())&&!dismissedGameCandidates.includes(process.name.toLowerCase()))
   const lastPlayed=new Map((snapshot?.gameBoost?.sessions??[]).filter(session=>session.endedAt).map(session=>[session.profileId,session.endedAt??0]))
   const filteredGameProfiles=[...(settings?.rigGameProfiles??[])].filter(profile=>`${profile.name} ${profile.executableNames.join(' ')} ${profile.launcherAssociations?.map(item=>item.launcher).join(' ')??''}`.toLowerCase().includes(gameSearch.toLowerCase())&&(gameLauncherFilter==='all'?(true):gameLauncherFilter==='manual'?!profile.launcherAssociations?.length:profile.launcherAssociations?.some(item=>item.launcher===gameLauncherFilter)===true)).sort((a,b)=>gameSort==='recent'?(lastPlayed.get(b.id)??0)-(lastPlayed.get(a.id)??0):a.name.localeCompare(b.name))
@@ -798,8 +818,13 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
           {gameScanBusy&&deepScanProgress&&<><span role="status" className="text-xs text-muted">{deepScanProgress.current==='Complete'?'Finished':deepScanProgress.paused?deepScanProgress.current:`Scanned ${deepScanProgress.directories} of at most ${deepScanProgress.maximum} folders`} · {deepScanProgress.candidates} candidates</span>{!deepScanProgress.paused?<button type="button" className={secondaryButton} onClick={()=>void desktopBridge.studio.pauseRigGameDeepScan()}>Pause</button>:<button type="button" className={secondaryButton} onClick={()=>void desktopBridge.studio.resumeRigGameDeepScan()}>Resume</button>}<button type="button" className={secondaryButton} onClick={()=>void desktopBridge.studio.cancelRigGameDeepScan()}>Cancel scan</button></>}
           <span className="text-xs text-muted">Steam and Epic manifests are supported. Deep Scan only inspects the folder you select; uncertain candidates require review.</span></div>
         {gameAdapters.length > 0 && <ul className="grid gap-2 md:grid-cols-2" aria-label="Game launcher support">{gameAdapters.map(adapter=><li key={adapter.launcher} className="rounded border border-line p-2 text-sm"><strong className="capitalize">{adapter.launcher}</strong><small className="block text-muted">{adapter.support==='unavailable'?'Unsupported adapter':adapter.available?'Available':'Not detected'} · {adapter.reason}</small></li>)}</ul>}
-        {settings&&<details className="rounded-lg border border-line p-3"><summary>Discovery settings</summary><div className="mt-3 grid gap-2 md:grid-cols-2">
-          <label className="flex gap-2"><input type="checkbox" checked={settings.rigGameDiscovery.automaticQuickScan} onChange={event=>void saveGameDiscovery({automaticQuickScan:event.target.checked})}/>Allow automatic Quick Scan when requested by Game Library</label>
+        <p role="status" className="text-sm text-muted">{statusText(automatic)}</p>
+        {automatic.games.filter(g=>!settings?.rigGameProfiles.some(p=>p.installationDirectory===g.installPath)).map(g=><p key={g.installationId}>{g.name} · Installed · No linked Rig profile</p>)}
+        {!!pendingReview.length&&<button className={secondaryButton} onClick={()=>setInstalledGames(pendingReview)}>Review uncertain installations ({pendingReview.length})</button>}
+        {settings&&<details className="rounded-lg border border-line p-3"><summary>Discovery settings</summary>
+          {!!settings.rigGameDiscovery.ignoredGameIds.length&&<details><summary>Ignored discovery entries</summary>
+          {settings.rigGameDiscovery.ignoredGameIds.map(id=><button className={secondaryButton} key={id} onClick={()=>void saveGameDiscovery({ignoredGameIds:settings.rigGameDiscovery.ignoredGameIds.filter(key=>key!==id)})}>Allow {id}</button>)}</details>}<div className="mt-3 grid gap-2 md:grid-cols-2">
+          <label className="flex gap-2"><input type="checkbox" checked={settings.rigGameDiscovery.automaticQuickScan} onChange={event=>void saveGameDiscovery({automaticQuickScan:event.target.checked})}/>Automatically find installed games on this PC</label>
           <label className="flex gap-2"><input type="checkbox" checked={settings.rigGameDiscovery.startupRefresh} onChange={event=>void saveGameDiscovery({startupRefresh:event.target.checked})}/>Refresh launcher manifests at startup</label>
           <label className="flex gap-2"><input type="checkbox" checked={settings.rigGameDiscovery.liveNotifications} onChange={event=>void saveGameDiscovery({liveNotifications:event.target.checked})}/>Offer known unregistered games found in process monitoring</label>
           <label>Max directories per Deep Scan<select className={field} value={settings.rigGameDiscovery.maximumDirectories} onChange={event=>void saveGameDiscovery({maximumDirectories:Number(event.target.value)})}><option value={1000}>1,000</option><option value={3000}>3,000</option><option value={6000}>6,000</option><option value={10000}>10,000</option></select></label>
@@ -839,7 +864,7 @@ export function RigPanel({ onReading, mode, simpleMode = false, graphPresentatio
               <p className="text-xs text-muted">{profile.executableNames.map(name => `${name}.exe`).join(', ')}</p>
               <p className="text-xs text-muted">{profile.installationDirectory??'Install folder not recorded'}</p>
               <p role="status" className="text-sm">{snapshot.processMonitor?.available ? match?.running ? 'Detected running' : 'Not running' : 'Process detection unavailable'}</p>
-            </div></div><div className="flex gap-2"><button type="button" className={secondaryButton} onClick={()=>editGameProfile(profile)}>Edit</button><button type="button" className={secondaryButton} disabled={working} onClick={() => void saveGameProfiles(settings.rigGameProfiles.filter(item => item.id !== profile.id))}>Remove</button></div></div>
+            </div></div><div className="flex gap-2"><button type="button" className={secondaryButton} onClick={()=>editGameProfile(profile)}>Edit</button><button type="button" className={secondaryButton} disabled={working} onClick={() => void removeProfile(profile)}>Remove</button></div></div>
             <div className="mt-3 grid gap-3 md:grid-cols-3"><label>Profile preset<select className={field} value={profile.preset} disabled={working} onChange={event => {
               const preset = event.target.value as RigGameProfile['preset']; const goal: RigGameProfile['performanceGoal'] = preset === 'competitive' ? 'competitive' : preset === 'quality' ? 'visual-quality' : preset === 'creator' ? 'content-creation' : preset === 'custom' ? 'custom' : 'balanced'
               void saveGameProfiles(settings.rigGameProfiles.map(item => item.id === profile.id ? { ...item, preset, performanceGoal: goal } : item))

@@ -83,7 +83,18 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
       ipcRenderer.on('library:activity',listener)
       return ()=>ipcRenderer.removeListener('library:activity',listener)
     },
-    getRigInstalledGames: () => ipcRenderer.invoke('studio:rig-installed-games') as Promise<import('../src/rig/installedGames.js').RigGameDiscoveryResult>,
+    onDiscoveryBatch:(callback:(games:import('../src/rig/installedGames.js').InstalledRigGame[])=>void)=>{
+      const notify=(_event:Electron.IpcRendererEvent,games:import('../src/rig/installedGames.js').InstalledRigGame[])=>callback(games)
+      ipcRenderer.on('studio:discovery-batch',notify)
+      return ()=>ipcRenderer.removeListener('studio:discovery-batch',notify)
+    },
+    onDiscoveryHint:(callback:()=>void)=>{
+      const notify=()=>callback()
+      ipcRenderer.on('studio:discovery-hint',notify)
+      return ()=>ipcRenderer.removeListener('studio:discovery-hint',notify)
+    },
+    discoverySettings:()=>ipcRenderer.invoke('studio:discovery-settings'),
+    getRigInstalledGames: (provider?:string) => ipcRenderer.invoke('studio:rig-installed-games',provider) as Promise<import('../src/rig/installedGames.js').RigGameDiscoveryResult>,
     deepScanRigGameFolder: () => ipcRenderer.invoke('studio:rig-game-deep-scan') as Promise<import('../src/rig/installedGames.js').InstalledRigGame[]>,
     cancelRigGameDeepScan: () => ipcRenderer.invoke('studio:rig-game-deep-scan-cancel') as Promise<void>,
     onRigGameScanProgress: (callback: (progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void) => { const listener=(_event:Electron.IpcRendererEvent,progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>callback(progress);ipcRenderer.on('studio:rig-game-scan-progress',listener);return()=>ipcRenderer.removeListener('studio:rig-game-scan-progress',listener) },

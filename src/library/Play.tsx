@@ -96,7 +96,7 @@ export function Play({row,uid,service,checked,details=false,rediscover}:{row:Row
  const events=history.filter(e=>row.profiles.some(x=>x.id===e.profile&&locationKey(x)===e.installation))
  const live=events.find(e=>running(e.state)||active(e.state))
  const event=live??(p?activityFor(history,p):events[0])
- const reason=!row.profiles.length?'Register an installation first.':!p?selection?'Preferred installation missing. Choose a replacement.':'Select an installation.':
+ const reason=!row.profiles.length?'No supported launch profile.':!p?selection?'Preferred installation missing. Choose a replacement.':'Select an installation.':
  adapter(p)==='unavailable'?'Unsupported launcher or incomplete profile. Use the official client.':checked?.[p.id]===false?'File missing. Rediscover it or edit the profile.':''
  const session=event?.session
  const labelKey=key(uid,true)+'.lastLaunch.'+row.id

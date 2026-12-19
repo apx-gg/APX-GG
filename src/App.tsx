@@ -41,6 +41,7 @@ function OnboardingTourRedirect() {
 
 import {desktopBridge as lifecycleBridge} from './platform/desktop.ts'
 import {publishPolicy,activityChanged} from './resourcePolicy.ts'
+import {DiscoveryLifecycle} from './library/AutomaticDiscovery.tsx'
 function AppFocusLifecycle() {
   const path=useLocation().pathname
   useEffect(()=>{
@@ -92,7 +93,7 @@ function App() {
             <Route path="/mfa/challenge" element={<MfaChallengePage />} />
             <Route element={<RequireAuth />}>
               <Route path="onboarding" element={<OnboardingTourRedirect />} />
-              <Route element={<AppShell />}>
+              <Route element={<><DiscoveryLifecycle/><AppShell /></>}>
                 <Route index element={<HomePage />} />
                 <Route path="social" element={<SocialPage />} />
                 <Route path="communities/:slug/channels/:channelId" element={<Suspense fallback={<p className="p-5 text-sm text-muted" role="status">Loading…</p>}><CommunitiesPage /></Suspense>} />

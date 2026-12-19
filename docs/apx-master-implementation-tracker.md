@@ -1,5 +1,16 @@
 # APX master implementation tracker
 
+## APX-LIB-DISC-003 · Automatic discovery UX amendment
+
+The desktop tour offers local discovery permission. Allow starts a background check of enabled providers. Users may continue through the tour, decline without repeated prompts, or change the preference in Game Library → Manage or My Rig. The main Library includes installed and favorite filters, recent activity, featured games and Game Hubs. Manual registration and troubleshooting remain in Manage.
+
+Verified launcher metadata can populate the Library and My Rig even without launch support. Steam and Epic send progressive batches, with review items separated from accepted listings. Supported unique executable matches create device profiles with no launch or optimization grants. A missing, untouched automatic profile can be rebound to a new location under a fresh profile identity. Ambiguous or customized profiles require review. Discovery checks enabled launcher locations on consent, startup, eligible focus or process hints and at five-minute idle intervals. No new process watcher or automatic deep scan. External process recognition depends on available shared observations and launcher evidence.
+
+The Aimlabs preflight exposed a small Unity player filtered out in favor of a crash helper. Discovery now checks Unity layout and rejects Unity crash helpers. Windows gameplay validation remains paused. No game was launched to validate this amendment.
+
+Automated checks passed on Windows. Regression 459/459 including the 453-test baseline, desktop and frontend type-checks, frontend production build, Electron bundle and isolated Library interaction fixture. The frontend chunk warning remains. The fixture simulates launcher metadata. Live onboarding, relocation and external launches still need supervised confirmation. LIB-004 physical acceptance remains open.
+
+
 ## APX-LIB-004B · Windows reconciliation · 2026-12-19
 
 [Windows acceptance record](apx-game-library-windows-acceptance.md) · Recovered 8822017 → 2b19a33 → 17ec5bc on codex/lib004b-windows. All 453 tests passed including the recovered Rig archive, plus three adaptive reruns, both type-checks, both builds and the Electron fixture. Checklist 1–2 complete. Supervised checks 3–12 deferred by operator. LIB-004 remains open.

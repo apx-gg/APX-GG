@@ -71,7 +71,10 @@ type DesktopWindow = Window & {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
       launchGame:(command:import('../library/launch.ts').LaunchRequest)=>Promise<import('../library/launch.ts').Activity[]>
       onGameActivity:(cb:(history:import('../library/launch.ts').Activity[])=>void)=>()=>void
-      getRigInstalledGames: () => Promise<import('../rig/installedGames.ts').RigGameDiscoveryResult>
+      onDiscoveryBatch:(callback:(games:import('../rig/installedGames.ts').InstalledRigGame[])=>void)=>()=>void
+      onDiscoveryHint:(callback:()=>void)=>()=>void
+      discoverySettings:()=>Promise<import('../rig/gameDiscoverySettings.ts').RigGameDiscoverySettings>
+      getRigInstalledGames: (provider?:string) => Promise<import('../rig/installedGames.ts').RigGameDiscoveryResult>
       deepScanRigGameFolder: () => Promise<import('../rig/installedGames.ts').InstalledRigGame[]>
       cancelRigGameDeepScan: () => Promise<void>
       onRigGameScanProgress: (callback:(progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void)=>()=>void
@@ -263,7 +266,10 @@ export const desktopBridge = {
     },
     launchGame(command:import('../library/launch.ts').LaunchRequest){return requireStudioDesktop().launchGame(command)},
     onGameActivity(cb:(history:import('../library/launch.ts').Activity[])=>void){return requireStudioDesktop().onGameActivity(cb)},
-    getRigInstalledGames() { return requireStudioDesktop().getRigInstalledGames() },
+    onDiscoveryBatch(callback:(games:import('../rig/installedGames.ts').InstalledRigGame[])=>void){return requireStudioDesktop().onDiscoveryBatch(callback)},
+    onDiscoveryHint(callback:()=>void){return requireStudioDesktop().onDiscoveryHint(callback)},
+    discoverySettings(){return requireStudioDesktop().discoverySettings()},
+    getRigInstalledGames(provider?:string) { return requireStudioDesktop().getRigInstalledGames(provider) },
     deepScanRigGameFolder() { return requireStudioDesktop().deepScanRigGameFolder() },
     cancelRigGameDeepScan() { return requireStudioDesktop().cancelRigGameDeepScan() },
     onRigGameScanProgress(callback:(progress:{directories:number;maximum:number;candidates:number;current:string;paused:boolean})=>void) { return requireStudioDesktop().onRigGameScanProgress(callback) },

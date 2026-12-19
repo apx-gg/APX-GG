@@ -2,6 +2,8 @@ import { access, lstat, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { installationIdentity, mergeInstalledGames, parseEpicManifest, parseSteamAppManifest, parseSteamInstallDir, parseSteamLibraryFolders, type InstalledRigGame, type RigGameLauncher, type RigGameDiscoveryAdapter, type RigGameDiscoveryResult } from '../../src/rig/installedGames.js'
 
+type ScanScope={found?:(game:InstalledRigGame)=>void;allowed:(file:string)=>boolean;running:()=>boolean}
+const unrestricted:ScanScope={allowed:()=>true,running:()=>true}
 function originalLocal(value:string){return /^[a-z]:\\/i.test(value)&&!value.slice(2).includes(':')&&!value.includes('..')}
 async function manifest(file:string){
  const info=await lstat(file)
@@ -19,7 +21,15 @@ const unverifiedReasons:Partial<Record<RigGameLauncher,string>>={
   rockstar:'No documented local Rockstar game-install manifest is currently integrated.',
   minecraft:'Minecraft Launcher profiles are not parsed because profile metadata does not reliably prove a full game installation.',
 }
-const excludedExecutables=/^(setup|install|uninstall|update|updater|crashreporter|crashhandler|launcher|bootstrap|helper|redist|vc_redist|dxsetup)([-_.].*)?$/i
+// Unity players can be small launch stubs. Keep them review-only and require the matching game layout.
+async function plausibleGameBinary(file:string){
+  const size=(await stat(file)).size
+  if(size>=1024*1024)return true
+  const root=path.dirname(file)
+  return size>0 && (await stat(file.slice(0,-4)+'_Data')).isDirectory()
+    && (await stat(path.join(root,'UnityPlayer.dll'))).isFile()
+}
+const excludedExecutables=/^(setup|install|uninstall|update|updater|unitycrashhandler(?:32|64)?|crashreporter|crashhandler|launcher|bootstrap|helper|redist|vc_redist|dxsetup)([-_.].*)?$/i
 
 export class RigGameDiscovery {
   private deepScanCancelled=false
@@ -76,24 +86,26 @@ export class RigGameDiscovery {
         :{launcher,support:'unavailable',available:false,reason:unverifiedReasons[launcher]??'No validated local adapter is available.'})
   }
 
-  async quickScan(platform=process.platform,env:NodeJS.ProcessEnv=process.env,enabled:readonly RigGameLauncher[]=launchers):Promise<RigGameDiscoveryResult>{
+  async quickScan(platform=process.platform,env:NodeJS.ProcessEnv=process.env,enabled:readonly RigGameLauncher[]=launchers,scope=unrestricted):Promise<RigGameDiscoveryResult>{
     if(this.scanning)throw Error('Discovery already active')
     this.scanning=true
     try{
-    const [steam,epic,ubisoft,riot,adapters]=await Promise.all([enabled.includes('steam')?this.scanSteam(platform,env):Promise.resolve([]),enabled.includes('epic')?this.scanEpic(platform,env):Promise.resolve([]),enabled.includes('ubisoft')?this.scanUbisoft(platform,env):Promise.resolve([]),enabled.includes('riot')?this.scanRiot(platform,env):Promise.resolve([]),this.adapterStatus(platform,env)])
+    const [steam,epic,ubisoft,riot,adapters]=await Promise.all([enabled.includes('steam')?this.scanSteam(platform,env,scope):Promise.resolve([]),enabled.includes('epic')?this.scanEpic(platform,env,scope):Promise.resolve([]),enabled.includes('ubisoft')?this.scanUbisoft(platform,env,scope):Promise.resolve([]),enabled.includes('riot')?this.scanRiot(platform,env,scope):Promise.resolve([]),this.adapterStatus(platform,env)])
     return {games:mergeInstalledGames([...steam,...epic,...ubisoft,...riot]),adapters,scannedAt:Date.now()}
     }finally{this.scanning=false}
   }
 
-  async scanUbisoft(platform=process.platform,env:NodeJS.ProcessEnv=process.env):Promise<InstalledRigGame[]>{
+  async scanUbisoft(platform=process.platform,env:NodeJS.ProcessEnv=process.env,scope=unrestricted):Promise<InstalledRigGame[]>{
     if(platform!=='win32')return []
     const games:InstalledRigGame[]=[]
     for(const root of this.ubisoftRoots(env)){
       let entries;try{entries=await readdir(root,{withFileTypes:true})}catch{continue}
       for(const entry of entries.filter(item=>item.isDirectory()&&!item.isSymbolicLink()).slice(0,1000)){
         const installPath=path.join(root,entry.name)
+        if(!scope.running())break
+        if(!scope.allowed(installPath))continue
         try{const children=await readdir(installPath,{withFileTypes:true}),executables=children.filter(item=>item.isFile()&&/\.exe$/i.test(item.name)&&!excludedExecutables.test(path.basename(item.name,'.exe'))).slice(0,40)
-          const candidates=await Promise.all(executables.map(async item=>{const candidate={name:path.basename(item.name,'.exe'),path:path.join(installPath,item.name),certainty:'user-review' as const};try{return (await stat(candidate.path)).size>=1024*1024?candidate:null}catch{return null}}))
+          const candidates=await Promise.all(executables.map(async item=>{const candidate={name:path.basename(item.name,'.exe'),path:path.join(installPath,item.name),certainty:'user-review' as const};try{return await plausibleGameBinary(candidate.path)?candidate:null}catch{return null}}))
           const valid=candidates.filter((candidate):candidate is NonNullable<typeof candidate>=>candidate!==null);if(!valid.length)continue
           const id=`ubisoft-local-${installationIdentity('ubisoft',installPath).slice(-8)}`
           games.push({id,installationId:installationIdentity(id,installPath),name:entry.name,launcher:'ubisoft',launchers:[{launcher:'ubisoft',id:entry.name}],installPath,installVerified:true,executableCandidates:valid,source:'documented-default-location',confidence:'medium',requiresConfirmation:true})
@@ -103,7 +115,7 @@ export class RigGameDiscovery {
     return mergeInstalledGames(games)
   }
 
-  async scanRiot(platform=process.platform,env:NodeJS.ProcessEnv=process.env):Promise<InstalledRigGame[]>{
+  async scanRiot(platform=process.platform,env:NodeJS.ProcessEnv=process.env,scope=unrestricted):Promise<InstalledRigGame[]>{
     if(platform!=='win32')return []
     const root=this.riotRoot(env);if(!root)return []
     const titles=[
@@ -115,6 +127,8 @@ export class RigGameDiscovery {
     ]
     const games:InstalledRigGame[]=[]
     for(const title of titles){const installPath=path.join(root,title.directory),candidates=[] as InstalledRigGame['executableCandidates']
+      if(!scope.running())break
+      if(!scope.allowed(installPath))continue
       for(const relative of title.executables){const candidatePath=path.join(installPath,relative);try{if((await stat(candidatePath)).isFile())candidates.push({name:path.basename(candidatePath,'.exe'),path:candidatePath,certainty:'launcher-metadata'})}catch{/* documented candidate path is absent */}}
       if(!candidates.length)continue
       games.push({id:`riot-${title.id}`,installationId:installationIdentity(`riot-${title.id}`,installPath),name:title.name,launcher:'riot',launchers:[{launcher:'riot',id:title.id}],installPath,installVerified:true,executableCandidates:candidates,source:'documented-default-location',confidence:'verified',requiresConfirmation:true})
@@ -122,7 +136,7 @@ export class RigGameDiscovery {
     return mergeInstalledGames(games)
   }
 
-  async scanSteam(platform=process.platform,env:NodeJS.ProcessEnv=process.env):Promise<InstalledRigGame[]>{
+  async scanSteam(platform=process.platform,env:NodeJS.ProcessEnv=process.env,scope=unrestricted):Promise<InstalledRigGame[]>{
     if(platform!=='win32')return []
     const roots=this.steamRoots(env),games:InstalledRigGame[]=[]
     for(const root of roots){
@@ -130,18 +144,24 @@ export class RigGameDiscovery {
       try{libraries=parseSteamLibraryFolders(await manifest(path.join(root,'steamapps','libraryfolders.vdf')),root)}catch{/* library list may not exist yet */}
       for(const library of libraries.slice(0,32)){
         if(!/^[a-z]:\\/i.test(library)||library.includes('..'))continue
+        if(!scope.running())break
+        if(!scope.allowed(library))continue
         const appsPath=path.join(library,'steamapps')
         let entries
         try{entries=await readdir(appsPath,{withFileTypes:true})}catch{continue}
         for(const entry of entries.slice(0,5000)){
-          if(games.length>=2000)break
+          if(!scope.running()||games.length>=2000)break
           const match=entry.name.match(/^appmanifest_(\d{1,12})\.acf$/i)
           if(!entry.isFile()||!match)continue
           try{
             const text=await manifest(path.join(appsPath,entry.name)),installDir=parseSteamInstallDir(text)
             if(!installDir||installDir.includes(':')||installDir==='.'||installDir.includes('..')||/[\\/]/.test(installDir))continue
             const installPath=path.join(library,'steamapps','common',installDir),game=parseSteamAppManifest(text,installPath)
-            if(game&&game.id===`steam-${match[1]}`)games.push(await this.verifyInstallation(game))
+            if(game&&scope.allowed(installPath)&&game.id===`steam-${match[1]}`){
+              const verified=await this.verifyInstallation(game)
+              games.push(verified)
+              scope.found?.(verified)
+            }
           }catch{/* Ignore malformed metadata and inaccessible installations. */}
         }
       }
@@ -149,7 +169,7 @@ export class RigGameDiscovery {
     return mergeInstalledGames(games).slice(0,2000)
   }
 
-  async scanEpic(platform=process.platform,env:NodeJS.ProcessEnv=process.env):Promise<InstalledRigGame[]>{
+  async scanEpic(platform=process.platform,env:NodeJS.ProcessEnv=process.env,scope=unrestricted):Promise<InstalledRigGame[]>{
     if(platform!=='win32')return []
     const root=this.epicManifestRoot(env)
     if(!root)return []
@@ -157,13 +177,14 @@ export class RigGameDiscovery {
     try{entries=await readdir(root,{withFileTypes:true})}catch{return []}
     const games:InstalledRigGame[]=[]
     for(const entry of entries.slice(0,5000)){
-      if(games.length>=2000)break
+      if(!scope.running()||games.length>=2000)break
       if(!entry.isFile()||!entry.name.toLowerCase().endsWith('.item'))continue
       try{
         const parsed=parseEpicManifest(await manifest(path.join(root,entry.name)))
-        if(!parsed||!originalLocal(parsed.installPath))continue
+        if(!parsed||!originalLocal(parsed.installPath)||!scope.allowed(parsed.installPath)||parsed.executableCandidates.some(c=>!scope.allowed(c.path)))continue
         const verified=await this.verifyInstallation(parsed)
         games.push(verified)
+        scope.found?.(verified)
       }catch{/* Ignore malformed, incomplete or inaccessible manifests. */}
     }
     return mergeInstalledGames(games).slice(0,2000)
@@ -176,7 +197,7 @@ export class RigGameDiscovery {
     if(!candidates.length){
       try{const children=await readdir(game.installPath,{withFileTypes:true});candidates=await Promise.all(children.filter(item=>item.isFile()&&item.name.toLowerCase().endsWith('.exe')&&!excludedExecutables.test(path.basename(item.name,'.exe'))).slice(0,20).map(async item=>{
         const candidate={name:path.basename(item.name,'.exe'),path:path.join(game.installPath,item.name),certainty:'user-review' as const}
-        try{return (await stat(candidate.path)).size>=1024*1024?candidate:null}catch{return null}
+        try{return await plausibleGameBinary(candidate.path)?candidate:null}catch{return null}
       })).then(values=>values.filter((v):v is NonNullable<typeof v>=>v!==null))}catch{/* No safe candidate in the game root. */}
     }
     return {...game,installVerified:true,executableCandidates:candidates,confidence:'verified',requiresConfirmation:true}

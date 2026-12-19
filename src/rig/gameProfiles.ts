@@ -67,9 +67,9 @@ export function validateRigGameProfilesPatch(value: unknown): RigGameProfile[] {
   return normalized
 }
 
-/** Matches only the executable names the user explicitly associated with a profile. */
+/** Automatic profiles require a matching path. Manual name associations remain supported. */
 export function detectRunningRigGames(profiles: readonly RigGameProfile[], processes: readonly RigProcessInfo[]) {
   const running = new Set(processes.map(process => normalizeExecutable(process.name)).filter(Boolean))
   const paths=new Set(processes.map(process=>process.executablePath?.replaceAll('/','\\').toLowerCase()).filter((value):value is string=>!!value))
-  return profiles.map(profile => ({ profile, running: profile.executableNames.some(name => running.has(name))||[profile.primaryExecutablePath,...(profile.associatedExecutablePaths??[])].some(value=>!!value&&paths.has(value.replaceAll('/','\\').toLowerCase())) }))
+  return profiles.map(profile => ({ profile, running: (!profile.id.startsWith('discovered-')&&profile.executableNames.some(name => running.has(name)))||[profile.primaryExecutablePath,...(profile.associatedExecutablePaths??[])].some(value=>!!value&&paths.has(value.replaceAll('/','\\').toLowerCase())) }))
 }

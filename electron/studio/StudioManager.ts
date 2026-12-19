@@ -233,6 +233,16 @@ export class StudioManager {
     })
   }
 
+  reconcileDiscovered(expected:StudioSettings,profiles:StudioSettings['rigGameProfiles'],allowed:()=>boolean){
+    return this.queueSettingsWrite(async()=>{
+      await this.loadSettings()
+      if(!allowed()||!this.settings.rigGameDiscovery.automaticQuickScan||
+        JSON.stringify(expected.rigGameDiscovery)!==JSON.stringify(this.settings.rigGameDiscovery)||
+        JSON.stringify(expected.rigGameProfiles)!==JSON.stringify(this.settings.rigGameProfiles))throw Error('Discovery changed during scan')
+      return this.applySettings({rigGameProfiles:profiles})
+    })
+  }
+
   private queueSettingsWrite(action: () => Promise<StudioSettings>) {
     const write = this.settingsWrites.then(action)
     this.settingsWrites = write.catch(() => undefined)

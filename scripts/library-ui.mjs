@@ -11,13 +11,20 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:`
  export const loadTeams=async()=>[],listCommunities=async()=>[],loadDirectConversations=async()=>[],supabase={rpc:()=>({abortSignal:()=>({throwOnError:async()=>({data:[]})})})}
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
- let settings={rigGameProfiles:[]}
- export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings=s,onRigGameScanProgress:()=>()=>window.cleaned=true,
- pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async()=>({registered:{},games:[],adapters:[]})}}`}))
+ let settings={rigGameProfiles:[],rigGameDiscovery:{automaticQuickScan:false,enabledLaunchers:['steam','epic']}}
+ export const desktopBridge={isAvailable:true,studio:{receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings={...settings,...s},onDiscoveryBatch:cb=>{window.batch=cb;return ()=>window.batch=null},onDiscoveryHint:()=>()=>window.hintClean=true,discoverySettings:async()=>settings.rigGameDiscovery,onRigGameScanProgress:()=>()=>window.cleaned=true,
+ pickRigGameExecutables:async()=>[{name:'Test',path:'C:\\\\Games\\\\Test.exe'}],getRigInstalledGames:async provider=>{
+ if(!provider)return {registered:{},games:[],adapters:[]}
+ window.providers=(window.providers||[]).concat(provider)
+ if(provider==='epic')await new Promise(r=>window.resumeDiscovery=r)
+ const game={id:'steam-730',installationId:'fixture',launcher:'steam',launchers:[{launcher:'steam',id:'730'}],name:'Counter-Strike 2',installVerified:true,confidence:'verified',source:'launcher-manifest',executableCandidates:[]}
+ return {registered:{},games:provider==='steam'?[game]:[{...game,launcher:'epic',name:'Uncertain',confidence:'medium',installationId:'pending'}],adapters:[]}
+ }}}`}))
  }}],stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
  import {createRoot} from 'react-dom/client'
  import {MemoryRouter} from 'react-router-dom'
  import {Workspace} from './src/pages/LibraryPage.tsx'
+ import {DiscoveryLifecycle,DiscoveryPrompt,consent} from './src/library/AutomaticDiscovery.tsx'
  const root=createRoot(document.querySelector('#root')),wait=()=>new Promise(r=>setTimeout(r,90))
  const render=id=>root.render(<MemoryRouter><Workspace key={id} uid={id}/></MemoryRouter>)
  const check=(v,m)=>{if(!v)throw Error(m)}
@@ -34,7 +41,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  }
  async function run(){
  render('a');await wait()
- await click('Add Game')
+ await click('Manage')
  const select=find('Catalog game');select.value='cs2';select.dispatchEvent(new Event('change',{bubbles:true}));await wait()
  await click('Favorite Counter-Strike 2')
  await click('List view')
@@ -83,7 +90,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await click('Open Game Hub')
  check(document.body.innerText.includes('Game Hub · Casual'),'hub preference restore')
  await click('← Game Library')
- await click('Add Game');await click('Choose executable');await click('Confirm identity and register in My Rig')
+ await click('Manage');await click('Choose executable');await click('Confirm identity and register in My Rig')
  check(find('Favorite Test'),'manual registration')
  await click('Scan for Games')
  await click('Preview')
@@ -91,7 +98,21 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  await click('Cancel')
  await click('Play Test')
  check(window.played&&document.body.innerText.includes('Awaiting game')&&find('Play Test').disabled,'pending launch')
- root.unmount();check(window.cleaned,'cleanup')
+ root.render(<MemoryRouter><DiscoveryLifecycle/><DiscoveryPrompt/><Workspace key="fresh" uid="fresh"/></MemoryRouter>)
+ await until(()=>find('Allow automatic discovery'),'onboarding consent')
+ check(!window.providers&&!find('Choose executable'),'private before consent')
+ await click('No thanks')
+ check(!window.providers&&!find('Allow automatic discovery'),'decline respected')
+ await click('Manage')
+ const toggle=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Automatically find installed games'))
+ toggle.querySelector('input').click()
+ await until(()=>window.resumeDiscovery&&find('Favorite Counter-Strike 2'),'progressive listing')
+ check(!find('Favorite Uncertain'),'no speculative listings')
+ window.resumeDiscovery()
+ await until(()=>find('1 installation needs review'),'review queue')
+ check(window.providers.join(',')==='steam,epic'&&!find('Favorite Uncertain'),'single discovery cycle')
+ await consent(false)
+ root.unmount();check(window.cleaned&&window.hintClean&&!window.batch,'cleanup')
  document.title='PASS library interactions'
  }
  run().catch(e=>document.title='FAIL '+e.message)
