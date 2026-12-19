@@ -48,7 +48,7 @@ export function Options({value,base,set}:{value:Partial<Actions>;base:Actions;se
 export function Preview({value}:{value:Actions}){
  const list=sequence(value)
  return <ol className="space-y-1 text-xs text-muted">
- <li>1. Check installation, launcher and running processes. Confirm Play in APX Desktop. Review recurring permissions in Game Hub Settings.</li>
+ <li>1. Play opens verified Steam games directly. Standalone games and new automation may need confirmation. Review permissions in Game Hub Settings.</li>
  <li>2. Launch. After process confirmation · {list.join(' → ')||'No automation'}.</li>
  <li>3. On exit or lost observation · {list.length?'release owned actions, retain shared workloads and manual changes':'end tracking'}.</li>
  <li>Optional failures leave gameplay alone. Windows validation pending. Battery Saver requires battery power.</li>
@@ -87,7 +87,7 @@ export function LaunchEditor({uid,game,name}:{uid:string;game:string;name:string
  <label className="block"><input type="checkbox" checked={!!draft.brief} onChange={e=>edit({...draft,brief:e.target.checked})}/> Intel · show cached Game Hub headlines before play, when available</label>
  <label className="block"><input type="checkbox" checked={!!draft.ask} onChange={e=>edit({...draft,ask:e.target.checked})}/> Ask in Library before activating this profile for externally launched games</label>
  <p>Session tracking · verified processes only. External games default to observation. Each activation needs approval.</p>
- <p>Post-session behavior · temporary actions release automatically. Review available receipts in My Rig. Monitoring shows matched Game Boost, target and Frame Guard data. My Rig retains all optimization permissions and restoration. No tuning or automatic debrief.</p>
+ <p>Post-session behavior · temporary actions release automatically. Review available receipts in My Rig. Monitoring shows matched Game Boost, target and Frame Guard data. My Rig retains all optimization permissions and restoration. Session recaps are optional. Hardware tuning stays locked.</p>
  <Preview value={value}/>
  <div className="flex flex-wrap gap-2">
  <button className={primaryButton} onClick={()=>commit(b=>saveProfile(b,draft))}>Save and prefer</button>

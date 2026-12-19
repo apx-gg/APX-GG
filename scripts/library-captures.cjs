@@ -18,8 +18,20 @@ module.exports=async function capture(w){
   console.log(name,shot.getSize())
   await fs.writeFile(path.join(dir,name+'.png'),shot.toPNG())
  }
+ const debug=w.webContents.debugger
+ debug.attach('1.3')
+ await debug.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
  await js("window.fixture('library')")
- for(const [width,height] of [[1280,720],[2560,1440],[1920,1080]]){
+ w.setContentSize(1280,720)
+ w.webContents.setZoomFactor(1.25)
+ await debug.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+ await wait()
+ const scaled=await js("[innerWidth,document.documentElement.scrollWidth,matchMedia('(prefers-reduced-motion: reduce)').matches,getComputedStyle(document.querySelector('.gl-tile')).transitionDuration]")
+ console.log(scaled)
+ if(scaled[0]!==1024||scaled[1]>1024||!scaled[2]||parseFloat(scaled[3])>0.001)throw Error('Zoom or motion')
+ w.webContents.setZoomFactor(1)
+ await debug.sendCommand('Emulation.setEmulatedMedia',{features:[]})
+ for(const [width,height] of [[800,600],[1280,720],[2560,1440],[1920,1080]]){
   w.setContentSize(width,height)
   await wait()
   const layout=await js(`(()=>{
@@ -30,6 +42,15 @@ module.exports=async function capture(w){
   if(layout[0]!==width||layout[1]!==height||layout[2]>width||layout[3]<220||layout[3]>280||layout[4]>=height||layout[6])throw Error('Layout check failed')
   await save('library-'+width+'x'+height)
  }
+ await js("document.querySelector('.gl-select').focus()")
+ await wait()
+ if(!await js("document.activeElement.matches('.gl-select')&&!!document.activeElement.getAttribute('aria-label')&&getComputedStyle(document.activeElement).outlineStyle!=='none'"))throw Error('Missing accessible card focus')
+ await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}))")
+ await wait()
+ if(!await js("document.activeElement.closest('dialog')?.classList.contains('gl-menu')"))throw Error('Keyboard menu focus')
+ await js("document.querySelector('dialog').dispatchEvent(new Event('cancel'))")
+ await wait()
+ await js("document.activeElement.blur()")
  await save('featured','.gl-banner')
  await save('installed','.gl-shelf')
  await js("document.querySelector('.gl-tile').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:240,clientY:460}))")

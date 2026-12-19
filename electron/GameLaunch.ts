@@ -196,7 +196,11 @@ export class GameLaunch {
   this.missing.delete(p.id)
   const previous=this.observed.get(p.id)
   if(previous){
-   if(!previous.started||!start||previous.started===start)return
+   if(!previous.started||!start||previous.started===start){
+    // Only fresh, exact identity evidence extends a long-running game.
+    this.watch(12000)
+    return
+   }
    this.observed.delete(p.id)
    this.mark(previous,'Status unknown','Process identity changed. Automation released.')
   }

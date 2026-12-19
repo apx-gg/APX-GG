@@ -78,6 +78,14 @@ export function ingest(store:Store,a:Activity,game:string,name:string,enabledAt:
  }
  return before!==JSON.stringify(r)
 }
+// Export public-facing fields only. Notes are free text and require separate opt-in.
+export function exportRows(rows:RecordRow[],notes=false){
+ const clean=(text:string)=>text.replace(/(?:[a-z]:[\\/]|\\\\|file:\/\/|\/(?:home|Users|mnt)\/)[^\r\n]*/gi,'[private path]')
+ return rows.map(r=>({game:clean(r.name),start:new Date(r.start).toISOString(),end:r.end?new Date(r.end).toISOString():null,
+  durationMs:duration(r),state:r.state,launch:clean(r.launch),source:r.source,favorite:r.favorite,
+  ...(notes?{note:clean(r.note)}:{}),
+  events:r.events.filter(e=>!r.omit.includes('media')||!e.text.startsWith('Studio')).map(e=>({at:e.at,text:clean(e.text)}))}))
+}
 export function duration(r:RecordRow){return r.state==='Completed'&&r.end&&r.end>=r.start?r.end-r.start:null}
 export function summary(rows:RecordRow[],now=Date.now()){
  const times=new Map<string,number>()

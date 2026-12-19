@@ -154,6 +154,17 @@ test('Session tracking · disabling passive tracking preserves approved workload
  assert.equal(f.values.monitor,'false')
  assert.equal(f.service.snapshot()[0].session.changes[0].outcome,'released')
 })
+test('Library retains long games only while the registered identity is confirmed',async t=>{
+ const f=controlled(t)
+ await f.service.handle({action:'status'})
+ f.sample([processRow])
+ f.advance(4*3600000-5000)
+ f.sample([processRow])
+ f.advance(6000)
+ assert.equal(f.service.snapshot()[0].state,'Running')
+ f.sample([]);f.sample([])
+ assert.equal(f.service.snapshot()[0].state,'Exited')
+})
 const options={monitor:true,quiet:true,mode:'Balanced',capture:'Off'}
 function controlled(t,extra={}){
  const values={monitor:'false',quiet:'false',mode:'Unchanged'},journal=[]

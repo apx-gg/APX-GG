@@ -4,7 +4,8 @@ import {spawnSync} from 'node:child_process'
 import {build} from 'esbuild'
 import electron from 'electron'
 await mkdir('build/rig-validation',{recursive:true})
-const capture=process.argv.includes('--screenshots')
+const measure=process.argv.includes('--resources')
+const capture=process.argv.includes('--screenshots')||measure
 const dir=await mkdtemp(resolve('build/rig-validation/library-'))
 await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','import.meta.env.DEV':'true'},outfile:join(dir,'ui.js'),
  plugins:[{name:'isolated',setup(b){
@@ -14,9 +15,10 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  export const useAuth=()=>({user:{id:'a'}}),loadProfileGames=async()=>[],loadSocialOverview=async()=>({friends:[],blocked:[]})
  export const fixtureProfiles=profiles=>settings.rigGameProfiles=profiles
  let settings={rigGameProfiles:[],rigGameDiscovery:{automaticQuickScan:false,enabledLaunchers:['steam','epic']}}
- export const desktopBridge={isAvailable:true,studio:{onGamingHistory:()=>()=>{},gamingHistory:async cmd=>{
+ export const desktopBridge={isAvailable:true,studio:{onGamingHistory:()=>()=>{},sessionPreferences:async()=>window.fixtureSessions.prefs,gamingHistory:async cmd=>{
  const state=window.fixtureSessions??={prefs:{tracking:false,media:false,performance:false,notify:false,days:90},rows:[
  {id:'fixture-session',name:'Fixture game',game:'fixture',installation:'fixture-install',source:'External',start:Date.now()-60000,end:Date.now(),launch:'Play Only',note:'',state:'Completed',events:[],omit:[],favorite:false}]}
+ if(cmd.action==='privacy')state.prefs=cmd.prefs
  if(cmd.action==='edit')Object.assign(state.rows[0],cmd)
  return structuredClone(state)
  },receipts:async()=>({items:[]}),getRigOptimizationMemory:async()=>({records:[]}),getSnapshot:async()=>{window.mediaLoads=(window.mediaLoads||0)+1;return {recordings:[]}},onGameActivity:()=>()=>{},launchGame:async cmd=>{if(cmd.action==='permissions')window.permissionReview=true;if(cmd.action==='play'){window.played=cmd.profile;return [{...cmd,state:'Awaiting game'}]}return []},getRig:async()=>({settings,workloads:[]}),updateSettings:async s=>settings={...settings,...s},onDiscoveryBatch:cb=>{window.batch=cb;return ()=>window.batch=null},onDiscoveryHint:()=>()=>window.hintClean=true,discoverySettings:async()=>settings.rigGameDiscovery,onRigGameScanProgress:()=>()=>window.cleaned=true,
@@ -36,7 +38,8 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  import {catalog} from './src/library/shared.ts'
  import {key,locationKey} from './src/library/registry.ts'
  import {Workspace} from './src/pages/LibraryPage.tsx'
- import {DiscoveryLifecycle,DiscoveryPrompt,consent} from './src/library/AutomaticDiscovery.tsx'
+ import {publishWorkspaceActivity} from './src/layout/workspaceActivity.ts'
+ import {DiscoveryLifecycle,DiscoveryPrompt,refreshDiscovery,consent} from './src/library/AutomaticDiscovery.tsx'
  const root=createRoot(document.querySelector('#root')),wait=()=>new Promise(r=>setTimeout(r,90))
  const render=id=>root.render(<MemoryRouter><Workspace key={id} uid={id}/></MemoryRouter>)
  const check=(v,m)=>{if(!v)throw Error(m)}
@@ -133,11 +136,19 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
  root.render(<MemoryRouter><DiscoveryLifecycle/><DiscoveryPrompt/><Workspace key="fresh" uid="fresh"/></MemoryRouter>)
  await until(()=>find('Allow automatic discovery'),'onboarding consent')
  check(!window.providers&&!find('Choose executable'),'private before consent')
- await click('No thanks')
+ await click('Enable recaps')
+ check(window.fixtureSessions.prefs.notify&&!window.fixtureSessions.prefs.tracking&&!window.providers,'recap independent')
+ await click('Enable tracking')
+ check(window.fixtureSessions.prefs.tracking&&!window.fixtureSessions.prefs.media&&!window.fixtureSessions.prefs.performance&&!window.providers,'tracking independent')
+ await click('Decline discovery')
  check(!window.providers&&!find('Allow automatic discovery'),'decline respected')
  await click('Manage')
  const toggle=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Automatically find installed games'))
+ publishWorkspaceActivity('fixture',{label:'Protected workload'})
  toggle.querySelector('input').click()
+ await wait()
+ check(!window.providers,'discovery paused under protection')
+ publishWorkspaceActivity('fixture',null)
  await until(()=>window.resumeDiscovery&&find('Favorite Counter-Strike 2'),'progressive listing')
  check(!find('Favorite Uncertain'),'no speculative listings')
  window.resumeDiscovery()
@@ -164,6 +175,7 @@ await build({bundle:true,jsx:'automatic',loader:{'.jpg':'dataurl'},define:{'impo
    await wait()
   }
   window.hit=click
+  window.recheck=()=>refreshDiscovery(true)
   document.title='ready to capture'
  }else run().catch(e=>document.title='FAIL '+e.message)
  `}})
@@ -176,6 +188,7 @@ await writeFile(join(dir,'index.html'),(capture?'<link rel="stylesheet" href="li
 await writeFile(join(dir,'main.cjs'),`
 const {app,BrowserWindow}=require('electron')
 app.commandLine.appendSwitch('force-device-scale-factor','1')
+const startTime=performance.now()
 app.setPath('userData',require('path').join(__dirname,'profile'))
 app.whenReady().then(()=>{
  const w=new BrowserWindow({show:false,frame:false,webPreferences:{backgroundThrottling:false,sandbox:true,contextIsolation:true,nodeIntegration:false}})
@@ -183,7 +196,7 @@ app.whenReady().then(()=>{
  w.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}))
  app.getAppMetrics()
  w.on('page-title-updated',(_,t)=>{
- if(t==='ready to capture')require(${JSON.stringify(resolve('scripts/library-captures.cjs'))})(w).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)})
+ if(t==='ready to capture')require(${JSON.stringify(resolve(measure?'scripts/library-resources.cjs':'scripts/library-captures.cjs'))})(w,app,startTime).then(()=>app.exit(0),e=>{console.error(e);app.exit(1)})
   if(t.startsWith('sample ')){
    const m=app.getAppMetrics()
    console.log(t,{processes:m.length,workingSetMiB:m.reduce((sum,r)=>sum+r.memory.workingSetSize,0)/1024,cpu:m.some(r=>!(r.cpu.percentCPUUsage>=0))?null:m.reduce((sum,r)=>sum+r.cpu.percentCPUUsage,0)})

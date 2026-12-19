@@ -13,7 +13,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen, shell 
 import { UpdateService } from './UpdateService.js'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
-import { access, lstat, mkdtemp, readFile, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
+import { access, lstat, realpath, mkdtemp, readFile, rmdir, statfs, unlink, writeFile } from 'node:fs/promises'
 import { OverlayManager } from './OverlayManager.js'
 import { ScreenCaptureManager } from './capture/ScreenCaptureManager.js'
 import { StudioManager } from './studio/StudioManager.js'
@@ -1071,6 +1071,7 @@ function registerStudioIpc() {
     observedGames=ids
   })
   app.once('will-quit',stopObserving)
+  ipcMain.handle('library:session-preferences',event=>{requireMain(event);return gamingHistory.preferences()})
   ipcMain.handle('library:history',async(event,command:import('../src/library/gaming.ts').Command)=>{
     requireMain(event)
     try{return await gamingHistory.command(command)}
@@ -1083,7 +1084,7 @@ function registerStudioIpc() {
     const file=profile?.primaryExecutablePath
     if(!file||!profile?.installationDirectory||!gamePath(file,profile.installationDirectory))throw Error('Invalid installation')
     const entry=await lstat(file)
-    if(!entry.isFile()||entry.isSymbolicLink())throw Error('Unavailable')
+    if(!entry.isFile()||entry.isSymbolicLink()||!same(await realpath(file),file)||!mainWindow?.isFocused())throw Error('Unavailable')
     shell.showItemInFolder(file)
   })
   ipcMain.handle('studio:discovery-settings',async event=>{

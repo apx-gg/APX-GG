@@ -5,6 +5,10 @@ import type {Activity} from '../src/library/launch.ts'
 import type {RigGameProfile} from '../src/rig/gameProfiles.ts'
 import {defaults,ingest,privacy,prune,update,type Store,type Command} from '../src/library/gaming.ts'
 
+function validTime(value:number){
+ return Number.isSafeInteger(value)&&value>=0&&Number.isFinite(new Date(value).getTime())
+}
+
 export class GamingHistory{
  private data:Store={prefs:{...defaults},rows:[]}
  private since=Date.now()
@@ -24,8 +28,9 @@ export class GamingHistory{
    if(!Array.isArray(raw.rows)||raw.rows.length>500)throw Error()
    for(const r of raw.rows){
     if(!r||!['Active','Completed','Interrupted'].includes(r.state)||![r.name,r.id,r.game,r.profile,r.installation,r.note,r.launch].every(x=>typeof x==='string')||
-      !Number.isSafeInteger(r.start)||!Array.isArray(r.events)||r.events.length>40||!Array.isArray(r.omit)||
-      r.events.some(e=>!e||typeof e.text!=='string'||!Number.isSafeInteger(e.at)))throw Error()
+      !validTime(r.start)||(r.state==='Completed'&&r.end===undefined)||
+      (r.end!==undefined&&(!validTime(r.end)||r.end<r.start))||!Array.isArray(r.events)||r.events.length>40||!Array.isArray(r.omit)||
+      r.events.some(e=>!e||typeof e.text!=='string'||!validTime(e.at)))throw Error()
    }
    this.data={prefs:privacy(raw.prefs),rows:raw.rows}
    const changed=raw.rows.some(r=>r.state==='Active')
@@ -35,6 +40,10 @@ export class GamingHistory{
   }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')this.invalid=true}
  }
  get performance(){return this.data.prefs.performance}
+ preferences(){
+  if(this.invalid)throw Error('Unreadable session preferences')
+  return {...this.data.prefs}
+ }
  get tracking(){return this.data.prefs.tracking}
  observe(history:Activity[],profiles:RigGameProfile[]){
   if(!this.tracking||this.invalid)return

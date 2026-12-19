@@ -69,6 +69,7 @@ type DesktopWindow = Window & {
     }
     studio: {
       getRig: (force?: boolean) => Promise<StudioRigSnapshot>
+      sessionPreferences:()=>Promise<import('../library/gaming.ts').Privacy>
       gamingHistory:(cmd:import('../library/gaming.ts').Command)=>Promise<import('../library/gaming.ts').Store>
       onGamingHistory:(callback:(id?:string)=>void)=>()=>void
       showInstallation:(id:string)=>Promise<void>
@@ -267,6 +268,7 @@ export const desktopBridge = {
       pendingRig=task
       return task
     },
+    sessionPreferences(){return requireStudioDesktop().sessionPreferences()},
     gamingHistory(cmd:import('../library/gaming.ts').Command){return requireStudioDesktop().gamingHistory(cmd)},
     onGamingHistory(callback:(id?:string)=>void){return requireStudioDesktop().onGamingHistory(callback)},
     showInstallation(id:string){return requireStudioDesktop().showInstallation(id)},

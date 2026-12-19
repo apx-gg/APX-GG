@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('apxDesktop', Object.freeze({
   }),
   studio: Object.freeze({
     getRig: (force?: boolean) => ipcRenderer.invoke('studio:get-rig', force) as Promise<StudioRigSnapshot>,
+    sessionPreferences:()=>ipcRenderer.invoke('library:session-preferences'),
     gamingHistory:(command:import('../src/library/gaming.ts').Command)=>ipcRenderer.invoke('library:history',command),
     onGamingHistory:(callback:(id?:string)=>void)=>{
       const listener=(_event:Electron.IpcRendererEvent,id?:string)=>callback(id)

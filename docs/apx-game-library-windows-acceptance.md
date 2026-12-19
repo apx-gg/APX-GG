@@ -59,3 +59,11 @@ Also start the selected title externally with permission and verify detection wi
 ## Combined workload pending
 
 Alternate repeated APX-closed and combined runs using the same independent collector, game build, scene, settings, duration and warmup. With consent combine Library, Rig, Frame Guard, Studio, replay, voice and Gaming Priority. Log FPS, frame times, APX process-tree CPU and memory, GPU utilization, recording drops, A/V sync, finalization and interruptions. All live values and restoration outcomes are unavailable. No gain or reliability conclusion. Require supervised evidence and sign-off before acceptance.
+
+## LIB-006 follow-up · 19 December 2026
+
+Keep gates 1–2 credited. Gate 3 failed on the earlier dcbb774 build. The existing Steam Aimlabs request (714010) reached confirmed process status after 15.431 s. The executable path and Windows creation time matched PID 25216 (start epoch ms 1797702414383). At 16:45:09 -05:00 APX showed running with no changes or capture attached. At 16:47:07 Windows still showed the identical process but APX had ended observation at 1797716815555, 14,400,446 ms after confirmation. The two earlier cancellations do not establish duplicate prevention. No gameplay state inferred.
+
+LIB-006 renews observation on matching live samples. Synthetic long-session and exit checks pass. Physical retest deferred by user. No fresh game launch, configuration change or recording. Current build has 0 new physical passes, 0 new failures and 10 deferred checks (3–12). Keep hardware automation locked.
+
+At supervised gate 3, use a clean test profile. Check independent decline and opt-in, progressive discovery, Play Only, launcher wait, PID, duplicate block, extended observation across four hours, exit, local history, recap and restart. Repeat with tracking off and verify no new rows. Verify externally started games separately. For gates 4–12 associate only authorized evidence with that same session and compare pre-session and restored values. Obtain separate permission before each launch, recording and physical change. Preserve the combined workload procedure above.

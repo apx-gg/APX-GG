@@ -4,7 +4,7 @@ import {getWorkspaceActivity,subscribeWorkspaceActivity} from '../layout/workspa
 import type {StudioRecordingFile} from '../studio/types.ts'
 import type {PerformanceReceipt} from '../rig/performanceReceipt.ts'
 import {secondaryButton as btn,field} from '../styles/ui.ts'
-import {compare,duration,mediaFor,metrics,receiptFor,summary,type Command,type RecordRow,type Store} from './gaming.ts'
+import {compare,exportRows,duration,mediaFor,metrics,receiptFor,summary,type Command,type RecordRow,type Store} from './gaming.ts'
 import {SessionWidget,elapsed,panels} from './SessionWidgets.tsx'
 import {load} from './LaunchEditor.tsx'
 import {catalog} from './shared.ts'
@@ -20,9 +20,9 @@ const card='rounded-xl bg-white/5 p-4 space-y-3'
 const stamp=(t:number)=>new Date(t).toLocaleString()
 const day=(t:number)=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,10)
 const choices=['Average FPS','1% low FPS','Frame SD ms','Within budget %','CPU %','GPU %','GPU °C','Guard events']
-function download(rows:RecordRow[]){
+function download(rows:RecordRow[],notes:boolean){
  const a=document.createElement('a')
- const data=rows.map(r=>({game:r.name,start:stamp(r.start),end:r.end?stamp(r.end):null,durationMs:duration(r),state:r.state,launch:r.launch,source:r.source,favorite:r.favorite,note:r.note,events:r.events.filter(e=>!r.omit.includes('media')||!e.text.startsWith('Studio'))}))
+ const data=exportRows(rows,notes)
  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
  a.href=url;a.download='APX-tracked-sessions.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
@@ -49,6 +49,7 @@ export default function SessionHistory({uid,game='',initial='',blocked,preset='H
 }){
  const navigate=useNavigate()
  const [data,set]=useState<Store>(),[error,warn]=useState(''),[pick,select]=useState(initial),[search,query]=useState(''),[filter,choose]=useState(game),[date,onDate]=useState(''),[star,stars]=useState(false),[other,versus]=useState('')
+ const [notes,includeNotes]=useState(false)
  const [files,media]=useState<StudioRecordingFile[]>([]),[items,history]=useState<PerformanceReceipt[]>([])
  const [brief,patches]=useState<{title:string;url:string;version?:string}[]>([])
  const [visible,show]=useState(!document.hidden)
@@ -119,8 +120,13 @@ export default function SessionHistory({uid,game='',initial='',blocked,preset='H
  <details className={card}><summary>Privacy, retention and export</summary>
  <p>Local to this Windows profile. Tracking uses the shared process monitor for registered games. Disabling evidence removes saved links. Other module records and files stay intact.</p>
  {(['media','performance','notify'] as const).map((k,i)=><label key={k} className="block"><input type="checkbox" checked={settings[k]} onChange={e=>void send({action:'privacy',prefs:{...settings,[k]:e.target.checked}})}/> {['Link Studio captures','Link performance receipts','Show dismissible recap notices'][i]}</label>)}
- <label>Keep up to 500 sessions for <select className={field} value={settings.days} onChange={e=>void send({action:'privacy',prefs:{...settings,days:+e.target.value}})}>{[7,30,90,180,365].map(n=><option key={n} value={n}>{n} days</option>)}</select></label>
- <button className={btn} onClick={()=>download(rows)}>Export filtered history including notes</button></details>
+ <label>Keep up to 500 sessions for <select className={field} value={settings.days} onChange={e=>{
+  const days=+e.target.value
+  if(days<settings.days&&data.rows.some(x=>x.state!=='Active'&&(x.end??x.start)<Date.now()-days*86400000)&&!window.confirm('This will permanently remove older sessions and their notes. Continue?'))return
+  void send({action:'privacy',prefs:{...settings,days}})
+ }}>{[7,30,90,180,365].map(n=><option key={n} value={n}>{n} days</option>)}</select></label>
+ <label><input type="checkbox" checked={notes} onChange={e=>includeNotes(e.target.checked)}/> Include personal notes. Review them before sharing.</label>
+ <button className={btn} onClick={()=>download(rows,notes)}>Export filtered history</button></details>
  {preset==='Customize'&&<details><summary>Visible sections and metrics</summary>{['Studio','Timeline','Widgets',...choices].map(k=><label key={k} className="block"><input type="checkbox" checked={enabled(k)} onChange={()=>{
  const next=enabled(k)?[...hidden,k]:hidden.filter(x=>x!==k);hide(next);try{localStorage.setItem(key,JSON.stringify(next))}catch{warn('View preference unavailable')}
  }}/>{k}</label>)}</details>}
@@ -151,7 +157,7 @@ export default function SessionHistory({uid,game='',initial='',blocked,preset='H
  {preset!=='Casual'&&gallery}
  <textarea className={field} aria-label="Private session note" placeholder="Private session note" maxLength={2000} defaultValue={r.note} onBlur={e=>{if(e.target.value!==r.note)edit({note:e.target.value})}}/>
  <details className={card}><summary>Detailed report and associations</summary>
- <p>{r.launch} · {r.installation} · {r.id}</p>
+ <p>Launch settings · {r.launch}</p><p className={muted}>Installation {r.installation} · Session {r.id}</p>
  {current&&<><p>Receipt {current.id} · target {current.objective??'unavailable'} · {current.targetMessage}</p>
  {current.actions.map((a,i)=><p key={i}>{a.name} · {a.result} · restoration {a.restoration??'not reported'}</p>)}</>}
  {r.studio&&!r.omit.includes('media')&&<p>Studio · {r.studio}</p>}

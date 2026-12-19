@@ -58,7 +58,15 @@
 .gl-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--width)),1fr))}
 .gl-tile{border-radius:12px}
 .gl-select{display:block;width:100%;text-align:left}
-.gl .gl-select:focus-visible{outline-offset:-3px}
+.gl .gl-select:focus-visible,.gl .gl-select:focus{outline:2px solid #ff7592;outline-offset:-3px}
+.gl-tile:has(.gl-select:focus){box-shadow:0 0 0 2px #ff7592}
+.gl-sheet :focus-visible{outline:2px solid #ff7592;outline-offset:2px}
+.gl-sheet summary{cursor:pointer}
+.gl-sheet textarea{min-height:80px;width:100%;resize:vertical}
+.gl-sheet h3{font-weight:650}
+.gl-sheet select,.gl-sheet input,.gl-sheet textarea{color-scheme:dark}
+.gl-sheet label:has(input[type=checkbox]){min-height:32px}
+.gl-sheet input[type=checkbox]{accent-color:var(--red)}
 .gl-select .gl-art{aspect-ratio:16/10}
 .gl-caption{display:grid;gap:3px;padding:12px 14px}
 .gl-caption strong{font-size:14px;font-weight:600;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}

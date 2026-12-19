@@ -1,5 +1,9 @@
 # APX master implementation tracker
 
+## APX-LIB-006 · Production readiness blocked
+
+[Readiness report](apx-game-library-production-readiness.md). Independent onboarding, safer private history and folder reveal, long-session observation and accessibility checks. 472/472 regressions, 12/12 database subset, type-checks, builds and Electron fixtures passed. Earlier Aimlabs observation failed after four hours. Gates 3–12 await supervised validation. No release.
+
 ## APX-LIB-005 · Unified gaming sessions
 
 [Implementation, evidence and supervised procedure](apx-game-library-session-intelligence.md). Local opt-in tracking reuses confirmed Library process observations. Library and Game Hub Sessions provide private recaps, history, comparisons, widgets and evidence controls. Automated Windows checks passed 468/468, both type-checks, both builds and the Electron fixture. Journal cost is synthetic. Physical overhead, real capture and protected workload continuity remain unverified. LIB-004B acceptance stays open.
