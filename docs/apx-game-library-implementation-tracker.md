@@ -1,5 +1,10 @@
 # APX Game Library implementation tracker
 
+## APX-LIB-004B · Windows reconciliation · 2026-12-19
+
+[Windows acceptance record](apx-game-library-windows-acceptance.md) · Recovered 8822017 → 2b19a33 → 17ec5bc on codex/lib004b-windows. All 453 tests passed including the recovered Rig archive, plus three adaptive reruns, both type-checks, both builds and the Electron fixture. Checklist 1–2 complete. Supervised checks 3–12 deferred by operator. LIB-004 remains open.
+
+
 ## APX-LIB-001 · Unified Game Library and Discovery
 
 Local implementation and automated validation complete. Shared Rig discovery, canonical joins, account-scoped preferences, collections, card layouts, Studio links, profile interests and gated Intel navigation. 408/408 tests passed. Both builds, desktop and handler checks, isolated Electron interactions and read-only physical scan completed.

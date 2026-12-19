@@ -1,5 +1,13 @@
 # APX-LIB-004A recovery and Windows handoff
 
+## APX-LIB-004B · Windows reconciliation · 2026-12-19
+
+[Windows acceptance record](apx-game-library-windows-acceptance.md) · Recovered 8822017 → 2b19a33 → 17ec5bc on codex/lib004b-windows. All 453 tests passed including the recovered Rig archive, plus three adaptive reruns, both type-checks, both builds and the Electron fixture. Checklist 1–2 complete. Supervised checks 3–12 deferred by operator. LIB-004 remains open.
+
+The following cloud notes are historical. Use the Windows integration checkout in the acceptance record for further work. The original SSD copy and transfer are recovery references.
+
+---
+
 **Local WIP. Acceptance is open.** Cloud is the working source until a reviewed Windows handoff. No SSD checkout was mounted. No claim is made about uncommitted SSD files.
 
 ## Chain of custody

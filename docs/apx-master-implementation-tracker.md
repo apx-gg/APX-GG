@@ -1,5 +1,10 @@
 # APX master implementation tracker
 
+## APX-LIB-004B · Windows reconciliation · 2026-12-19
+
+[Windows acceptance record](apx-game-library-windows-acceptance.md) · Recovered 8822017 → 2b19a33 → 17ec5bc on codex/lib004b-windows. All 453 tests passed including the recovered Rig archive, plus three adaptive reruns, both type-checks, both builds and the Electron fixture. Checklist 1–2 complete. Supervised checks 3–12 deferred by operator. LIB-004 remains open.
+
+
 Baseline reviewed against integration commit `1f26a53`, the working tree, the 103 supplied sections, and the existing Windows validation reports. The supplied attachment ends midway through §103 after “Correct”. The entries below cover the requirements supplied through that line.
 
 **Complete** means the behavior in the section is implemented and directly verified. **Partial** means some requirements in the section are working and additional implementation remains. **Needs refinement** means the main function works and usability or efficiency work remains. **Needs validation** means the implementation exists and important behavior still needs evidence. **Not implemented** means the requested capability is absent. **Blocked** identifies a specific external prerequisite. An evidence item beside a partial section verifies only that item.
