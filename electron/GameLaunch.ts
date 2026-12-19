@@ -3,7 +3,7 @@ import type {RigGameSession} from '../src/rig/gameBoost.ts'
 import {interruptedSession} from '../src/library/session.ts'
 import {LaunchSessions,type Controls} from './LaunchSessions.ts'
 import {plain,type Actions} from '../src/library/profiles.ts'
-import {active,adapter,request,running,type Activity,type Phase} from '../src/library/launch.ts'
+import {active,adapter,directSteamPlay,request,running,type Activity,type Phase} from '../src/library/launch.ts'
 import {locationKey,steam} from '../src/library/registry.ts'
 import {gamePath,LaunchError,same,type validateGame} from './gameAdapters.ts'
 import type {RigGameProfile as Profile} from '../src/rig/gameProfiles.ts'
@@ -280,8 +280,8 @@ export class GameLaunch {
    this.watch(90000)
    const plan=await this.ports.validate(p)
    if(!valid())return this.snapshot()
-   if(a.session){a.session.stage='Awaiting confirmation';this.ports.publish(this.snapshot())}
    const options=cmd.options??plain
+   if(a.session&&!directSteamPlay(p,options,plan.uri)){a.session.stage='Awaiting confirmation';this.ports.publish(this.snapshot())}
    if(!await this.ports.confirm(p,plan,options)){
     if(valid())this.mark(a,'Cancelled')
    }else if(valid()){

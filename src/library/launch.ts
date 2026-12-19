@@ -34,6 +34,11 @@ export function adapter(p:RigGameProfile){
  if(!ids.length)return 'standalone'
  return ids.length===1&&ids[0].launcher==='steam'&&steamUri(ids[0].id)?'steam':'unavailable'
 }
+// Only an exact, validated Steam target with no side effects is a one-click launch.
+export function directSteamPlay(p:RigGameProfile,actions:Actions,uri?:string|null){
+ return adapter(p)==='steam'&&uri===steamUri(p.launcherAssociations![0].id)
+  &&actions.capture==='Off'&&!actions.monitor&&actions.quiet===false&&actions.mode==='Unchanged'
+}
 export function steamUri(id:string){
  return typeof id==='string'&&/^[1-9]\d{0,9}$/.test(id)&&Number(id)<4294967295?'steam://run/'+id:null
 }

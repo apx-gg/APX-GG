@@ -135,7 +135,7 @@ export function Play({row,uid,service,checked,details=false,rediscover}:{row:Row
  {book.items.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
  <button className={secondaryButton} onClick={()=>{if(preview)override({});show(!preview)}}>{preview?'Cancel':'Preview'}</button>
  {preview&&<div className="w-full space-y-2"><p>{row.name} · {p.primaryExecutablePath} · {current?.name??'Global'}</p>
- <p>{reason?'Blocking · '+reason:'Requires confirmation · installation and launcher rechecked at launch'}</p>
+ <p>{reason?'Blocking · '+reason:p&&adapter(p)==='steam'&&!sequence(plan).length?'Opens in Steam':'Requires confirmation · installation and launcher rechecked at launch'}</p>
  {plan.capture!=='Off'&&<p>{native??'Checking Studio…'}</p>}
  <p>Only this launch</p><Options base={resolve(book,current)} value={overrides} set={override}/>
  <Preview value={plan}/><Link className={secondaryButton} to={hubUrl(row.id,'Settings')}>Edit profile</Link></div>}

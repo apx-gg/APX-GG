@@ -1,10 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {request,preferred,steamUri,adapter} from '../src/library/launch.ts'
+import {plain} from '../src/library/profiles.ts'
+import {request,preferred,steamUri,adapter,directSteamPlay} from '../src/library/launch.ts'
 import {locationKey} from '../src/library/registry.ts'
 import {GameLaunch,evidence} from '../electron/GameLaunch.ts'
 import {gamePath,steamMatch} from '../electron/gameAdapters.ts'
+test('Play opens only the matching Steam game directly, without automation',()=>{
+ const uri=steamUri('730')
+ assert.equal(directSteamPlay(p,plain,uri),true)
+ for(const value of [undefined,null,steamUri('714010'),uri+'?args'])assert.equal(directSteamPlay(p,plain,value),false)
+ assert.equal(directSteamPlay({...p,launcherAssociations:[]},plain,uri),false)
+ for(const patch of [{monitor:true},{capture:'Native session'},{capture:'Check Studio'},{quiet:'dnd'},{mode:'Gaming Priority'}])
+  assert.equal(directSteamPlay(p,{...plain,...patch},uri),false)
+})
 const p={id:'game-1',name:'Example',primaryExecutablePath:'D:\\Games\\Example\\Game.exe',executableNames:['Game'],installationDirectory:'D:\\Games\\Example',launcherAssociations:[{launcher:'steam',id:'730'}]}
 const command={action:'play',profile:p.id,installation:locationKey(p)}
 const processRow={pid:1,name:'Game',startedAt:'2026-01-01T00:00:00Z',executablePath:p.primaryExecutablePath}

@@ -2,6 +2,7 @@ import {devicePermissions,manage} from './LaunchPermissionDialog.ts'
 import {GameLaunch} from './GameLaunch.ts'
 import {validateGame,invokeGame,same,LaunchError,steamClient} from './gameAdapters.ts'
 import {writeFileSync,renameSync} from 'node:fs'
+import {directSteamPlay} from '../src/library/launch.ts'
 import {sequence} from '../src/library/profiles.ts'
 import {profiles as resourceModes} from '../src/rig/resources.ts'
 import {readRigArtwork} from './studio/RigArtwork.ts'
@@ -170,6 +171,7 @@ const launchService=new GameLaunch({
  confirm:async(p,plan,options)=>{
   const win=mainWindow
   if(!win||!win.isFocused())return false
+  if(directSteamPlay(p,options,plan.uri))return true
   if(!plan.uri){
    const pick=await dialog.showOpenDialog(win,{title:'Confirm standalone game file · select the registered executable again',defaultPath:path.dirname(plan.file),properties:['openFile'],filters:[{name:'Game executable',extensions:['exe']}]})
    if(pick.canceled)return false
