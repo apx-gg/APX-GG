@@ -1,3 +1,4 @@
+import {blocked,issues,reusable} from '../intel/recovery.ts'
 import {available} from '../intel/release.ts'
 import {onboardingStyles} from '../intel/experience.ts'
 import '../intel/edition.css'
@@ -36,7 +37,7 @@ export function IntelPage(){
 }
 function Workspace({uid}:{uid:string}){
  const db=supabase!
- const cache=useRef(new Map<string,{at:number;items:Article[]}>())
+ const cache=useRef(new Map<string,{at:number;query:string;version:number;items:Article[]}>())
  const [catalog,setCatalog]=useState<Catalog>()
  const [articles,setArticles]=useState<Article[]>([])
  const location=useLocation()
@@ -55,6 +56,9 @@ function Workspace({uid}:{uid:string}){
  const [busy,setBusy]=useState(false)
  const [writing,setWriting]=useState(false)
  const [error,fail]=useState('')
+ const [faults,report]=useState<string[]>([])
+ const unavailable=blocked(tab,faults)
+ const [offline,setOffline]=useState(false)
  const [updated,stamp]=useState('')
  const [auditPage,auditGo]=useState(0)
  const operations=tab==='Operations'
@@ -94,8 +98,8 @@ function Workspace({uid}:{uid:string}){
  },[db,uid,optional,setup])
  useEffect(()=>{
   const controller=new AbortController(),signal=controller.signal
-  cache.current.clear();intelligence.clear()
-  setBusy(true);fail('');setCatalog(undefined)
+  intelligence.clear();report([])
+  setBusy(true);fail('');setOffline(false);stamp('');setCatalog(undefined)
   async function load(){
    const [games,sources,profile,answers,prefs,categories,staff,personal]=await Promise.all([
     db.from('intel_games').select('id,title,aliases,competitive_url').order('title').limit(500).abortSignal(signal),
@@ -108,17 +112,17 @@ function Workspace({uid}:{uid:string}){
     db.from('intel_profiles').select('settings,last_brief').eq('user_id',uid).abortSignal(signal).maybeSingle()
    ])
    if(signal.aborted)return
-   if([games,sources,profile,answers,prefs,categories,personal].some(x=>x.error))throw Error()
+   const problems=issues({intel_games:games,intel_sources:sources,profile_games:profile,apx_onboarding_state:answers,intel_preferences:prefs,intel_categories:categories,staff,intel_profiles:personal})
    const options=answers.data?.answers
    const strings=(value:unknown)=>Array.isArray(value)?value.filter(v=>typeof v==='string'):[]
    const p=normalize(personal.data?.settings)
    const defaults={styles:onboardingStyles(strings(options?.interests),options?.experience??options?.preferences?.experience),platforms:strings(options?.platforms)}
-   const following=selections(games.data!,p.inherit?profile.data!.map(v=>v.game_id):[],p.inherit?strings(options?.games):[],prefs.data!)
+   const following=selections((games.data??[]),p.inherit?(profile.data??[]).map(v=>v.game_id):[],p.inherit?strings(options?.games):[],(prefs.data??[]))
    let feedback:Catalog['feedback']=[]
    if(settings){
     const res=await db.from('intel_feedback').select('article_id,choice,intel_articles(title)').eq('user_id',uid).not('choice','is',null).order('article_id').limit(100).abortSignal(signal)
-    if(res.error)throw Error()
-    feedback=res.data as unknown as Catalog['feedback']
+    if(res.error)problems.push(...issues({intel_feedback:res}))
+    else feedback=res.data as unknown as Catalog['feedback']
    }
    let jobs:Job[]=[],history:Revision[]=[],exceptions:Catalog['exceptions']=[]
    if(admin&&staff.data===true){
@@ -131,26 +135,31 @@ function Workspace({uid}:{uid:string}){
     jobs=recent.data;history=revs.data
    }
    if(!signal.aborted){
-    setCatalog({exceptions,p,defaults,last:personal.data?.last_brief??null,feedback,games:games.data!,sources:sources.data!,following,tags:categories.data!.map(t=>t.name),staff:staff.data===true,jobs,history})
-    stamp(new Date().toLocaleTimeString())
+    setOffline([games,sources].some(r=>r.error)&&[games,sources,profile,answers,prefs,categories,personal,staff].every(r=>!r.error||r.status===0||r.status>=500))
+    report(problems)
+    setCatalog({exceptions,p,defaults,last:personal.data?.last_brief??null,feedback,games:(games.data??[]),sources:(sources.data??[]),following,tags:(categories.data??[]).map(t=>t.name),staff:staff.data===true,jobs,history})
+    if(!problems.length&&setup)stamp(new Date().toLocaleString())
    }
   }
-  load().catch(()=>{if(!signal.aborted)fail('Intel is unavailable. Check your connection or ask an administrator to verify the Intel database setup.')})
+  load().catch(()=>{if(!signal.aborted)fail('Could not refresh this view. Check your connection and retry.')})
    .finally(()=>{if(!signal.aborted)setBusy(false)})
   return ()=>controller.abort()
  },[uid,version,db,admin,auditPage,settings])
  useEffect(()=>{
-  setArticles([])
-  if(!catalog||setup||home||meta||competitive)return
+  setArticles([]);if(!setup)stamp('')
+  if(!catalog||unavailable||setup||home||meta||competitive)return
   const c=new AbortController()
   setBusy(true);fail('')
   async function feed(){
-   const key=JSON.stringify([tab,game,category,search,page])
+   const key=JSON.stringify([tab,game,category,search,page,catalog!.sources.filter(s=>s.verified&&s.method==='steam').map(s=>s.id)])
    const hit=cache.current.get(key)
-   if(hit&&Date.now()-hit.at<intelligence.ttl)intelligence.hits++;else intelligence.misses++
-   if(hit&&Date.now()-hit.at<intelligence.ttl){setArticles(hit.items);return}
+   if(hit&&hit.version===version&&Date.now()-hit.at<intelligence.ttl){
+    intelligence.hits++;setArticles(hit.items);stamp(new Date(hit.at).toLocaleString());return
+   }
+   intelligence.misses++
+
    const verified=catalog!.sources.filter(s=>s.verified&&s.method==='steam').map(s=>s.id)
-   if(!verified.length)return
+   if(!verified.length){if(!c.signal.aborted)fail('No verified announcement feeds are available. Check Settings for source status.');return}
    let q=db.from('intel_articles').select('id,game_id,source_id,title,url,published,retrieved,categories,state,scope,revision,intel_feedback(choice),'+(tab==='Saved'?'intel_saved!inner':'intel_saved')+'(article_id)')
     .in('state',['verified','revised','corrected']).in('scope->>status',['announced','confirmed live','testing','scheduled','proposed']).in('source_id',verified)
    if(tab==='Patch Notes')q=q.overlaps('categories',patch)
@@ -158,24 +167,36 @@ function Workspace({uid}:{uid:string}){
    if(game)q=q.eq('game_id',game)
    if(category)q=q.contains('categories',[category])
    if(search)q=q.ilike('title','%'+search.replace(/[%_*\\]/g,' ')+'%')
-   const {data,error}=await q.order('published',{ascending:false,nullsFirst:false}).order('id').range(page*limit,page*limit+limit).abortSignal(c.signal)
-   if(error)throw Error()
+   const {data,error,status}=await q.order('published',{ascending:false,nullsFirst:false}).order('id').range(page*limit,page*limit+limit).abortSignal(c.signal)
+   if(c.signal.aborted)return
+   if(error){
+    if(hit&&reusable(status,Date.now()-hit.at,tab)){
+     setArticles(hit.items);stamp(new Date(hit.at).toLocaleString())
+     fail('Refresh failed. Showing previously verified headlines. Details may have changed.')
+     return
+    }
+    cache.current.delete(key)
+    throw Error()
+   }
    if(!c.signal.aborted){
     if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!)
     const items=(data as unknown as (Article&{intel_feedback:{choice:string}[]})[]).map(a=>({...a,feedback:a.intel_feedback?.[0]?.choice}))
-    cache.current.set(key,{at:Date.now(),items})
-    setArticles(items);stamp(new Date().toLocaleTimeString())
+    cache.current.set(key,{at:Date.now(),query:JSON.stringify([tab,game,category,search,page]),version,items})
+    setArticles(items);stamp(new Date().toLocaleString())
    }
   }
   feed().catch(()=>{if(!c.signal.aborted)fail('Could not load articles. Refresh to retry.')}).finally(()=>{if(!c.signal.aborted)setBusy(false)})
   return ()=>c.abort()
- },[catalog,tab,game,category,search,page,db,setup])
+ },[catalog,tab,game,category,search,page,db,setup,unavailable])
  async function change(action:PromiseLike<{error:unknown}>){
   setWriting(true);fail('')
-  try{if((await action).error)throw Error();reload(v=>v+1)}
+  try{if((await action).error)throw Error();cache.current.clear();reload(v=>v+1)}
   catch{fail('Change could not be confirmed. Refresh and try again.')}
   finally{setWriting(false)}
  }
+ const cached=offline&&unavailable?Array.from(cache.current.values()).reverse().find(snapshot=>
+  snapshot.query===JSON.stringify([tab,game,category,search,page])&&reusable(0,Date.now()-snapshot.at,tab)&&snapshot.items.length
+ ):undefined
  const entries=articles.slice(0,limit)
  async function resetIntel(all:boolean){
   if(!window.confirm(all?'Delete your Intel preferences, history and overrides?':'Clear feedback and hidden articles?'))return
@@ -217,14 +238,24 @@ function Workspace({uid}:{uid:string}){
   </header>
   <nav aria-label="Intel" className="flex flex-wrap gap-2">{[...tabs,...(catalog?.staff?['Administration','Operations']:[])].map(t=>
    <button key={t} className={button+(tab===t?' border-accent bg-accent/15':'')} aria-pressed={tab===t} onClick={()=>{choose(t);auditGo(0);go(0);filter('');tag('');query('');fail('')}}>{t}</button>)}</nav>
-  <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last checked '+updated:''}</p>
+  <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last successful check '+updated:''}</p>
+  {catalog&&faults.length>0&&<div role="status" className="text-sm text-muted">
+   {unavailable?tab+' cannot load its required data right now.': 'Some Intel services are unavailable.'}
+   <button className={button} disabled={busy} onClick={()=>reload(v=>v+1)}>Retry</button>
+   {settings&&<details><summary>Troubleshooting</summary>{faults.map(f=><p key={f}>{f}</p>)}</details>}
+  </div>}
+  {cached&&<section className={card+' space-y-2 p-4'}>
+   <h2>Offline headlines · last checked {new Date(cached.at).toLocaleString()}</h2>
+   <p>These previously verified announcements may have changed.</p>
+   {cached.items.slice(0,limit).map(a=><p key={a.id}><SourceLink url={a.url} label={a.title}/></p>)}
+  </section>}
   {error&&<p role="alert" className="text-sm text-accent-soft">{error}</p>}
   {catalog?.staff&&operations&&<Suspense fallback="Loading operations…"><Operations/></Suspense>}
-  {catalog&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">This workspace is restricted in this build. Published Intel remains available under All Intel.</p>}
-  {catalog&&asking&&available('ask')&&<Suspense fallback="Loading Ask Intel…"><Ask key={uid+':'+location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
-  {catalog&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive initialGame={libraryGame} uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
-  {catalog&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch initialGame={libraryGame} games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
-  {catalog&&!setup&&!meta&&!competitive&&<>
+  {catalog&&!unavailable&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">This workspace is restricted in this build. Check All Intel for available announcements.</p>}
+  {catalog&&!unavailable&&asking&&available('ask')&&<Suspense fallback="Loading Ask Intel…"><Ask key={uid+':'+location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
+  {catalog&&!unavailable&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive initialGame={libraryGame} uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
+  {catalog&&!unavailable&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch initialGame={libraryGame} games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
+  {catalog&&!unavailable&&!setup&&!meta&&!competitive&&<>
    <div className="flex flex-wrap gap-2">
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>
     <select className={field} aria-label="Category" value={category} onChange={e=>{tag(e.target.value);go(0)}}><option value="">All categories</option>{catalog.tags.map(t=><option key={t}>{t}</option>)}</select>
@@ -238,9 +269,9 @@ function Workspace({uid}:{uid:string}){
     <div className="flex gap-2"><button className={button} disabled={!page||busy} onClick={()=>go(page-1)}>Previous</button><button className={button} disabled={articles.length<=limit||busy} onClick={()=>go(page+1)}>Next</button></div>
    </>}
   </>}
-  {catalog&&!asking&&!operations&&setup&&(!admin||catalog.staff)&&<>
-   {!admin&&<PersonalSettings initial={catalog.p} games={catalog.games} defaults={catalog.defaults} tags={catalog.tags} save={saveProfile} feedback={catalog.feedback} clear={id=>vote(id,null)} reset={resetIntel}/>}
-   {!admin&&<div className={card+' space-y-3 p-5'}>
+  {catalog&&!unavailable&&!asking&&!operations&&setup&&(!admin||catalog.staff)&&<>
+   {!admin&&!faults.length&&<PersonalSettings initial={catalog.p} games={catalog.games} defaults={catalog.defaults} tags={catalog.tags} save={saveProfile} feedback={catalog.feedback} clear={id=>vote(id,null)} reset={resetIntel}/>}
+   {!admin&&!faults.length&&<div className={card+' space-y-3 p-5'}>
     <h2 className="font-semibold">Follow games</h2>
     <p className="text-sm text-muted">{catalog.p.inherit?'Selections start with your APX games.':'Only explicit selections are used.'} Overrides affect Intel only.</p>
     <div className="grid gap-3 sm:grid-cols-2">{catalog.games.map(g=><label key={g.id}>
@@ -248,6 +279,7 @@ function Workspace({uid}:{uid:string}){
     </label>)}</div>
     <button className={button} disabled={writing} onClick={()=>change(db.from('intel_preferences').delete().eq('user_id',uid))}>Use profile games</button>
    </div>}
+   {settings&&faults.length>0&&<p>Preference changes are paused until your settings can be loaded safely.</p>}
    <h2 className="font-semibold">Source availability</h2>
    {catalog.sources.map(s=><details className={card+' p-4 text-sm'} key={s.id}>
     <summary className="cursor-pointer">{s.name} · {availability(s)}</summary>

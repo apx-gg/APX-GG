@@ -1,5 +1,9 @@
 # APX Intel implementation tracker
 
+## APX-INT-010 · Hosted recovery pending
+
+[Live integration report](apx-intel-live-integration.md). 38 expected tables missing from the exposed API. Isolated migration rehearsal ingested 160 real announcements, 135 feed-eligible. Scoped recovery and troubleshooting implemented. 475/475 tests and builds passed. Hosted migration and seed authorized after checks, blocked by missing admin login and backup verification. Signed-in acceptance outstanding.
+
 ## APX-INT-001 · 14 December 2026 · Local foundation validated
 
 Deployment pending. No hosted migration, server schedule, release, desktop installation or paid service was initiated. The existing installed beta predates this change.

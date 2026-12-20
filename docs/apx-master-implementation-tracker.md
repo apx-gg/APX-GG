@@ -1,5 +1,9 @@
 # APX master implementation tracker
 
+## APX-INT-010 · Hosted recovery pending
+
+[Live integration report](apx-intel-live-integration.md). 38 expected tables missing from the exposed API. Isolated migration rehearsal ingested 160 real announcements, 135 feed-eligible. Scoped recovery and troubleshooting implemented. 475/475 tests and builds passed. Hosted migration and seed authorized after checks, blocked by missing admin login and backup verification. Signed-in acceptance outstanding.
+
 ## APX-LIB-006 · Production readiness blocked
 
 [Readiness report](apx-game-library-production-readiness.md). Independent onboarding, safer private history and folder reveal, long-session observation and accessibility checks. 472/472 regressions, 12/12 database subset, type-checks, builds and Electron fixtures passed. Earlier Aimlabs observation failed after four hours. Gates 3–12 await supervised validation. No release.
