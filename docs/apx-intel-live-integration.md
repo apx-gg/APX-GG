@@ -1,8 +1,18 @@
 # APX-INT-010 · Live integration recovery
 
-20 December 2026 UTC · Windows base 0bea156 · **Hosted recovery blocked**
+20 December 2026 UTC · Windows base 0bea156 · **Production schema restored · in-app source approval pending**
 
-## Diagnosis
+## Production follow-up from 9e2d239
+
+Authenticated CLI access confirmed the linked production project matched the desktop configuration. All ten Intel versions were absent. No existing Intel tables or functions were found. Auth and admin prerequisites were present. The physical backup list was empty and PITR disabled. The user explicitly approved an atomic Intel-only change without a full restore point.
+
+The ten files from 20270123 through 20270201 ran in order in one guarded transaction with history records and PostgREST cache reload. Transaction checks required 38 RLS tables, 34 policies, 84 indexes, eight Steam mappings and restricted worker access. Post-commit migration list matched all ten. The unrelated 20270122 Feedback file remains unapplied. No reset, release, scheduler or paid AI operation.
+
+Postflight confirmed 15 games and 23 sources. All 38 anonymous table reads and intel_cache_ttl changed from missing to 401/42501. Worker claims are unavailable to anonymous and authenticated clients and granted to service_role. The Ask preflight remains 404. A separate direct ingestion rehearsal using intel_claim and intel_integrity_finish with evidence disabled returned eight successful jobs and 160 authenticated readable rows in disposable PostgreSQL.
+
+**Still open** · Production reviews, approved authorities and articles were zero at follow-up. Use a signed-in APX administrator in Intel → Administration to review each Steam mapping, enable ingestion and save the review. CLI project access does not grant an APX staff identity. Run a bounded server ingestion after approval and verify the live signed-in checklist below. The original UI trace remains unverified. The earlier diagnosis and plan below describe the pre-migration state.
+
+## Original diagnosis before migration
 
 The desktop publishable configuration matches the linked project. Using the same URL and publishable key, auth settings returned HTTP 200. GET /rest/v1/intel_games?select=*&limit=0 and all 37 other expected public Intel tables returned HTTP 404 PGRST205 (relation absent from the exposed schema cache). This includes intel_sources, intel_categories, intel_profiles, intel_preferences and intel_articles. GET /rest/v1/rpc/intel_cache_ttl returned 404 PGRST202. OPTIONS /functions/v1/ask-intel returned 404. No inference request was sent. Anonymous profile_games and apx_onboarding_state reads returned 401/42501, consistent with access control.
 
@@ -10,7 +20,7 @@ IntelPage previously threw one generic error if any of seven reads failed. The m
 
 Reproduce the sanitized probe from the checkout with node --env-file=../windows/.env.local --experimental-strip-types scripts/intel/hosted-check.mjs. It uses empty projections by row count, no private records, plus auth settings and an Edge preflight.
 
-## Migration and initial population plan
+## Original migration and initial population plan
 
 1. Authorization covers Intel migrations and verified ingestion after checks. Authenticate the existing CLI locally. Confirm linked project and restore point, backup date and ability to restore. Stop if unavailable.
 2. Compare remote migration history against the ten Intel files dated 20270123 through 20270201. Check pg_class, pg_proc, pg_indexes, pg_policies, grants, PostgREST exposure, auth.users and feedback admin helpers. Isolated reference has 38 tables with RLS, 34 policies and 84 indexes. Actual hosted policy, index, registry, migration and function inventories require admin access. Do not assume absent objects from REST alone.

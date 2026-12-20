@@ -1,8 +1,8 @@
 # APX master implementation tracker
 
-## APX-INT-010 · Hosted recovery pending
+## APX-INT-010 · Production schema restored, source reviews pending
 
-[Live integration report](apx-intel-live-integration.md). 38 expected tables missing from the exposed API. Isolated migration rehearsal ingested 160 real announcements, 135 feed-eligible. Scoped recovery and troubleshooting implemented. 475/475 tests and builds passed. Hosted migration and seed authorized after checks, blocked by missing admin login and backup verification. Signed-in acceptance outstanding.
+[Live integration report](apx-intel-live-integration.md). Ten migrations committed atomically. All 38 tables now require authentication. Isolated migration rehearsal ingested 160 real announcements, 135 feed-eligible. Scoped recovery and troubleshooting implemented. 475/475 tests and builds passed. User approved proceeding without a restore point. Live seed awaits APX staff source reviews. Signed-in acceptance outstanding.
 
 ## APX-LIB-006 · Production readiness blocked
 
