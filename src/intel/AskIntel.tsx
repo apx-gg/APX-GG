@@ -170,7 +170,8 @@ function Chat({games,following,seed,uid,defaults}:{defaults?:Defaults;uid:string
  const full=turns.length>=40
  return <section className="grid gap-4 lg:grid-cols-[235px_minmax(0,1fr)]">
  <fieldset disabled={busy} className={box+' min-w-0'}>
- <button className={button} onClick={()=>reset()}>New conversation</button>
+ <h3 className="ed-kicker">Conversation history</h3>
+  <button className={button} onClick={()=>reset()}>New conversation</button>
  <label className="block"><input type="checkbox" checked={temp} onChange={e=>reset(e.target.checked)}/> Temporary · no saved turns</label>
  <label className="block"><input type="checkbox" checked={settings.personal} onChange={e=>update({...settings,personal:e.target.checked})}/> Personalize replies</label>
  <label>Keep inactive chats <select className={field} value={settings.days} onChange={e=>update({...settings,days:Number(e.target.value)})}>{[1,7,30,90,365].map(d=><option key={d} value={d}>{d} days</option>)}</select></label>

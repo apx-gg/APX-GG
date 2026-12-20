@@ -1,0 +1,21 @@
+# APX-INT-UI-001 · Intel editorial desktop
+
+Local implementation from 589d9e6. The production application and server were left unchanged during this redesign.
+
+## Reading and discovery
+
+The navigation keeps the nine destinations and role-gated management. For You uses the existing ranking, privacy, briefing and notification gates. New settings cover patch, competition and Meta highlights. Competitive and Casual give their relevant sections priority. Hybrid keeps the balanced ranking. Customize supports section order and visibility, including the followed strip. Select a game for the corresponding canonical Hub link where mapped. No installation list is shown.
+
+A 272 px lead story uses a proportionate game cover and a separate headline area. The packaged Steam covers identify games. The app uses local assets, lazy decoding and initials for unavailable or failed images. No suitable licensed article thumbnails, landscape banners, excerpts or article bodies were present in the feed. No summaries were invented. The reader links to the publisher and retains the existing on-demand patch report, claim citations, feedback, related stories from the loaded selection and source diagnostics. Announcements remain distinct from verified live applicability. Patch rows use publication dates, status and supplied versions. Publication does not establish release time.
+
+Cards are keyed by article identity. For You allocates each story once across sections. All Intel keeps the newest revision per ID on a loaded page. Different posts can legitimately reuse headlines. Cross-page movement during a feed refresh remains possible. Reader views do not initiate AI calls. Source diagnostics and recommendation explanations are collapsed. Meta reuses the cached dataset and only shows significant trends. Competition retains spoiler controls, statuses and reviewed results. Ask keeps conversation history, private context, composer and evidence controls. Production feature flags remain unchanged.
+
+## Evidence and limits
+
+The prior authorized INT-010 run successfully enabled eight Steam mappings and stored 160 articles. A fresh read-only public-field snapshot for this UI contained 135 eligible URLs, 116 distinct title strings and 135 dated entries. Nine had version metadata. The patch category filter returned 17 items including 14 tagged Patch notes. The stored scope breakdown was 91 announced, 32 scheduled, seven testing, three confirmed live and two proposed. Live labels still require reviewed evidence. Fortnite and Valorant remain reference-only. No scheduling, paid AI or provider activation.
+
+478 regression tests passed, zero failed or skipped. The database subset passed 12/12. Desktop, frontend and Ask handler TypeScript checks, frontend production build, Electron bundle, Library interactions and Intel evidence fixtures passed. Vite reported a chunk-size warning. Three new unit tests cover revisions, dates and release wording. Fixed a return-from-Settings cancellation observed in the preview.
+
+[Local screenshot gallery](../build/rig-validation/editorial/index-review.html) contains the nine destinations plus reader at 1280×720, 1920×1080 and 2560×1440. All 30 PNG dimensions and horizontal overflow checks passed. The isolated Electron harness navigated the destinations, tested return to For You, opened the reader and verified an HTTPS source link, filtered 14 Siege items and checked Patch Notes after switching. The harness uses production CSS and a local public snapshot, mocked account, follows, bookmark and query adapter. Optional features are enabled in preview only. Stats and competitions show unavailable states and Ask uses its simulation notice. These captures exclude the surrounding APX shell.
+
+To repeat locally after building, run node scripts/intel/editorial-preview.mjs with the retained build/rig-validation/editorial.json public snapshot. Gallery and captures stay outside Git. The running APX window had no readable accessibility tree during the final check. Aimlabs and OBS were present. No forced reload or restart. Signed-in verification of the redesigned UI, bookmark persistence, external navigation, live provider views and protected workload continuity remains pending.

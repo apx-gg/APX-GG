@@ -1,5 +1,9 @@
 # APX Intel implementation tracker
 
+## APX-INT-UI-001 · Editorial desktop
+
+[Redesign and validation](apx-intel-editorial-redesign.md). Compact feed, article reader, source details, personalized sections and followed games. Previous INT-010 ingestion is now confirmed with eight Steam feeds, 160 imported and 135 eligible. 478/478 tests, production bundles and 30 offline captures passed. Signed-in redesign acceptance pending.
+
 ## APX-INT-010 · Production schema restored, source reviews pending
 
 [Live integration report](apx-intel-live-integration.md). Ten migrations committed atomically. All 38 tables now require authentication. Isolated migration rehearsal ingested 160 real announcements, 135 feed-eligible. Scoped recovery and troubleshooting implemented. 475/475 tests and builds passed. User approved proceeding without a restore point. Live seed awaits APX staff source reviews. Signed-in acceptance outstanding.

@@ -1,3 +1,6 @@
+import {Story,Following,Reader} from '../intel/Editorial.tsx'
+import {distinct} from '../intel/editorial.ts'
+import '../intel/editorial.css'
 import {blocked,issues,reusable} from '../intel/recovery.ts'
 import {available} from '../intel/release.ts'
 import {onboardingStyles} from '../intel/experience.ts'
@@ -102,7 +105,7 @@ function Workspace({uid}:{uid:string}){
   setBusy(true);fail('');setOffline(false);stamp('');setCatalog(undefined)
   async function load(){
    const [games,sources,profile,answers,prefs,categories,staff,personal]=await Promise.all([
-    db.from('intel_games').select('id,title,aliases,competitive_url').order('title').limit(500).abortSignal(signal),
+    db.from('intel_games').select('id,title,aliases,competitive_url,publisher').order('title').limit(500).abortSignal(signal),
     db.from('intel_sources').select('id,game_id,name,url,category,method,minutes,limitation,verified,enabled,attempted,succeeded,failures,due').order('name').limit(1000).abortSignal(signal),
     db.from('profile_games').select('game_id').eq('user_id',uid).limit(500).abortSignal(signal),
     db.from('apx_onboarding_state').select('answers').eq('user_id',uid).abortSignal(signal).maybeSingle(),
@@ -197,7 +200,7 @@ function Workspace({uid}:{uid:string}){
  const cached=offline&&unavailable?Array.from(cache.current.values()).reverse().find(snapshot=>
   snapshot.query===JSON.stringify([tab,game,category,search,page])&&reusable(0,Date.now()-snapshot.at,tab)&&snapshot.items.length
  ):undefined
- const entries=articles.slice(0,limit)
+ const entries=distinct(articles.slice(0,limit))
  async function resetIntel(all:boolean){
   if(!window.confirm(all?'Delete your Intel preferences, history and overrides?':'Clear feedback and hidden articles?'))return
   if(all)try{localStorage.removeItem('apx.intel.suppress.'+uid)}catch{/* Local storage unavailable */}
@@ -205,22 +208,32 @@ function Workspace({uid}:{uid:string}){
  }
  const saveProfile=(p:Settings)=>change(db.from('intel_profiles').upsert({user_id:uid,settings:p}))
  const vote=(article_id:string,choice:string|null)=>change(db.from('intel_feedback').upsert({user_id:uid,article_id,choice}))
+ const [reading,read]=useState<Article>()
+ const [related,pool]=useState<Article[]>([])
+ useEffect(()=>{read(undefined);pool([])},[version,tab])
+ function save(a:Article){
+  change(a.intel_saved?.length?db.from('intel_saved').delete().eq('user_id',uid).eq('article_id',a.id):db.from('intel_saved').insert({user_id:uid,article_id:a.id}))
+ }
+ function story(a:Article,hero=false,others=entries,live=false){
+  return <Story key={a.id} a={a} title={catalog?.games.find(g=>g.id===a.game_id)?.title??'Game update'} source={catalog?.sources.find(x=>x.id===a.source_id)} hero={hero} patch={tab==='Patch Notes'} live={live} busy={writing} save={()=>save(a)} open={()=>{pool(distinct(others));read(a)}}/>
+ }
  function article(a:Article){
     if(!catalog)return null
     const {p,defaults}=catalog
     const g=effective(p,defaults,a.game_id)
     const feedback=(a as Item).feedback
     const source=catalog.sources.find(s=>s.id===a.source_id)
-    const saved=!!a.intel_saved.length
+    const saved=!!a.intel_saved?.length
     return <article key={a.id} className={card+' space-y-3 p-5'}>
      <div className="flex items-start justify-between gap-2"><div>
       <p className="text-xs text-accent-soft">{catalog.games.find(g=>g.id===a.game_id)?.title} · {a.categories.join(' · ')}</p>
       <h2 className="mt-2 break-words text-lg font-semibold">{a.title}</h2></div>
-      <button className={button} disabled={writing} aria-pressed={saved} onClick={()=>change(saved?db.from('intel_saved').delete().eq('user_id',uid).eq('article_id',a.id):db.from('intel_saved').insert({user_id:uid,article_id:a.id}))}><Bookmark size={14}/>{saved?'Unsave':'Save for later'}</button>
+      <button className={button} disabled={writing} aria-pressed={saved} onClick={()=>save(a)}><Bookmark size={14}/>{saved?'Unsave':'Save for later'}</button>
      </div>
      <p className="text-sm text-ink">Official source · {a.scope.reverted?'Reverted · withheld from live conclusions · ':a.scope.correction?'Correction · ':''}{a.scope.status==='confirmed live'?'Announced · Check analysis for live confirmation':a.scope.status} · Version {a.scope.gameVersion??'unspecified'} · {a.scope.platforms?.length?'Platforms mentioned: '+a.scope.platforms.join(', '):'Platform unspecified'}</p>
-     <p className="text-xs text-muted">Published {date(a.published)} · Retrieved {date(a.retrieved)} · Revision {a.revision}</p>
-     {source&&<div className="flex flex-wrap items-center gap-3"><SourceLink url={a.url} label={source.name}/><span className="text-xs text-muted">{availability(source)}</span></div>}
+     <p className="text-xs text-muted">Published {date(a.published)} · {catalog.games.find(g=>g.id===a.game_id)?.publisher}</p>
+     <details><summary>Source details</summary>Retrieved {date(a.retrieved)} · Revision {a.revision}{source&&<p>{availability(source)} · {source.limitation}</p>}</details>
+     {source&&<div className="flex flex-wrap items-center gap-3"><SourceLink url={a.url} label={'Read original · '+source.name}/></div>}
      <PatchPanel key={a.id+':'+a.revision} article={a} preference={g} track={()=>{if(!p.history)return;void db.from('intel_feedback').upsert({user_id:uid,article_id:a.id,opened:new Date().toISOString()}).then(({error})=>{if(error)fail('Reading history unavailable.')})}}/>
      <details><summary className="cursor-pointer text-sm">Personalize recommendations</summary>
       <p className="mt-2 text-xs text-muted">Feedback adjusts For You only. Topic follows apply to this game. Review and undo changes in Intel Settings.</p>
@@ -231,13 +244,15 @@ function Workspace({uid}:{uid:string}){
      </details>
     </article>
  }
- return <section data-quiet={!optional||!policy.animations} className="apx-intel mx-auto max-w-6xl space-y-5 p-4 text-ink sm:p-6">
+ const strip=catalog&&<Following ids={catalog.following} list={catalog.games} active={game} filter={id=>{filter(id);go(0)}} manage={()=>{setCatalog(undefined);choose('Settings')}}/>
+ return <section data-view={tab} data-quiet={!optional||!policy.animations} className="apx-intel ed-page mx-auto space-y-3 p-4 text-ink sm:p-6">
+  {catalog&&reading&&<Reader a={reading} title={catalog.games.find(g=>g.id===reading.game_id)?.title??'Intel'} close={()=>read(undefined)} open={read} related={related.filter(a=>a.game_id===reading.game_id&&a.id!==reading.id).slice(0,3)}>{article(reading)}</Reader>}
   <header className="flex flex-wrap items-center justify-between gap-4">
-   <div><h1 className="text-2xl font-semibold">APX Intel</h1><p className="text-sm text-muted">Official updates from the games you follow</p></div>
+   <div><h1 className="text-2xl font-semibold">APX Intel</h1><p className="text-sm text-muted">Official news &amp; patch coverage</p></div>
    <button className={button} disabled={busy||writing} onClick={()=>reload(v=>v+1)}><RefreshCw size={15}/> Refresh</button>
   </header>
   <nav aria-label="Intel" className="flex flex-wrap gap-2">{[...tabs,...(catalog?.staff?['Administration','Operations']:[])].map(t=>
-   <button key={t} className={button+(tab===t?' border-accent bg-accent/15':'')} aria-pressed={tab===t} onClick={()=>{choose(t);auditGo(0);go(0);filter('');tag('');query('');fail('')}}>{t}</button>)}</nav>
+   <button key={t} className={button+(tab===t?' border-accent bg-accent/15':'')} aria-pressed={tab===t} onClick={()=>{if(settings!==(t==='Settings')||admin!==(t==='Administration')||auditPage)setCatalog(undefined);choose(t);auditGo(0);go(0);filter('');tag('');query('');fail('')}}>{t}</button>)}</nav>
   <p role="status" className="text-xs text-muted">{busy?'Loading Intel…':writing?'Saving…':updated?'Last successful check '+updated:''}</p>
   {catalog&&faults.length>0&&<div role="status" className="text-sm text-muted">
    {unavailable?tab+' cannot load its required data right now.': 'Some Intel services are unavailable.'}
@@ -251,21 +266,22 @@ function Workspace({uid}:{uid:string}){
   </section>}
   {error&&<p role="alert" className="text-sm text-accent-soft">{error}</p>}
   {catalog?.staff&&operations&&<Suspense fallback="Loading operations…"><Operations/></Suspense>}
-  {catalog&&!unavailable&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">This workspace is restricted in this build. Check All Intel for available announcements.</p>}
+  {catalog&&!unavailable&&((asking&&!available('ask'))||(competitive&&!available('competitive'))||(meta&&!available('meta')))&&<p role="status">{tab} is disabled in this build. {asking?'No AI request was sent.':'Check All Intel for official announcements.'}</p>}
   {catalog&&!unavailable&&asking&&available('ask')&&<Suspense fallback="Loading Ask Intel…"><Ask key={uid+':'+location.key} games={catalog.games} uid={uid} defaults={catalog.defaults} settings={catalog.p} following={catalog.following} seed={seed}/></Suspense>}
   {catalog&&!unavailable&&competitive&&available('competitive')&&<Suspense fallback="Loading competitions…"><Competitive initialGame={libraryGame} uid={uid} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p}/></Suspense>}
   {catalog&&!unavailable&&meta&&available('meta')&&<Suspense fallback={<p role="status">Loading Meta Watch…</p>}><MetaWatch initialGame={libraryGame} games={catalog.games} p={catalog.p} defaults={catalog.defaults} following={catalog.following}/></Suspense>}
   {catalog&&!unavailable&&!setup&&!meta&&!competitive&&<>
-   <div className="flex flex-wrap gap-2">
+   {!home&&strip}
+   <div className="ed-tools flex flex-wrap gap-2">
     <select className={field} aria-label="Game" value={game} onChange={e=>{filter(e.target.value);go(0)}}><option value="">All games</option>{catalog.games.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select>
     <select className={field} aria-label="Category" value={category} onChange={e=>{tag(e.target.value);go(0)}}><option value="">All categories</option>{catalog.tags.map(t=><option key={t}>{t}</option>)}</select>
     <form key={tab} className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();query(String(new FormData(e.currentTarget).get('title')).trim());go(0)}}>
      <input type="search" name="title" aria-label="Search titles" placeholder="Search titles" defaultValue={search} maxLength={80} className={field}/><button className={button}>Search</button>
     </form>
    </div>
-   {home?<PersonalHome sources={catalog.sources} key={game+':'+version} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p} last={catalog.last} game={game} category={category} search={search} filter={filter} render={row=>article(row.a)} refresh={()=>reload(v=>v+1)}/>:<>
+   {home?<PersonalHome strip={strip} sources={catalog.sources} key={game+':'+version} games={catalog.games} following={catalog.following} defaults={catalog.defaults} p={catalog.p} last={catalog.last} game={game} category={category} search={search} filter={filter} render={(row,hero,others)=>story(row.a,hero,others,row.live)} refresh={()=>reload(v=>v+1)}/>:<>
     {!busy&&!error&&!entries.length&&<p className={card+' p-6'}>No verified updates match this view. Check source availability in Settings.</p>}
-    {entries.map(article)}
+    <div className="ed-grid">{entries.map((a,i)=>story(a,i===0&&page===0&&tab==='All Intel'))}</div>
     <div className="flex gap-2"><button className={button} disabled={!page||busy} onClick={()=>go(page-1)}>Previous</button><button className={button} disabled={articles.length<=limit||busy} onClick={()=>go(page+1)}>Next</button></div>
    </>}
   </>}
@@ -280,7 +296,7 @@ function Workspace({uid}:{uid:string}){
     <button className={button} disabled={writing} onClick={()=>change(db.from('intel_preferences').delete().eq('user_id',uid))}>Use profile games</button>
    </div>}
    {settings&&faults.length>0&&<p>Preference changes are paused until your settings can be loaded safely.</p>}
-   <h2 className="font-semibold">Source availability</h2>
+   <details open={admin}><summary className="font-semibold">Source availability</summary>
    {catalog.sources.map(s=><details className={card+' p-4 text-sm'} key={s.id}>
     <summary className="cursor-pointer">{s.name} · {availability(s)}</summary>
     <div className="mt-3 space-y-2 text-muted">
@@ -301,7 +317,7 @@ function Workspace({uid}:{uid:string}){
       <button className={button} disabled={writing}>Save review</button>
      </form>}
     </div>
-   </details>)}
+   </details>)} </details>
    {admin&&<details className={card+' p-4 text-sm'}><summary className="cursor-pointer">Source scope review · {catalog.exceptions.length} recent exceptions</summary>
     <p className="my-2 text-muted">Withheld from confirmed personalization. Inspect the official evidence before resolving disputes.</p>
     {catalog.exceptions.map(e=><p key={e.article} className="my-2 break-words">{e.title} · {e.reason} · {e.article}</p>)}

@@ -1,4 +1,4 @@
-export type Game={id:string;title:string;aliases:string[];competitive_url:string|null}
+export type Game={publisher?:string;id:string;title:string;aliases:string[];competitive_url:string|null}
 export type Source={id:string;game_id:string;name:string;url:string;category:string;method:string;minutes:number;limitation:string;verified:boolean;enabled:boolean;attempted:string|null;succeeded:string|null;failures:number;due:string}
 export type Scope={status:string;gameVersion:string|null;platforms:string[];correction:boolean;reverted?:boolean}
 export type Article={scope:Scope;id:string;game_id:string;source_id:string;title:string;url:string;published:string|null;retrieved:string;categories:string[];state:string;revision:number;intel_saved:{article_id:string}[]}

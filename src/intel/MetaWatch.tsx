@@ -203,6 +203,20 @@ function Explore({data,p,defaults,game,following,current}:{data:Model;p:Settings
   </>}
  </>
 }
+export function MetaHighlights({game,games}:{game:string;games:Game[]}){
+ const {model}=useDataset(game,0,false,0,games)
+ const series=useMemo(()=>{
+  if(!model||model.game!==game)return []
+  const all:Observation[]=[]
+  for(const batch of model.batches){
+   try{all.push(...observations(model.sources.find(s=>s.id===batch.source)!,batch))}
+   catch{/* Ignore invalid snapshots just as in Explore. */}
+  }
+  return histories(all).filter(h=>trend(h).significant)
+ },[game,model])
+ if(!model||!series.length)return null
+ return <MetaWidget kind="Trending in your games" size="standard" snapshot={{game,series,links:model.links,favorites:[],coverage:''}}/>
+}
 export function MetaWatch({games,p,defaults,following,admin=false,initialGame}:{initialGame?:string;games:Game[];p:Settings;defaults:Defaults;following:string[];admin?:boolean}){
  const [game,select]=useState(games.find(g=>g.id===initialGame)?.id??following.find(id=>p.games[id]?.tier==='Primary')??following[0]??games[0]?.id??'')
  const [page,go]=useState(0),[refresh,bump]=useState(0)
@@ -214,7 +228,7 @@ export function MetaWatch({games,p,defaults,following,admin=false,initialGame}:{
   </header>
   {failed?<p role="alert">Statistical service unavailable. Verify the migration and refresh Intel.</p>:!model?<p role="status">Loading reviewed coverage…</p>:<>
    {!model.sources.length&&<p className={box}>Unsupported coverage · No approved statistical provider registered.</p>}
-   {model.sources.map(s=><SourceCard source={s} key={s.id}/>)}
+   {model.sources.length>0&&<details open={admin}><summary>Sources &amp; methodology · {model.sources.length} registered</summary>{model.sources.map(s=><SourceCard source={s} key={s.id}/>)}</details>}
    {admin?<Review data={model} refresh={()=>bump(refresh+1)}/>:<Explore key={game+page} data={model} game={game} p={p} defaults={defaults} following={following} current={page===0}/>}
    <div className="flex gap-2"><button className={button} disabled={!page} onClick={()=>go(page-1)}>Newer snapshots</button><button className={button} disabled={model.batches.length<6} onClick={()=>go(page+1)}>Older snapshots</button></div>
   </>}

@@ -144,7 +144,8 @@ export default function Competitive({games,p,defaults,following,admin=false,uid,
  <div className="grid gap-3 lg:grid-cols-2">{list.map(r=>{
   const d=r.doc,s=model.sources.find(x=>x.id===r.source)!
   return <article className={box} key={r.id}>
-   <p className="text-muted">{s.owner} · {r.state} · Retrieved {new Date(r.received).toLocaleString()} {!fresh(s)&&'· Stale — verify at source'}</p>
+   <p className="ed-kicker">{s.owner} · {d.kind} {!fresh(s)&&'· Stale — verify at source'}</p>
+   <details open={admin}><summary>Source details</summary>{r.state} · Retrieved {new Date(r.received).toLocaleString()}</details>
    {admin?<><pre className="max-h-64 overflow-auto whitespace-pre-wrap">{r.id} · {JSON.stringify(d,null,2)}</pre>
    {valid(r)&&<a className="underline" href={d.url} target="_blank" rel="noopener noreferrer">Inspect original</a>}
    {['approve','conflict','withdraw'].map(a=><button className={button} disabled={busy||a==='approve'&&(!valid(r)||s.id==='od'||!['pending','conflict'].includes(r.state))} key={a} onClick={()=>review(s,a,r.id)}>{a}</button>)}</>:<>

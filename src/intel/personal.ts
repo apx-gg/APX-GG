@@ -1,6 +1,6 @@
 import {competitive,casual,presetScore,presetOf} from './experience.ts'
 import type {Article} from './feed.ts'
-export const sections=['Daily briefing','Main game spotlight','Important updates','Followed games','Recommended intelligence','Recently published','Saved articles','Continue reading']
+export const sections=['Daily briefing','Main game spotlight','Important updates','Followed games','Recommended intelligence','Recently published','Saved articles','Continue reading','Recent patch notes','Competitive announcements','Meta Watch highlights']
 export const styles=['Competitive','Casual','Creating content']
 export const modes=['Disabled','Major updates only','All followed game updates','Competitive announcements','Performance fixes','Server maintenance','Daily briefing only']
 export const depths=['Quick','Standard','Detailed'] as const

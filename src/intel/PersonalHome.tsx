@@ -1,26 +1,27 @@
 import {available} from '../intel/release.ts'
 import {AskEntry} from './AskEntry.tsx'
 import {intelligence,suspended,windowOpen} from './operations.ts'
-import {useEffect,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react'
+import {lazy,Suspense,useEffect,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {useAuth} from '../context/AuthContext.tsx'
 import {useAppState} from '../context/AppState.tsx'
 import {useResourcePolicy} from '../resourcePolicy.ts'
 import {desktopRecorder} from '../studio/desktopRecorder.ts'
 import {desktopBridge} from '../platform/desktop.ts'
 import {supabase} from '../lib/supabase.ts'
-import {card,secondaryButton} from '../styles/ui.ts'
+import {secondaryButton} from '../styles/ui.ts'
 import {briefing,due,eligible,rank,type Defaults,type Item,type Ranked,type Settings} from './personal.ts'
-import {games as artwork} from '../data/library.ts'
+import {patch,type Article} from './feed.ts'
 import {getWorkspaceActivity,subscribeWorkspaceActivity} from '../layout/workspaceActivity.ts'
-import {coverage,emptyBrief,widgetRows,noticeWindow,type Snapshot} from './experience.ts'
+import {presetOf,coverage,emptyBrief,widgetRows,noticeWindow,type Snapshot} from './experience.ts'
 import type {Source,Game} from './feed.ts'
-type Props={sources:Source[];games:Game[];following:string[];defaults:Defaults;p:Settings;last:string|null;game:string;category:string;search:string;filter:(id:string)=>void;render:(r:Ranked)=>ReactNode;refresh:()=>void}
+const Highlights=lazy(()=>import('./MetaWatch.tsx').then(m=>({default:m.MetaHighlights})))
+type Props={strip?:ReactNode;sources:Source[];games:Game[];following:string[];defaults:Defaults;p:Settings;last:string|null;game:string;category:string;search:string;filter:(id:string)=>void;render:(r:Ranked,hero:boolean,others:Article[])=>ReactNode;refresh:()=>void}
 function listenRecording(fn:()=>void){
   window.addEventListener('apx-studio-changed',fn)
   return ()=>window.removeEventListener('apx-studio-changed',fn)
 }
 const refs=(rows:Ranked[])=>rows.map(({a})=>({id:a.id,revision:a.revision}))
-export function PersonalHome({sources,games,following,defaults,p,last,game,category,search,filter,render,refresh}:Props){
+export function PersonalHome({strip,sources,games,following,defaults,p,last,game,category,search,render,refresh}:Props){
  const {profile,user}=useAuth()
  const activity=useSyncExternalStore(subscribeWorkspaceActivity,getWorkspaceActivity)
  const recording=useSyncExternalStore(listenRecording,desktopRecorder.getRecordingState)
@@ -29,7 +30,8 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
  const [pool,set]=useState<Item[]>()
  const [error,fail]=useState(''),[message,notice]=useState('')
  const [manual,show]=useState(false),[more,expand]=useState(12)
- const [open,toggle]=useState('')
+
+ const [reason,explain]=useState('')
  const [now]=useState(()=>new Date())
  useEffect(()=>{
   const controller=new AbortController()
@@ -78,7 +80,7 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
  const visible=rows.filter(({a})=>(!category||a.categories.includes(category))&&a.title.toLowerCase().includes(search.toLowerCase()))
  const spotlight=game||following.find(id=>p.games[id]?.tier==='Primary')||following.find(id=>p.games[id]?.tier==='Secondary')||following[0]
  const title=(id:string)=>games.find(g=>g.id===id)?.title??id
- const cover=artwork.find(g=>g.id===spotlight)?.coverImage
+
  const snapshot:Snapshot={rows:visible,digest,main:spotlight,settings:p,ready,unavailable:unavailable.length,followed:following.length}
  const groups:Record<string,Ranked[]>={
   'Daily briefing':widgetRows(snapshot,'Daily briefing','expanded'),
@@ -89,6 +91,20 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
   'Saved articles':widgetRows(snapshot,'Saved articles','expanded'),
   'Continue reading':widgetRows(snapshot,'Continue reading','expanded')
  }
+ const featured=p.hidden.includes('Main game spotlight')?undefined:groups['Main game spotlight'][0]??visible[0]
+ const seen=new Set<string>()
+ const others=visible.map(r=>r.a)
+ const preset=presetOf(p.games[spotlight]?.styles??p.styles??defaults.styles)
+ const priority=preset==='Competitive'?['Recent patch notes','Meta Watch highlights','Competitive announcements']:preset==='Casual'?['Recommended intelligence','Recently published']:[]
+ const sectionOrder=p.order.flatMap(s=>s==='Main game spotlight'?[s,...priority]:priority.includes(s)?[]:[s])
+ groups['Recent patch notes']=visible.filter(r=>r.a.categories.some(t=>patch.includes(t))).slice(0,4)
+ groups['Competitive announcements']=visible.filter(r=>r.a.categories.includes('Competitive')).slice(0,4)
+ const reserved=new Map<string,string>()
+ for(const s of ['Daily briefing','Saved articles','Continue reading','Recent patch notes','Competitive announcements','Important updates','Recently published']){
+  if(!sectionOrder.includes(s)||p.hidden.includes(s)||(s==='Continue reading'&&!p.history)||(s==='Daily briefing'&&filtered))continue
+  for(const r of groups[s])if(!reserved.has(r.a.id))reserved.set(r.a.id,s)
+ }
+ if(featured)reserved.set(featured.a.id,'Main game spotlight')
  return <div className="intel-edition" data-static={protectedWork||policy.game||!policy.animations||!policy.optional}>
   <header className="intel-mast"><div className="intel-kicker">APX Intel &nbsp; / &nbsp; Personal edition</div><h2 className="text-xl font-semibold">Welcome{profile?.display_name?', '+profile.display_name:''}</h2>
    <p className="text-sm text-muted">{now.toLocaleDateString(undefined,{dateStyle:'full'})} · {following.length?following.length+' followed games':'Follow games in Settings to personalize Intel.'}</p>
@@ -97,34 +113,31 @@ export function PersonalHome({sources,games,following,defaults,p,last,game,categ
   {!quiet&&message&&<p role="status" className="text-accent-soft">{message}</p>}
   {!pool&&!error&&<div role="status" className="intel-loading"><span className="sr-only">Checking official updates…</span><i/><i/><i/></div>}
   {pool&&!!unavailable.length&&<p role="status" className="intel-warning">Coverage incomplete · {unavailable.map(title).join(', ')} — official sources unavailable, stale or awaiting verification.</p>}
-  {pool&&p.order.filter(s=>!p.hidden.includes(s)).map(s=>{
+  {pool&&sectionOrder.filter(s=>!p.hidden.includes(s)).map(s=>{
    const daily=s==='Daily briefing'
    if(daily&&(p.frequency==='Off'||filtered))return null
    if(s==='Continue reading'&&!p.history)return null
-   const items=groups[s]??[]
-   if(s==='Followed games')return <section key={s} className="intel-wide flex flex-wrap items-center gap-2"><h3>{s}</h3>{following.map(id=><button className={secondaryButton} key={id} aria-pressed={game===id} onClick={()=>filter(game===id?'':id)}>{title(id)}</button>)}</section>
-   if(!daily&&!items.length&&s!=='Recommended intelligence'&&!(s==='Main game spotlight'&&spotlight))return null
-   return <section key={s} data-section={s} className={card+' intel-module space-y-3 p-4'}>
-    {s==='Main game spotlight'&&cover&&<div className="intel-art"><img src={cover} alt="" loading="lazy" decoding="async"/></div>}
-    {daily&&<AskEntry label="What does this mean for me?" seed={{game:game||spotlight||following[0],question:'Explain latest update'}}/>}
-    <h3 className="font-semibold">{daily&&p.frequency==='Weekly'?'Weekly briefing':s==='Recently published'?'Latest verified updates':s}{s==='Main game spotlight'&&spotlight?' · '+title(spotlight):''}</h3>
+   if(s==='Followed games')return strip?<div key={s}>{strip}</div>:null
+   if(s==='Meta Watch highlights')return spotlight&&available('meta')&&!protectedWork&&!suspended(policy)&&!filtered?<Suspense key={s} fallback={null}><Highlights game={spotlight} games={games}/></Suspense>:null
+   const hero=s==='Main game spotlight'
+   const items=(hero&&featured?[featured]:groups[s]??[]).filter(({a})=>{
+    if(seen.has(a.id)||(reserved.has(a.id)&&reserved.get(a.id)!==s))return false
+    seen.add(a.id);return true
+   })
+   if(!daily&&!items.length&&!(s==='Recommended intelligence'&&(!visible.length||visible.length>more)))return null
+   return <section key={s} data-section={s} className="intel-module space-y-3">
+    {daily&&items.length>0&&<AskEntry label="What does this mean for me?" seed={{game:game||spotlight||following[0],question:'Explain latest update'}}/>}
+    {!hero&&<h3 className="font-semibold">{daily&&p.frequency==='Weekly'?'Weekly briefing':s==='Recently published'?'Latest verified updates':s}</h3>}
     {daily&&<p className="text-xs text-muted">{last?'Since '+new Date(last).toLocaleString():'First briefing · Last seven days'} · Reviewed changes only</p>}
     {daily&&p.frequency==='Manual'&&!manual?<button className={secondaryButton} onClick={()=>show(true)}>Show briefing</button>:
-     !items.length&&<p className="text-sm text-muted">{daily?(emptyBrief(ready,unavailable.length,following.length)):'No matching recommendations.'}</p>}
-    {items.map(row=>{
-     const {a}=row,key=s+a.id
-     return <div key={key} className="border-t border-line pt-3">
-      <button className="w-full text-left" aria-expanded={open===key} onClick={()=>toggle(open===key?'':key)}>
-       <span className="block text-xs text-accent-soft">{title(a.game_id)} · {a.replaces?'Correction · Supersedes an earlier post · ':a.scope.correction?'Correction · ':a.revision>1?'Revised · ':''}{row.live?'Confirmed live':a.scope.status==='confirmed live'?'Announced':a.scope.status} · {a.published?new Date(a.published).toLocaleDateString():'Date unavailable'}</span>
-       <span className="block py-1 font-medium">{a.title}</span>
-       <span className="text-xs text-muted">{row.reasons.map(v=>v==='Followed game'?'You follow '+title(a.game_id):v).join(' · ')}</span>
-      </button>
-      {open===key&&render(row)}
-     </div>
-    })}
+     !items.length&&(daily||!visible.length)&&<p className="text-sm text-muted">{daily?(groups[s].length?'Today’s briefing is featured above or below.':emptyBrief(ready,unavailable.length,following.length)):'No matching recommendations.'}</p>}
+    <div className="ed-grid">{items.map(row=><div key={row.a.id} className={hero?'ed-feature':'ed-item'}>
+     {render(row,hero,others)??<span>{row.a.title}</span>}
+     {row.reasons.length>0&&<div className="ed-reasons"><button aria-expanded={reason===row.a.id} onClick={()=>explain(reason===row.a.id?'':row.a.id)}>Why this story?</button>{reason===row.a.id&&<p>{row.reasons.join(' · ')}</p>}</div>}
+    </div>)}</div>
     {s==='Recommended intelligence'&&visible.length>more&&<button className={secondaryButton} onClick={()=>expand(more+12)}>Show more</button>}
-    {daily&&items.length>0&&<button className={secondaryButton} onClick={async()=>{
-     const {data,error}=await supabase!.rpc('intel_mark_seen',{items:refs(items),brief:true})
+    {daily&&groups[s].length>0&&<button className={secondaryButton} onClick={async()=>{
+     const {data,error}=await supabase!.rpc('intel_mark_seen',{items:refs(groups[s]),brief:true})
      if(error||!data)fail('Briefing changed. Refresh to check current sources.');else refresh()
     }}>Mark briefing read</button>}
    </section>
