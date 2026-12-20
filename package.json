@@ -1,8 +1,8 @@
 {
   "name": "apx-gg",
   "private": true,
-  "version": "0.3.2-beta.1",
-  "desktopVersion": "0.3.2-beta.1",
+  "version": "0.3.3-beta.1",
+  "desktopVersion": "0.3.3-beta.1",
   "type": "module",
   "main": "electron-dist/main.cjs",
   "scripts": {
