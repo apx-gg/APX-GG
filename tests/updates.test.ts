@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { DEFAULT_UPDATE_PREFERENCES, isStableUpdateBuild, safeReleaseNotes, validateUpdatePreferences } from '../src/updates/types.ts'
 
 test('update preferences use stable, validated defaults', () => {
+  assert.equal(DEFAULT_UPDATE_PREFERENCES.autoDownload, true)
+  assert.equal(DEFAULT_UPDATE_PREFERENCES.deferDownloadsDuringGaming, true)
+  assert.equal(validateUpdatePreferences({ ...DEFAULT_UPDATE_PREFERENCES, autoDownload: false })?.autoDownload, false)
   assert.deepEqual(validateUpdatePreferences(DEFAULT_UPDATE_PREFERENCES), DEFAULT_UPDATE_PREFERENCES)
   assert.equal(validateUpdatePreferences({ ...DEFAULT_UPDATE_PREFERENCES, autoDownload: 'yes' }), null)
   assert.equal(validateUpdatePreferences({ ...DEFAULT_UPDATE_PREFERENCES, schemaVersion: 2 }), null)

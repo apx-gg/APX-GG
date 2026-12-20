@@ -1,5 +1,11 @@
 # APX Desktop automatic updates
 
+## Default Windows publication
+
+Push the stable release commit to main with matching version and desktopVersion. Pushing its new vX.Y.Z tag starts the signed release pipeline automatically. Use workflow dispatch on main for a deliberate retry. Do not upload an unsigned build or create a replacement latest.yml when a check fails. See [signing setup](windows-code-signing-and-installer.md) for the required Azure credentials and protected environments.
+
+The first transition from an unsigned beta requires a manual installation of a signed stable build. After that, supported clients check at startup and every 12 hours and download by default, respecting user preferences and workload deferrals. The user chooses when to install and restart.
+
 ## Current design
 
 Update checks and installation are owned by `electron/UpdateService.ts`, using `electron-updater`. The renderer receives a narrow validated status/settings IPC bridge. It cannot choose a feed or run arbitrary install commands.

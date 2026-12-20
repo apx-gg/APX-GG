@@ -1,6 +1,9 @@
 name: Signed Windows release
 
 on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -12,12 +15,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: signed-windows-release-${{ inputs.tag }}
+  group: signed-windows-release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   validate:
-    if: github.ref == 'refs/heads/main'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref_type == 'tag' && github.event.created && !github.event.deleted)
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
@@ -32,7 +35,7 @@ jobs:
         id: release
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -46,6 +49,11 @@ jobs:
           PACKAGE_VERSION="$(node -p "require('./package.json').desktopVersion")"
           [[ "$VERSION" == "$PACKAGE_VERSION" ]] || { echo "Tag version does not match package.json desktopVersion." >&2; exit 1; }
           COMMIT="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "Release tag changed after push."
+            exit 1
+          fi
+          git show "$COMMIT:package.json" | node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));if("v"+p.desktopVersion!==process.env.RELEASE_TAG || p.version!==p.desktopVersion)throw Error("Tagged package versions must match the stable release")'
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
@@ -61,6 +69,8 @@ jobs:
       contents: read
       id-token: write
     env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       APX_EXPECTED_PUBLISHER: ${{ vars.APX_EXPECTED_PUBLISHER }}
       APX_SIGNING_ENDPOINT: ${{ vars.APX_SIGNING_ENDPOINT }}
       APX_SIGNING_ACCOUNT: ${{ vars.APX_SIGNING_ACCOUNT }}
@@ -74,6 +84,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Check release configuration
+        shell: pwsh
+        run: |
+          foreach ($name in 'APX_EXPECTED_PUBLISHER','APX_SIGNING_ENDPOINT','APX_SIGNING_ACCOUNT','APX_CERTIFICATE_PROFILE','VITE_SUPABASE_URL','VITE_SUPABASE_PUBLISHABLE_KEY') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing release configuration: $name" }
+          }
+          if ($env:VITE_SUPABASE_PUBLISHABLE_KEY -notmatch '^sb_publishable_') { throw 'Expected a public Supabase publishable key.' }
       - name: Install dependencies
         run: npm ci
       - name: Run current checks

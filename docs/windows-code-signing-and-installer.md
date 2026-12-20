@@ -20,13 +20,13 @@ The workflow uses Microsoft Azure Artifact Signing with SignTool and its Dlib in
 
 After signature verification, the workflow creates a GitHub draft release with the installer, checksum, release metadata, and notes. A protected `windows-release` environment requires its configured reviewer before a separate job re-verifies the signed artifacts and promotes that draft to the public latest release.
 
-Before dispatching `.github/workflows/release-windows.yml`, an administrator must:
+Before enabling releases through `.github/workflows/release-windows.yml`, an administrator must:
 
 1. Create an Azure Artifact Signing account and Public Trust certificate profile, complete Microsoft's publisher identity validation, and assign the release identity the Certificate Profile Signer role.
 2. Configure Microsoft Entra workload identity federation for the GitHub subject `repo:apx-gg/APX-GG:environment:windows-signing`.
 3. Create the GitHub `windows-signing` environment. Set secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`; set variables `APX_SIGNING_ENDPOINT`, `APX_SIGNING_ACCOUNT`, `APX_CERTIFICATE_PROFILE`, and `APX_EXPECTED_PUBLISHER`. The publisher value must exactly match the verified certificate subject; do not guess it.
 4. Create the GitHub `windows-release` environment, set `APX_EXPECTED_PUBLISHER` to the same exact certificate subject, and require an independent reviewer before publishing. Limit deployments to `main`.
-5. Protect `main` and tags. Dispatch the workflow from `main` with an existing `vX.Y.Z` tag whose commit is already on `main` and whose version matches `package.json` `desktopVersion`.
+5. Protect main and release tags. Set the GitHub Actions variables VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY for the public desktop client. Push a new vX.Y.Z tag from main with matching package version and desktopVersion to start publication. Manual dispatch from main remains available for retries.
 
 The first workflow job runs lint, build, type checks, existing tests, Windows release tests, and the production dependency audit. The protected signing job produces a signed installer, verifies the app executable and uninstaller as well, then writes a SHA-256 checksum and release metadata. A separately protected publishing job re-verifies the signed artifact bundle before creating the public GitHub release. The workflow never signs pull-request code and does not publish an unsigned build.
 
